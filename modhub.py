@@ -53,7 +53,7 @@ from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-APP_VERSION = "4.3"
+APP_VERSION = "4.3.1"
 FROZEN = bool(getattr(sys, "frozen", False))  # running inside ModHub.exe
 # What's new in each version of ModHub, newest first. Shown after an update, before one, and in Settings.
 APP_CHANGES = [
@@ -7616,7 +7616,9 @@ select option{background:var(--stone-2)}
 .dcard .nm{font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .dcard .by{font-size:12.5px;color:var(--faint)}
 .dcard .ds{font-size:13.5px;color:var(--muted);display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;min-height:2.9em}
-.dcard .why{font-size:12.5px;color:var(--link);font-weight:600}
+.dcard .why{display:flex;gap:8px;align-items:flex-start;font-size:13px;line-height:1.45;color:var(--muted);min-height:2.9em}
+.dcard .why svg{flex:none;margin-top:2px;color:rgb(var(--acc2))}
+.dcard .why span{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
 .dcard .ft{display:flex;align-items:center;justify-content:space-between;margin-top:auto;font-size:12.5px;color:var(--faint)}
 .dcard.pick{background:linear-gradient(160deg,var(--accent-tint),var(--stone-2) 70%);border-color:var(--accent-edge)}
 .dskel{height:168px;border-radius:14px;background:linear-gradient(90deg,var(--stone-2) 0%,var(--stone-3) 50%,var(--stone-2) 100%);background-size:200% 100%;animation:shimmer 1.15s linear infinite}
@@ -8104,16 +8106,16 @@ h1{font-size:36px;letter-spacing:-.8px;margin-bottom:6px}
 @keyframes listen{to{box-shadow:0 0 0 6px rgb(var(--acc) / .12)}}
 .kx{width:28px;height:28px;border:0;border-radius:8px;background:none;color:var(--faint);font-size:18px;cursor:pointer}.kx:hover{background:var(--stone-3);color:var(--text)}
 .why-list{display:flex;flex-direction:column;gap:6px}
-.why{border:1px solid var(--edge);border-radius:12px;overflow:hidden;background:var(--deep)}
-.why-h{display:flex;align-items:center;gap:12px;width:100%;padding:10px 12px;border:0;background:none;color:var(--text);text-align:left;cursor:pointer}
-.why-h:hover{background:var(--stone-3)}
-.why-h img,.why-ph{width:34px;height:34px;border-radius:8px;flex:none;object-fit:cover}
-.why-ph{display:grid;place-items:center;background:var(--stone-3);font-weight:700;color:var(--muted)}
-.why-h b{display:block;font-weight:600}.why-h small{color:var(--faint);font-size:12.5px}
-.why .tag.lib,.hpick .tag.lib{background:rgb(var(--acc) / .14);color:rgb(var(--acc2))}.why .tag.warn{background:rgba(255,178,62,.14);color:var(--amber)}
-.why.open{border-color:rgb(var(--acc) / .45)}
-.why-b{padding:4px 14px 14px 58px}.why-b p{margin:0 0 10px}
-.why-cols{display:grid;grid-template-columns:1fr 1fr;gap:14px;margin-bottom:10px}.why-cols h5{margin:0 0 6px;font-size:12.5px;color:var(--muted)}
+.wm{border:1px solid var(--edge);border-radius:12px;overflow:hidden;background:var(--deep)}
+.wm-h{display:flex;align-items:center;gap:12px;width:100%;padding:10px 12px;border:0;background:none;color:var(--text);text-align:left;cursor:pointer}
+.wm-h:hover{background:var(--stone-3)}
+.wm-h img,.wm-ph{width:34px;height:34px;border-radius:8px;flex:none;object-fit:cover}
+.wm-ph{display:grid;place-items:center;background:var(--stone-3);font-weight:700;color:var(--muted)}
+.wm-h b{display:block;font-weight:600}.wm-h small{color:var(--faint);font-size:12.5px}
+.wm .tag.lib,.hpick .tag.lib{background:rgb(var(--acc) / .14);color:rgb(var(--acc2))}.wm .tag.warn{background:rgba(255,178,62,.14);color:var(--amber)}
+.wm.open{border-color:rgb(var(--acc) / .45)}
+.wm-b{padding:4px 14px 14px 58px}.wm-b p{margin:0 0 10px}
+.wm-cols{display:grid;grid-template-columns:1fr 1fr;gap:14px;margin-bottom:10px}.wm-cols h5{margin:0 0 6px;font-size:12.5px;color:var(--muted)}
 .chip{display:inline-block;margin:0 6px 6px 0;padding:4px 10px;border-radius:99px;border:1px solid var(--edge);background:var(--stone-2);color:var(--text);font-size:13px;cursor:pointer}.chip:hover{border-color:rgb(var(--acc))}
 .tm{list-style:none;margin:0;padding:0 0 0 6px;position:relative}
 .tm::before{content:"";position:absolute;left:12px;top:14px;bottom:14px;width:2px;background:var(--edge)}
@@ -8121,7 +8123,7 @@ h1{font-size:36px;letter-spacing:-.8px;margin-bottom:6px}
 .tm li:hover{background:var(--stone-3)}
 .tm-dot{position:absolute;left:1px;top:18px;width:14px;height:14px;border-radius:50%;background:var(--stone-2);border:2px solid var(--faint)}
 .tm li.now .tm-dot{background:rgb(var(--acc));border-color:rgb(var(--acc));box-shadow:0 0 0 4px rgb(var(--acc) / .2)}
-.tm li>.grow{flex:1;min-width:0}.keys-bar .grow,.st-top .grow,.st-clean .grow,.why-h .grow{flex:1}
+.tm li>.grow{flex:1;min-width:0}.keys-bar .grow,.st-top .grow,.st-clean .grow,.wm-h .grow{flex:1}
 .tm-when{font-size:13.5px;color:var(--muted)}.tm-now{color:rgb(var(--acc2))}
 .tm-what{font-weight:600;margin:2px 0}
 .st-total{margin:0 0 8px;font-size:15px}.st-total b{font-size:20px}
@@ -9836,16 +9838,16 @@ function drawMods() {
   const n = f => (TOOLS.mods.find(x => x.file === f) || {}).name || f;
   const unneeded = TOOLS.mods.filter(m => m.unneeded).length;
   $("#toolsBody").innerHTML = `<div class="keys-bar"><input class="keys-q" id="modQ" placeholder="Search ${TOOLS.mods.length} mods" value="${esc(TOOLS.modQ)}" aria-label="Search mods"><span class="grow"></span>${unneeded ? `<span class="help">${plural(unneeded, "mod isn't", "mods aren't")} needed any more</span>` : ""}</div>
-    <div class="why-list">${list.map(m => `<div class="why ${TOOLS.open === m.file ? "open" : ""}" data-why="${esc(m.file)}">
-      <button class="why-h">${m.icon ? `<img src="${esc(m.icon)}" alt="">` : `<span class="why-ph">${esc((m.name || "?").charAt(0))}</span>`}<span class="grow"><b>${esc(m.name)}</b><small>${esc(m.version || m.file)}</small></span>${tag(m)}</button>
-      ${TOOLS.open === m.file ? `<div class="why-b"><p>${modWhy(m)}</p>
-        <div class="why-cols"><div><h5>It needs</h5>${m.needs_files.length ? m.needs_files.map(f => `<button class="chip" data-jump="${esc(f)}">${esc(n(f))}</button>`).join("") : `<span class="help">Nothing else</span>`}</div>
+    <div class="why-list">${list.map(m => `<div class="wm ${TOOLS.open === m.file ? "open" : ""}" data-why="${esc(m.file)}">
+      <button class="wm-h">${m.icon ? `<img src="${esc(m.icon)}" alt="">` : `<span class="wm-ph">${esc((m.name || "?").charAt(0))}</span>`}<span class="grow"><b>${esc(m.name)}</b><small>${esc(m.version || m.file)}</small></span>${tag(m)}</button>
+      ${TOOLS.open === m.file ? `<div class="wm-b"><p>${modWhy(m)}</p>
+        <div class="wm-cols"><div><h5>It needs</h5>${m.needs_files.length ? m.needs_files.map(f => `<button class="chip" data-jump="${esc(f)}">${esc(n(f))}</button>`).join("") : `<span class="help">Nothing else</span>`}</div>
         <div><h5>Needed by</h5>${m.needed_by.length ? m.needed_by.map(f => `<button class="chip" data-jump="${esc(f)}">${esc(n(f))}</button>`).join("") : `<span class="help">No other mods</span>`}</div></div>
         ${m.unneeded ? `<button class="btn sm" data-modoff="${esc(m.file)}">Turn it off</button>` : ""}</div>` : ""}
     </div>`).join("")}</div>`;
   $("#toolsFoot").textContent = "Tap a mod to see why it's in this instance.";
   const qi = $("#modQ"); qi.oninput = () => { TOOLS.modQ = qi.value; const pos = qi.selectionStart; drawMods(); const x = $("#modQ"); x.focus(); x.setSelectionRange(pos, pos); };
-  $$(".why-h").forEach(b => b.onclick = () => { const f = b.parentElement.dataset.why; TOOLS.open = TOOLS.open === f ? null : f; drawMods(); });
+  $$(".wm-h").forEach(b => b.onclick = () => { const f = b.parentElement.dataset.why; TOOLS.open = TOOLS.open === f ? null : f; drawMods(); });
   $$("[data-jump]").forEach(b => b.onclick = () => { TOOLS.open = b.dataset.jump; TOOLS.modQ = ""; drawMods(); const el = $(`[data-why="${CSS.escape(b.dataset.jump)}"]`); if (el) el.scrollIntoView({block: "nearest", behavior: "smooth"}); });
   $$("[data-modoff]").forEach(b => b.onclick = async () => { try { TOOLS.mods = (await api("/api/instance/mod_off", {id: TOOLS.id, file: b.dataset.modoff})).mods; TOOLS.open = null; drawMods(); toast("Turned it off. You can turn it back on by renaming the file"); } catch (e) { toast(e.message); } });
 }
@@ -10744,7 +10746,7 @@ function dcard(m, i, pick, shots) {
   return `<div class="dcard ${shots ? "has-shot" : ""} ${pick ? "pick" : ""}" data-dk="${i}" role="button" tabindex="0" aria-label="${esc(m.name)}">
     ${shots ? "" : "<!--"}<div class="shot ${safeUrl(m.shot) ? "" : "empty"}">${safeUrl(m.shot) ? `<img src="${esc(m.shot)}" alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer" onerror="this.parentElement.classList.add('empty');this.remove()">` : ""}${art}</div>${shots ? "" : "-->"}
     <div class="top">${ico(m)}<div style="min-width:0"><div class="nm">${esc(m.name)}</div><div class="by">${m.author ? "by " + esc(m.author) : "Modrinth"}</div></div></div>
-    ${pick && m.why ? `<div class="why">${esc(m.why)}</div>` : `<div class="ds">${esc(m.desc)}</div>`}
+    ${pick && m.why ? `<div class="why"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7"/><path d="M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7"/></svg><span>${esc(m.why)}</span></div>` : `<div class="ds">${esc(m.desc)}</div>`}
     <div class="ft"><span>${fmt(m.downloads)} downloads</span>${isFav(m) ? `<span class="added"><svg width="13" height="13" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="2.4"><path d="M2 7.5l3 3 7-7"/></svg>In library</span>` : `<button class="btn sm go" data-dadd>Add</button>`}</div>
   </div>`;
 }
