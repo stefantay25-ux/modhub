@@ -49,14 +49,19 @@ import urllib.request
 import uuid
 import webbrowser
 import zipfile
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-APP_VERSION = "4.2.1"
+APP_VERSION = "4.3"
 FROZEN = bool(getattr(sys, "frozen", False))  # running inside ModHub.exe
 # What's new in each version of ModHub, newest first. Shown after an update, before one, and in Settings.
 APP_CHANGES = [
+    {"version": "4.3", "notes": [
+        "A keybinds editor for every instance. On the Instances page, choose Keybinds to see all of the game's and your mods' keys in one list, with their real names.",
+        "Keys that clash are marked in red, and Fix clashes for me moves the extras to free keys. Change any key by clicking it and pressing the new one.",
+        "When an update check fails, ModHub now says why, instead of always blaming your internet.",
+    ]},
     {"version": "4.2.1", "notes": [
         "Share modpacks with a link. Your friends click it to see what's in the pack and open it straight in ModHub, with nothing to paste.",
         "Double-click a .modhub file to open it in ModHub.",
@@ -2579,6 +2584,543 @@ def mrpack_job(job, lid, gv, loader):
 
 
 # =========================================================================== #
+# 4.3 beta: instance tools - keybinds, why a mod is here, time machine, storage; popular mods
+# =========================================================================== #
+BETA_BUILD = False  # the beta channel's copy turns this on
+FEATURES = {"keys"} | ({"why", "tm", "storage", "popular"} if BETA_BUILD else set())
+
+
+def _feature(name):
+    if name not in FEATURES:
+        raise UserError("That's only in the beta for now.")
+
+
+def _rec(iid):
+    with CFG_LOCK:
+        rec = next((dict(r) for r in CFG.get("installs", []) if r["id"] == iid), None)
+    if not rec or not rec.get("path") or rec.get("export"):
+        raise UserError("ModHub can't look inside that instance.")
+    if not Path(rec["path"]).is_dir():
+        raise UserError("That instance's folder isn't there any more.")
+    return rec
+
+
+# ---------------------------------------------------------------- keybinds
+VANILLA_KEYS = {
+    "key.forward": "Walk forwards", "key.back": "Walk backwards", "key.left": "Strafe left", "key.right": "Strafe right",
+    "key.jump": "Jump", "key.sneak": "Sneak", "key.sprint": "Sprint", "key.inventory": "Open/close inventory",
+    "key.swapOffhand": "Swap item with offhand", "key.drop": "Drop selected item", "key.use": "Use item/place block",
+    "key.attack": "Attack/destroy", "key.pickItem": "Pick block", "key.chat": "Open chat", "key.playerlist": "List players",
+    "key.command": "Open command", "key.socialInteractions": "Social interactions screen", "key.screenshot": "Take screenshot",
+    "key.togglePerspective": "Toggle perspective", "key.smoothCamera": "Toggle cinematic camera", "key.fullscreen": "Toggle fullscreen",
+    "key.spectatorOutlines": "Highlight players (spectators)", "key.advancements": "Advancements", "key.saveToolbarActivator": "Save hotbar",
+    "key.loadToolbarActivator": "Load hotbar", "key.quickActions": "Quick actions", "key.toggleGui": "Toggle HUD",
+    **{f"key.hotbar.{i}": f"Hotbar slot {i}" for i in range(1, 10)},
+}
+KEY_NAMES = {"space": "Space", "left.shift": "Left Shift", "right.shift": "Right Shift", "left.control": "Left Ctrl",
+             "right.control": "Right Ctrl", "left.alt": "Left Alt", "right.alt": "Right Alt", "left.win": "Left Win",
+             "right.win": "Right Win", "tab": "Tab", "caps.lock": "Caps Lock", "escape": "Esc", "enter": "Enter",
+             "backspace": "Backspace", "grave.accent": "`", "minus": "-", "equal": "=", "left.bracket": "[", "right.bracket": "]",
+             "backslash": "\\", "semicolon": ";", "apostrophe": "'", "comma": ",", "period": ".", "slash": "/",
+             "up": "Up", "down": "Down", "left": "Left", "right": "Right", "insert": "Insert", "delete": "Delete",
+             "home": "Home", "end": "End", "page.up": "Page Up", "page.down": "Page Down", "unknown": "Not bound"}
+FREE_KEY_ORDER = ["key.keyboard." + k for k in
+                  ["k", "j", "u", "i", "o", "p", "h", "y", "b", "n", "m", "g", "v", "x", "z", "c", "comma", "period",
+                   "semicolon", "apostrophe", "left.bracket", "right.bracket", "keypad.1", "keypad.2", "keypad.3", "keypad.4",
+                   "keypad.5", "keypad.6", "keypad.7", "keypad.8", "keypad.9", "keypad.0", "f6", "f7", "f8", "f9", "f10", "f12"]]
+KEY_RE = re.compile(r"key\.(keyboard|mouse)\.[a-z0-9.]{1,24}")
+
+
+def key_label(k):
+    if not k or k == "key.keyboard.unknown":
+        return "Not bound"
+    if k.startswith("key.mouse."):
+        b = k[10:]
+        return {"left": "Left click", "right": "Right click", "middle": "Middle click"}.get(b, f"Mouse {b}")
+    b = k[13:] if k.startswith("key.keyboard.") else k
+    if b.startswith("keypad."):
+        return "Numpad " + {"add": "+", "subtract": "-", "multiply": "*", "divide": "/", "decimal": ".", "enter": "Enter", "equal": "="}.get(b[7:], b[7:])
+    return KEY_NAMES.get(b, b.upper() if len(b) <= 3 else b.replace(".", " ").title())
+
+
+LANG_CACHE = {}
+
+
+def _mod_lang(mods_dir):
+    """Readable names for key bindings, from the mods' own English language files: key -> (label, mod name)."""
+    sig = _folder_sig(mods_dir)
+    hit = LANG_CACHE.get(str(mods_dir))
+    if hit and hit[0] == sig:
+        return hit[1]
+    names = {}
+    for j in sorted(mods_dir.glob("*.jar")):
+        meta = jar_meta(j)
+        modname = meta.get("name") or j.stem
+        try:
+            with zipfile.ZipFile(j) as z:
+                for n in z.namelist():
+                    if re.fullmatch(r"assets/[^/]+/lang/en_us\.json", n):
+                        try:
+                            data = json.loads(z.read(n).decode("utf-8", "replace"))
+                        except Exception:
+                            continue
+                        for k, v in data.items() if isinstance(data, dict) else []:
+                            if isinstance(v, str) and (k.startswith("key.") or k.startswith("category.")):
+                                names.setdefault(k, (v[:80], modname))
+        except Exception:
+            continue
+    LANG_CACHE[str(mods_dir)] = (sig, names)
+    return names
+
+
+def read_keybinds(iid):
+    rec = _rec(iid)
+    mods_dir = Path(rec["path"])
+    opts = mods_dir.parent / "options.txt"
+    if not opts.is_file():
+        return {"binds": [], "missing": True, "running": minecraft_running()}
+    lang = _mod_lang(mods_dir)
+    binds = []
+    for line in opts.read_text("utf-8", "replace").splitlines():
+        if not line.startswith("key_"):
+            continue
+        name, _, rest = line[4:].partition(":")
+        parts = rest.split(":")
+        key, modifier = parts[0], (parts[1] if len(parts) > 1 else "")
+        if name in VANILLA_KEYS:
+            label, group = VANILLA_KEYS[name], "Minecraft"
+        elif name in lang:
+            label, group = lang[name]
+        else:
+            tail = name.split(".")[-1]
+            label = re.sub(r"(?<=[a-z])(?=[A-Z])|[_-]", " ", tail).strip().capitalize() or name
+            group = name.split(".")[1].capitalize() if name.count(".") >= 2 else "Other"
+        binds.append({"name": name, "label": label, "group": group, "key": key, "modifier": modifier if modifier not in ("", "NONE") else "",
+                      "key_label": key_label(key)})
+    seen = {}
+    for b in binds:
+        if b["key"] != "key.keyboard.unknown":
+            seen.setdefault((b["key"], b["modifier"]), []).append(b["name"])
+    for b in binds:
+        others = seen.get((b["key"], b["modifier"]), [])
+        b["clash"] = [o for o in others if o != b["name"]] if b["key"] != "key.keyboard.unknown" else []
+    return {"binds": binds, "missing": False, "running": minecraft_running(), "free": FREE_KEY_ORDER}
+
+
+def save_keybinds(iid, changes):
+    rec = _rec(iid)
+    if minecraft_running():
+        raise UserError("Close Minecraft first: it rewrites its key settings when it quits, which would undo these.")
+    opts = Path(rec["path"]).parent / "options.txt"
+    if not opts.is_file():
+        raise UserError("Start the game once with these mods, then their keys show up here.")
+    clean = {}
+    for name, key in (changes or {}).items():
+        if isinstance(name, str) and re.fullmatch(r"[\w.:-]{1,120}", name) and isinstance(key, str) and KEY_RE.fullmatch(key):
+            clean[name] = key
+    if not clean:
+        return read_keybinds(iid)
+    backup = opts.with_name("options.txt.before-modhub")
+    if not backup.exists():
+        shutil.copy2(opts, backup)
+    lines = opts.read_text("utf-8", "replace").splitlines()
+    out = []
+    for line in lines:
+        if line.startswith("key_"):
+            name, _, rest = line[4:].partition(":")
+            if name in clean:
+                parts = rest.split(":")
+                parts[0] = clean[name]
+                line = f"key_{name}:" + ":".join(parts)
+        out.append(line)
+    tmp = opts.with_name("options.txt.modhub-tmp")
+    tmp.write_text("\n".join(out) + "\n", "utf-8")
+    os.replace(tmp, opts)
+    return {**read_keybinds(iid), "saved": len(clean)}
+
+
+# ---------------------------------------------------------------- why is this here
+def instance_mods(iid):
+    rec = _rec(iid)
+    folder = Path(rec["path"])
+    try:
+        manifest = json.loads((folder / MANIFEST_NAME).read_text("utf-8"))
+    except Exception:
+        manifest = {}
+    by_file = {v: k for k, v in manifest.items()}
+    with CFG_LOCK:
+        lo = CFG["loadouts"].get(rec.get("loadout") or "") or {}
+        favs = {f"{f['source']}:{f['id']}" for f in lo.get("favorites", [])} or \
+               {f"{f['source']}:{f['id']}" for x in CFG["loadouts"].values() for f in x["favorites"]}
+        names = {f"{f['source']}:{f['id']}": f for x in CFG["loadouts"].values() for f in x["favorites"]}
+    mods = []
+    for j in sorted(list(folder.glob("*.jar")) + list(folder.glob("*.jar.disabled")), key=lambda p: p.name.lower()):
+        on = j.suffix == ".jar"
+        meta = jar_meta(j)
+        key = by_file.get(j.name) or by_file.get(j.name[:-9] if not on else "")
+        fav = names.get(key or "") or {}
+        source = "library" if key in favs else "dependency" if key else "hand"
+        mods.append({"file": j.name, "on": on, "id": meta["main"] or j.stem, "provides": list(meta["ids"]),
+                     "name": fav.get("name") or meta.get("name") or j.stem, "icon": fav.get("icon", ""), "version": meta["version"],
+                     "source": source, "size": j.stat().st_size,
+                     "needs": sorted({d["on"] for d in meta["deps"] if d["type"] == "requires" and d["on"] not in SKIP_DEPS and d["on"] != "minecraft"})})
+    provider = {}
+    for m in mods:
+        for pid in [m["id"], *m["provides"]]:
+            provider.setdefault(pid, m["file"])
+    for m in mods:
+        m["needs_files"] = [provider[n] for n in m["needs"] if n in provider and provider[n] != m["file"]]
+    for m in mods:
+        m["needed_by"] = [o["file"] for o in mods if o["on"] and m["file"] in o["needs_files"]]
+        m["unneeded"] = m["source"] == "dependency" and m["on"] and not m["needed_by"]
+    return {"mods": mods, "instance": rec["name"]}
+
+
+# ---------------------------------------------------------------- time machine
+TM_DIR = DATA_DIR / "timemachine"
+TM_KEEP = 30
+TM_SECONDS = 45
+TM_FIRST = 40
+HASH_CACHE = {}
+TM_LOCK = threading.Lock()
+
+
+def _sha1_file(p):
+    st = p.stat()
+    k = (str(p), st.st_size, int(st.st_mtime))
+    if k not in HASH_CACHE:
+        h = hashlib.sha1()
+        with open(p, "rb") as f:
+            for chunk in iter(lambda: f.read(1 << 20), b""):
+                h.update(chunk)
+        HASH_CACHE[k] = h.hexdigest()
+    return HASH_CACHE[k]
+
+
+def _tm_path(iid):
+    return TM_DIR / f"{re.sub(r'[^A-Za-z0-9_-]', '', iid)}.json"
+
+
+def _tm_load(iid):
+    try:
+        return json.loads(_tm_path(iid).read_text("utf-8"))
+    except Exception:
+        return []
+
+
+def _tm_state(folder):
+    files = {}
+    for p in folder.iterdir():
+        if p.is_file() and (p.name.endswith(".jar") or p.name.endswith(".jar.disabled")):
+            files[p.name] = {"sha1": _sha1_file(p), "size": p.stat().st_size}
+    return files
+
+
+def _tm_describe(prev, cur, folder):
+    """'Added Create; updated Sodium 0.9.1 → 0.9.3; turned off Old HUD' from two snapshots."""
+    def ids(files):
+        out = {}
+        for name in files:
+            blob = TM_DIR / "blobs" / files[name]["sha1"]
+            src = folder / name if (folder / name).exists() else blob
+            meta = jar_meta(src) if src.exists() else {"main": None, "name": name, "version": ""}
+            out[meta["main"] or name] = (name, meta.get("name") or name, meta.get("version") or "")
+        return out
+    a, b = ids(prev), ids(cur)
+    added = [b[k][1] for k in b if k not in a]
+    removed = [a[k][1] for k in a if k not in b]
+    updated, off, on = [], [], []
+    for k in set(a) & set(b):
+        (fa, _, va), (fb, nb, vb) = a[k], b[k]
+        if fa == fb:
+            continue
+        if fa.endswith(".disabled") != fb.endswith(".disabled"):
+            (off if fb.endswith(".disabled") else on).append(nb)
+        elif prev[fa]["sha1"] != cur[fb]["sha1"]:
+            updated.append(f"{nb} {_show(va)} → {_show(vb)}" if va and vb and va != vb else nb)
+    parts = []
+    for word, xs in (("Added", added), ("Updated", updated), ("Removed", removed), ("Turned off", off), ("Turned on", on)):
+        if xs:
+            parts.append(f"{word} {', '.join(xs[:4])}{f' and {len(xs) - 4} more' if len(xs) > 4 else ''}")
+    return "; ".join(parts) or "Small changes"
+
+
+def tm_snapshot(rec, label=None, force=False):
+    """Remember this instance's mods as they are now, if they changed since last time."""
+    folder = Path(rec["path"])
+    if not folder.is_dir():
+        return None
+    with TM_LOCK:
+        snaps = _tm_load(rec["id"])
+        cur = _tm_state(folder)
+        if snaps and snaps[-1]["files"] == cur and not force:
+            return None
+        blobs = TM_DIR / "blobs"
+        blobs.mkdir(parents=True, exist_ok=True)
+        for name, f in cur.items():
+            dst = blobs / f["sha1"]
+            if not dst.exists():
+                try:
+                    os.link(folder / name, dst)  # no extra space on the same drive
+                except OSError:
+                    shutil.copy2(folder / name, dst)
+        try:
+            manifest = (folder / MANIFEST_NAME).read_text("utf-8")
+        except OSError:
+            manifest = None
+        what = _tm_describe(snaps[-1]["files"], cur, folder) if snaps else "When ModHub started keeping track"
+        snap = {"at": now_iso(), "label": label or what, "detail": what if label else "", "files": cur, "manifest": manifest}
+        snaps.append(snap)
+        dropped = snaps[:-TM_KEEP]
+        snaps = snaps[-TM_KEEP:]
+        _tm_path(rec["id"]).write_text(json.dumps(snaps), "utf-8")
+        if dropped:
+            _tm_prune()
+        return snap
+
+
+def _tm_prune():
+    keep = set()
+    for f in TM_DIR.glob("*.json"):
+        try:
+            for s in json.loads(f.read_text("utf-8")):
+                keep |= {x["sha1"] for x in s["files"].values()}
+        except Exception:
+            return  # don't delete anything if a timeline can't be read
+    for b in (TM_DIR / "blobs").glob("*"):
+        if b.name not in keep:
+            b.unlink(missing_ok=True)
+
+
+def tm_view(iid):
+    rec = _rec(iid)
+    snaps = _tm_load(iid)
+    cur = _tm_state(Path(rec["path"]))
+    out = []
+    for i, s in enumerate(snaps):
+        mods = [n for n in s["files"] if n.endswith(".jar")]
+        out.append({"at": s["at"], "label": s["label"], "detail": s.get("detail", ""), "mods": len(mods),
+                    "off": len(s["files"]) - len(mods), "current": s["files"] == cur})
+    return {"snapshots": list(reversed(out)), "instance": rec["name"], "running": minecraft_running()}
+
+
+def tm_restore_job(job, iid, at):
+    rec = _rec(iid)
+    if minecraft_running():
+        raise UserError("Close Minecraft first, then go back.")
+    folder = Path(rec["path"])
+    target = next((s for s in _tm_load(iid) if s["at"] == at), None)
+    if not target:
+        raise UserError("That point in the timeline isn't there any more.")
+    when = datetime.fromisoformat(at.replace("Z", "+00:00")).astimezone().strftime("%d %b, %H:%M")
+    tm_snapshot(rec, label=f"Before going back to {when}")
+    blobs = TM_DIR / "blobs"
+    missing = [n for n, f in target["files"].items() if not (blobs / f["sha1"]).exists()]
+    if missing:
+        raise UserError(f"Some files from then are gone ({', '.join(missing[:3])}), so ModHub can't go back to it.")
+    job.log(f"Taking {rec['name']} back to {when}...")
+    for p in list(folder.iterdir()):
+        if p.is_file() and (p.name.endswith(".jar") or p.name.endswith(".jar.disabled")):
+            f = target["files"].get(p.name)
+            if not f or _sha1_file(p) != f["sha1"]:
+                p.unlink()
+    for name, f in target["files"].items():
+        if not (folder / name).exists():
+            shutil.copy2(blobs / f["sha1"], folder / name)
+    if target.get("manifest") is not None:
+        (folder / MANIFEST_NAME).write_text(target["manifest"], "utf-8")
+    tm_snapshot(rec, label=f"Went back to {when}")
+    with CFG_LOCK:  # the pre-play check shouldn't treat this as a surprise change
+        for x in CFG.get("installs", []):
+            if x["id"] == iid:
+                x["checked_sig"] = _folder_sig(folder)
+        save_config(CFG)
+    job.log("Done")
+    return {"instance": rec["name"], "when": when}
+
+
+def tm_watch():
+    """Keep each instance's timeline up to date: a new point whenever its mods change, by ModHub or by hand."""
+    time.sleep(TM_FIRST)
+    while True:
+        try:
+            with CFG_LOCK:
+                recs = [dict(r) for r in CFG.get("installs", []) if not r.get("export") and r.get("path")]
+                on = CFG.get("timemachine", True)
+            if on:
+                for r in recs:
+                    try:
+                        tm_snapshot(r)
+                    except Exception:
+                        traceback.print_exc()
+        except Exception:
+            traceback.print_exc()
+        time.sleep(TM_SECONDS)
+
+
+# ---------------------------------------------------------------- storage
+def _size(p):
+    total = 0
+    try:
+        if p.is_file():
+            return p.stat().st_size
+        for root, _, files in os.walk(p):
+            for f in files:
+                try:
+                    total += os.lstat(os.path.join(root, f)).st_size
+                except OSError:
+                    pass
+    except OSError:
+        pass
+    return total
+
+
+def _old_files(folder, days, patterns=("*",)):
+    cut = time.time() - days * 86400
+    out = []
+    if folder.is_dir():
+        for pat in patterns:
+            for f in folder.glob(pat):
+                try:
+                    if f.is_file() and f.stat().st_mtime < cut and f.name != "latest.log":
+                        out.append(f)
+                except OSError:
+                    pass
+    return out
+
+
+def _cleanups():
+    with CFG_LOCK:
+        recs = [dict(r) for r in CFG.get("installs", []) if not r.get("export") and r.get("path")]
+    logs, temp = [], []
+    for r in recs:
+        game = Path(r["path"]).parent
+        logs += _old_files(game / "logs", 14, ("*.log.gz", "*.log")) + _old_files(game / "crash-reports", 14, ("*.txt",))
+        temp += [f for f in Path(r["path"]).glob("*") if f.is_file() and (f.name.endswith(".modhub-trial") or f.suffix == ".tmp")]
+    updates = sorted(UPDATES_DIR.glob("*"), key=lambda f: f.stat().st_mtime)[:-1] if UPDATES_DIR.is_dir() else []
+    backups = sorted((DATA_DIR / "backups").glob("modhub-*.py"), key=lambda f: f.stat().st_mtime)[:-2] if (DATA_DIR / "backups").is_dir() else []
+    return {
+        "logs": ("Old game logs and crash reports", "From more than two weeks ago, in every instance.", logs),
+        "temp": ("Leftover temporary files", "Half-finished downloads and test files in mods folders.", temp),
+        "updates": ("Old ModHub downloads", "Earlier ModHub updates and backups it doesn't need any more.", updates + backups),
+    }
+
+
+def storage_job(job):
+    with CFG_LOCK:
+        recs = [dict(r) for r in CFG.get("installs", []) if not r.get("export") and r.get("path")]
+    out = []
+    for i, r in enumerate(recs):
+        game = Path(r["path"]).parent
+        if not game.is_dir():
+            continue
+        job.log(f"Measuring {r['name']}...")
+        parts = {k: _size(game / k) for k in ("mods", "resourcepacks", "shaderpacks", "saves", "screenshots", "logs", "crash-reports")}
+        latest = game / "logs" / "latest.log"
+        out.append({"id": r["id"], "name": r["name"], "version": r["version"], "path": str(game), "parts": parts,
+                    "total": sum(parts.values()), "played": datetime.fromtimestamp(latest.stat().st_mtime, timezone.utc).isoformat() if latest.exists() else ""})
+        OPENABLE.add(str(game))
+        job.progress = (i + 1) / (len(recs) + 1)
+    own = {"Time machine": _size(TM_DIR), "Built packs": _size(EXPORT_DIR), "Updates and backups": _size(UPDATES_DIR) + _size(DATA_DIR / "backups"),
+           "Window and icons": _size(DATA_DIR / "window") + _size(DATA_DIR / "webview") + _size(DATA_DIR / "icons")}
+    clean = [{"key": k, "label": a, "desc": b, "count": len(fs), "size": sum(f.stat().st_size for f in fs if f.exists())}
+             for k, (a, b, fs) in _cleanups().items()]
+    out.sort(key=lambda x: -x["total"])
+    return {"instances": out, "modhub": own, "cleanups": clean}
+
+
+def storage_clean(keys):
+    freed, n = 0, 0
+    for k, (_, _, files) in _cleanups().items():
+        if k not in keys:
+            continue
+        for f in files:
+            try:
+                s = f.stat().st_size
+                f.unlink()
+                freed += s
+                n += 1
+            except OSError:
+                pass
+    return {"freed": freed, "files": n}
+
+
+def tm_clear_old(days=30):
+    cut = (datetime.now(timezone.utc) - timedelta(days=days)).strftime("%Y-%m-%dT%H:%M:%S")
+    with TM_LOCK:
+        for f in TM_DIR.glob("*.json"):
+            try:
+                snaps = json.loads(f.read_text("utf-8"))
+            except Exception:
+                continue
+            kept = [s for s in snaps if s["at"] >= cut] or snaps[-1:]
+            f.write_text(json.dumps(kept), "utf-8")
+        _tm_prune()
+
+
+# ---------------------------------------------------------------- popular with ModHub users
+POP_CACHE = {}
+
+
+def pop_count_library():
+    """Count each mod in your library once, anonymously: just +1 on that mod's tally. No names, no IDs of you."""
+    with CFG_LOCK:
+        if CFG.get("pop_share") is False or not LIVE_URL:
+            return
+        sent = set(CFG.get("pop_sent") or [])
+        todo = [str(f["id"]) for x in CFG["loadouts"].values() for f in x["favorites"]
+                if f.get("source") == "modrinth" and re.fullmatch(r"[A-Za-z0-9]{2,32}", str(f["id"])) and str(f["id"]) not in sent]
+    done = []
+    for pid in list(dict.fromkeys(todo))[:25]:
+        try:
+            req = urllib.request.Request(f"{LIVE_URL}/hit/{LIVE_NS}/pop-{pid}", headers={"User-Agent": USER_AGENT})
+            urllib.request.urlopen(req, timeout=15).read(200)
+            done.append(pid)
+        except Exception:
+            break
+    if done:
+        with CFG_LOCK:
+            CFG["pop_sent"] = sorted(set(CFG.get("pop_sent") or []) | set(done))[-2000:]
+            save_config(CFG)
+
+
+def popular_mods(version, loader):
+    key = (version, loader)
+    hit = POP_CACHE.get(key)
+    if hit and time.time() - hit[0] < 6 * 3600:
+        return hit[1]
+    from concurrent.futures import ThreadPoolExecutor
+    cands = mr_search("", loader, 40, "mod", version, "follows") + mr_search("", loader, 20, "mod", version, "newest")
+    with CFG_LOCK:
+        mine = [f for f in CFG.get("favorites", []) if f.get("source") == "modrinth"]
+    by = {}
+    for m in cands + mine:
+        by.setdefault(str(m["id"]), m)
+
+    def count(pid):
+        try:
+            req = urllib.request.Request(f"{LIVE_URL}/get/{LIVE_NS}/pop-{pid}", headers={"User-Agent": USER_AGENT})
+            return pid, int(json.loads(urllib.request.urlopen(req, timeout=15).read(200)).get("value") or 0)
+        except Exception:
+            return pid, 0
+    with ThreadPoolExecutor(max_workers=6) as pool:
+        counts = dict(pool.map(count, list(by)[:72]))
+    ranked = sorted([{**by[p], "players": n} for p, n in counts.items() if n > 0], key=lambda m: -m["players"])[:12]
+    POP_CACHE[key] = (time.time(), ranked)
+    return ranked
+
+
+def pop_watch():
+    time.sleep(70)
+    while True:
+        try:
+            pop_count_library()
+        except Exception:
+            traceback.print_exc()
+        time.sleep(30 * 60)
+
+
+# =========================================================================== #
 # 4.2.1: opening a pack without pasting a code - links, .modhub files, copied codes
 # =========================================================================== #
 PACK_PAGE = "https://modhub-mc.github.io/pack/"
@@ -4513,7 +5055,15 @@ UPDATE_CACHE = {"at": 0, "found": None}
 
 
 def version_tuple(v):
-    return tuple(int(x) for x in re.findall(r"\d+", v or "0")) or (0,)
+    """4.2.1 < 4.3-beta.1 < 4.3-beta.2 < 4.3 < 4.3.1"""
+    v = v or "0"
+    m = re.match(r"\s*(\d+(?:\.\d+)*)(?:[-. ]?(beta|b)[-. ]?(\d+)?)?", v, re.I)
+    if not m:
+        return tuple(int(x) for x in re.findall(r"\d+", v)) or (0,)
+    core = [int(x) for x in m.group(1).split(".")][:4]
+    core += [0] * (4 - len(core))
+    stage = (0, int(m.group(3) or 0)) if m.group(2) else (1, 0)
+    return (*core, *stage)
 
 
 def read_update_file(path: Path):
@@ -4936,7 +5486,7 @@ def state():
             "installs": cfg.get("installs", []), "caught_up": cfg.get("caught_up", []),
             "watching": len(cfg.get("watch") or {}), "crashes": cfg.get("crashes", []),
             "watch_list": sorted([{**w, "wk": k} for k, w in (cfg.get("watch") or {}).items()], key=lambda w: w.get("since", ""), reverse=True),
-            "live_packs": live_view(cfg), "live_enabled": bool(live_url()), "clip_detect": cfg.get("clip_detect", True),
+            "live_packs": live_view(cfg), "live_enabled": bool(live_url()), "clip_detect": cfg.get("clip_detect", True), "pop_share": cfg.get("pop_share", True), "features": sorted(FEATURES),
             "update_source": current_update_source(cfg), "update_auto": cfg.get("update_auto", True),
             "update_last_check": cfg.get("update_last_check"), "just_updated": cfg.get("just_updated"),
             "mod_updates": cfg.get("mod_updates"), "live_ping": cfg.get("live_ping"), "dev_mode": bool(cfg.get("dev_mode")), "dev_features": dev_features(cfg) if cfg.get("dev_mode") else {}, "notice": current_notice(cfg), "dev_has_token": bool(cfg.get("dev_github_token")), "pinned": PIN_FILE.exists(), "theme": theme_of(cfg), "secrets": [x for x in cfg.get("secrets", []) if x in SECRETS], "frozen": FROZEN, "os": platform.system(), "app_switch": app_switch_state(),
@@ -5146,6 +5696,44 @@ def api(path, body):
         return share_preview_code(str(body.get("code") or "")[:600_000])
     if path == "/api/share/import":
         return share_import(str(body.get("token") or ""), "add" if body.get("mode") == "add" else "new", body.get("name"))
+    if path == "/api/keys":
+        return read_keybinds(str(body.get("id") or ""))
+    if path == "/api/keys/save":
+        return save_keybinds(str(body.get("id") or ""), body.get("changes") or {})
+    if path == "/api/instance/mods":
+        _feature("why")
+        return instance_mods(str(body.get("id") or ""))
+    if path == "/api/instance/mod_off":
+        _feature("why")
+        rec = _rec(str(body.get("id") or ""))
+        turn_off_mod(rec["id"], str(body.get("file") or ""))
+        return instance_mods(rec["id"])
+    if path == "/api/tm":
+        _feature("tm")
+        return tm_view(str(body.get("id") or ""))
+    if path == "/api/tm/restore":
+        _feature("tm")
+        return {"job": start_job(tm_restore_job, str(body.get("id") or ""), str(body.get("at") or ""))}
+    if path == "/api/storage":
+        _feature("storage")
+        return {"job": start_job(storage_job)}
+    if path == "/api/storage/clean":
+        _feature("storage")
+        keys = [k for k in body.get("keys") or [] if k in ("logs", "temp", "updates", "tm")]
+        if "tm" in keys:
+            tm_clear_old()
+        return storage_clean(keys)
+    if path == "/api/popular":
+        _feature("popular")
+        if not LIVE_URL:
+            return {"mods": []}
+        return {"mods": popular_mods(str(body.get("version") or ""), body.get("loader") if body.get("loader") in LOADERS else "fabric")}
+    if path == "/api/popular/share":
+        _feature("popular")
+        with CFG_LOCK:
+            CFG["pop_share"] = bool(body.get("on"))
+            save_config(CFG)
+        return state()
     if path == "/api/share/pending":
         return pending_pack(bool(body.get("clipboard")))
     if path == "/api/share/incoming":
@@ -6345,6 +6933,10 @@ def main():
     threading.Thread(target=live_loop, daemon=True).start()
     threading.Thread(target=notice_watch, daemon=True).start()
     threading.Thread(target=live_watch, daemon=True).start()
+    if "tm" in FEATURES:
+        threading.Thread(target=tm_watch, daemon=True).start()
+    if "popular" in FEATURES:
+        threading.Thread(target=pop_watch, daemon=True).start()
     port = int(sys.argv[sys.argv.index("--port") + 1]) if "--port" in sys.argv else PREFERRED_PORT
     try:
         srv = ThreadingHTTPServer(("127.0.0.1", port), Handler)
@@ -7486,6 +8078,64 @@ h1{font-size:36px;letter-spacing:-.8px;margin-bottom:6px}
 .clip-offer.bye{opacity:0;transform:translateY(12px);transition:opacity .2s,transform .2s}
 @keyframes coIn{from{opacity:0;transform:translateY(24px) scale(.97)}to{opacity:1;transform:none}}
 @media (prefers-reduced-motion:reduce){.clip-offer{animation:none}}
+
+/* 4.3 beta */
+.beta-tag{display:inline-block;padding:1px 7px;border-radius:99px;background:rgb(var(--acc) / .16);color:rgb(var(--acc2));font-size:11px;font-weight:700;letter-spacing:.2px;vertical-align:middle}
+.beta-tag.big{font-size:12.5px;padding:3px 10px}
+.tools-modal{width:min(820px,100%);max-height:min(88vh,900px);display:flex;flex-direction:column}
+.tools-h{display:flex;align-items:flex-start;gap:12px}.tools-h h2{margin-bottom:2px}.tools-h .help{margin:0}
+.tools-tabs{margin:14px 0 12px;align-self:flex-start}
+.tools-body{flex:1;min-height:320px;overflow:auto;padding-right:4px}
+.tools-wait{padding:30px 0}
+.tools-empty{padding:40px 20px;text-align:center;color:var(--muted)}.tools-empty b{color:var(--text);font-size:17px}
+.tools-note{padding:10px 14px;border-radius:10px;margin-bottom:10px;font-size:14px}.tools-note.warn{background:rgba(255,178,62,.12);color:var(--amber)}
+.foot .grow{flex:1;text-align:left;margin:0}
+.keys-bar{display:flex;gap:10px;align-items:center;flex-wrap:wrap;position:sticky;top:0;background:var(--stone);padding:2px 0 10px;z-index:2}
+.keys-q{width:200px}
+.keys-bar .seg b{font-weight:700}.keys-bar .seg b.kc{color:var(--missing)}
+.kg h4{margin:16px 0 6px;font-size:13px;color:var(--muted);font-weight:700}
+.krow{display:flex;align-items:center;gap:10px;padding:7px 10px;border-radius:10px}
+.krow:hover{background:var(--stone-3)}
+.krow .kl{flex:1;min-width:0}.krow .kl b{font-weight:500;display:block}.krow .kl small{color:var(--missing);font-size:12.5px}
+.krow.clash{background:rgba(255,90,95,.07)}.krow.changed .kbtn{border-color:rgb(var(--acc))}
+.kbtn{min-width:132px;height:34px;padding:0 12px;border-radius:9px;border:1px solid var(--edge);background:var(--deep);color:var(--text);font:600 13.5px Inter,sans-serif;cursor:pointer;transition:border-color .15s,box-shadow .15s}
+.krow.clash .kbtn{border-color:rgba(255,90,95,.6);color:var(--missing)}
+.kbtn.listening{border-color:rgb(var(--acc));box-shadow:0 0 0 3px rgb(var(--acc) / .25);color:rgb(var(--acc2));animation:listen 1s ease-in-out infinite alternate}
+@keyframes listen{to{box-shadow:0 0 0 6px rgb(var(--acc) / .12)}}
+.kx{width:28px;height:28px;border:0;border-radius:8px;background:none;color:var(--faint);font-size:18px;cursor:pointer}.kx:hover{background:var(--stone-3);color:var(--text)}
+.why-list{display:flex;flex-direction:column;gap:6px}
+.why{border:1px solid var(--edge);border-radius:12px;overflow:hidden;background:var(--deep)}
+.why-h{display:flex;align-items:center;gap:12px;width:100%;padding:10px 12px;border:0;background:none;color:var(--text);text-align:left;cursor:pointer}
+.why-h:hover{background:var(--stone-3)}
+.why-h img,.why-ph{width:34px;height:34px;border-radius:8px;flex:none;object-fit:cover}
+.why-ph{display:grid;place-items:center;background:var(--stone-3);font-weight:700;color:var(--muted)}
+.why-h b{display:block;font-weight:600}.why-h small{color:var(--faint);font-size:12.5px}
+.why .tag.lib,.hpick .tag.lib{background:rgb(var(--acc) / .14);color:rgb(var(--acc2))}.why .tag.warn{background:rgba(255,178,62,.14);color:var(--amber)}
+.why.open{border-color:rgb(var(--acc) / .45)}
+.why-b{padding:4px 14px 14px 58px}.why-b p{margin:0 0 10px}
+.why-cols{display:grid;grid-template-columns:1fr 1fr;gap:14px;margin-bottom:10px}.why-cols h5{margin:0 0 6px;font-size:12.5px;color:var(--muted)}
+.chip{display:inline-block;margin:0 6px 6px 0;padding:4px 10px;border-radius:99px;border:1px solid var(--edge);background:var(--stone-2);color:var(--text);font-size:13px;cursor:pointer}.chip:hover{border-color:rgb(var(--acc))}
+.tm{list-style:none;margin:0;padding:0 0 0 6px;position:relative}
+.tm::before{content:"";position:absolute;left:12px;top:14px;bottom:14px;width:2px;background:var(--edge)}
+.tm li{position:relative;display:flex;gap:14px;align-items:flex-start;padding:12px 8px 12px 30px;border-radius:12px}
+.tm li:hover{background:var(--stone-3)}
+.tm-dot{position:absolute;left:1px;top:18px;width:14px;height:14px;border-radius:50%;background:var(--stone-2);border:2px solid var(--faint)}
+.tm li.now .tm-dot{background:rgb(var(--acc));border-color:rgb(var(--acc));box-shadow:0 0 0 4px rgb(var(--acc) / .2)}
+.tm li>.grow{flex:1;min-width:0}.keys-bar .grow,.st-top .grow,.st-clean .grow,.why-h .grow{flex:1}
+.tm-when{font-size:13.5px;color:var(--muted)}.tm-now{color:rgb(var(--acc2))}
+.tm-what{font-weight:600;margin:2px 0}
+.st-total{margin:0 0 8px;font-size:15px}.st-total b{font-size:20px}
+.st-legend{display:flex;flex-wrap:wrap;gap:12px;margin-bottom:12px;font-size:12.5px;color:var(--muted)}.st-legend i{display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:5px;vertical-align:-1px}
+.st-row{padding:10px 0;border-top:1px solid var(--edge)}
+.st-top{display:flex;align-items:center;gap:10px;margin-bottom:8px}
+.st-bar{display:flex;height:12px;width:var(--w);border-radius:99px;overflow:hidden;background:var(--stone-3);gap:2px;transition:width .6s cubic-bezier(.2,.9,.2,1)}
+.st-bar i{display:block;min-width:3px}
+.sp0{background:#45b97c}.sp1{background:rgb(var(--acc))}.sp2{background:#7f8cff}.sp3{background:#ffb23e}.sp4{background:#4cc3d9}.sp5{background:#8e8b93}.sp6{background:#ff5a5f}
+.st-own{display:flex;flex-wrap:wrap;gap:8px 18px;margin:14px 0 6px;font-size:13.5px;color:var(--muted)}.st-own h4{width:100%;margin:0;color:var(--text)}
+.st-h{margin:18px 0 6px}
+.st-clean{display:flex;align-items:center;gap:12px;padding:8px 0}.st-clean small{display:block;color:var(--muted);font-size:12.5px}
+.pop-share{font-size:13px;margin:0}
+@media (prefers-reduced-motion:reduce){.kbtn.listening{animation:none}.st-bar{transition:none}}
 </style>
 </head>
 <body>
@@ -7551,6 +8201,7 @@ h1{font-size:36px;letter-spacing:-.8px;margin-bottom:6px}
         <section class="card" id="homeWatch"></section>
         <section class="card" id="homeLive"></section>
         <section class="card home-picks" id="homePicks"></section>
+        <section class="card home-picks hidden" id="homePop"></section>
       </div>
     </section>
 
@@ -7767,6 +8418,10 @@ h1{font-size:36px;letter-spacing:-.8px;margin-bottom:6px}
             <button class="btn quiet hidden" id="updUndo">Go back to the previous version</button>
           </div>
         </section>
+        <section class="card hidden" id="storageCard">
+          <div class="card-h"><span class="card-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v6c0 1.7 3.6 3 8 3s8-1.3 8-3V5"/><path d="M4 11v6c0 1.7 3.6 3 8 3s8-1.3 8-3v-6"/></svg></span><div><h3>Storage <span class="beta-tag">Beta</span></h3><p>See what takes up space, and clear out what you don't need.</p></div></div>
+          <div id="storageBody"><button class="btn" id="storageGo">See what's using space</button></div>
+        </section>
         <section class="card hidden" id="devCard">
           <div class="card-h"><span class="card-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 9l-4 3 4 3M16 9l4 3-4 3M13.5 6l-3 12"/></svg></span><div><h3>Developer <span class="dev-badge">Only you</span></h3><p>Switch on the tools you want. Point at one to see what it does.</p></div></div>
           <div class="dev-switches" id="devSwitches"></div>
@@ -7873,6 +8528,16 @@ h1{font-size:36px;letter-spacing:-.8px;margin-bottom:6px}
 <!-- add files modal -->
 <div class="scrim hidden" id="updModal" role="dialog" aria-modal="true" aria-labelledby="updMTitle">
   <div class="modal" id="updMBody" style="width:min(680px,100%)"></div>
+</div>
+<div class="scrim hidden" id="toolsModal" role="dialog" aria-modal="true" aria-labelledby="toolsTitle">
+  <div class="modal tools-modal">
+    <div class="tools-h"><div class="grow"><h2 id="toolsTitle">Tools</h2><p class="help" id="toolsSub"></p></div><span class="beta-tag big">Beta</span></div>
+    <div class="seg tools-tabs" role="tablist">
+      <button class="on" data-ttab="keys" role="tab">Keybinds</button><button data-ttab="mods" role="tab">Why is this here?</button><button data-ttab="tm" role="tab">Time machine</button>
+    </div>
+    <div class="tools-body" id="toolsBody"></div>
+    <div class="foot"><span class="grow help" id="toolsFoot"></span><button class="btn quiet" data-close>Close</button></div>
+  </div>
 </div>
 <div class="scrim hidden" id="shareModal" role="dialog" aria-modal="true" aria-labelledby="shareTitle">
   <div class="modal" style="width:min(620px,100%)">
@@ -8754,7 +9419,7 @@ $("#updCheck").onclick = async () => {
   try {
     const r = await api("/api/update/check");
     S.update = r.update; if (r.update_last_check) S.update_last_check = r.update_last_check; renderUpdateBits();
-    toast(r.update ? `ModHub ${r.update.version} is ready to install` : r.update_last_check && r.update_last_check.status === "error" ? "Couldn't reach GitHub. Check your internet" : "You're on the newest version");
+    toast(r.update ? `ModHub ${r.update.version} is ready to install` : r.update_last_check && r.update_last_check.status === "error" ? `Couldn't check for updates: ${r.update_last_check.message || "something went wrong"}` : "You're on the newest version");
   } catch (e) { toast(e.message); }
   b.disabled = false; b.textContent = "Check for updates";
 };
@@ -8946,6 +9611,7 @@ function renderInstances() {
         ${r.export ? `<button class="btn" data-iup="${esc(r.id)}">Build a fresh pack</button>` : `<button class="btn go" data-iup="${esc(r.id)}">Update</button>`}
         ${r.export ? "" : `<button class="btn" data-icheck="${esc(r.id)}">Check for problems</button>`}
         ${(r.last_changes || []).length ? `<button class="btn quiet" data-ichg="${esc(r.id)}">What changed</button>` : ""}
+        ${r.export ? "" : `<button class="btn quiet" data-itools="${esc(r.id)}">${(S.features || []).length > 1 ? `Tools <span class="beta-tag">Beta</span>` : "Keybinds"}</button>`}
         ${r.open ? `<button class="btn quiet" data-iopen="${esc(r.open)}">Show folder</button>` : ""}
         <button class="btn quiet" data-irm="${esc(r.id)}">Remove from list</button>
       </div>
@@ -8957,6 +9623,7 @@ function renderInstances() {
   $$("[data-icheck]").forEach(b => b.onclick = () => checkInstance(b.dataset.icheck, b));
   $$("[data-ichg]").forEach(b => b.onclick = () => { const r = (S.installs || []).find(x => x.id === b.dataset.ichg); if (r) showChanges(r.last_changes, `What changed in ${r.name}` + (r.changes_at ? ` (${timeAgo(r.changes_at)})` : "")); });
   $$("[data-iopen]").forEach(b => b.onclick = () => api("/api/open", {path: b.dataset.iopen}).catch(e => toast(e.message)));
+  $$("[data-itools]").forEach(b => b.onclick = () => openTools(b.dataset.itools));
   $$("[data-irm]").forEach(b => b.onclick = async () => {
     if (!confirm("Remove this from the list? Its files stay where they are.")) return;
     S = await api("/api/instances/remove", {id: b.dataset.irm}); renderInstances();
@@ -9013,6 +9680,247 @@ $("#updAll").onclick = async () => {
 
 
 
+
+/* ---------- 4.3 beta: instance tools (keybinds, why is this here, time machine), storage, popular ---------- */
+const TOOLS = {id: null, tab: "keys", keys: null, draft: {}, filter: "all", q: "", mods: null, modQ: "", open: null};
+function openTools(id, tab) {
+  const r = (S.installs || []).find(x => x.id === id); if (!r) return;
+  Object.assign(TOOLS, {id, keys: null, draft: {}, mods: null, open: null, q: "", modQ: "", filter: "all"});
+  $("#toolsTitle").textContent = r.name; $("#toolsSub").textContent = `Minecraft ${r.version} with ${LOADER_NAMES[r.loader] || r.loader}`;
+  const feats = S.features || ["keys"], beta = feats.length > 1;
+  $$("[data-ttab]").forEach(b => b.classList.toggle("hidden", !feats.includes({keys: "keys", mods: "why", tm: "tm"}[b.dataset.ttab])));
+  $(".tools-tabs").classList.toggle("hidden", $$("[data-ttab]:not(.hidden)").length < 2);
+  $(".tools-h .beta-tag").classList.toggle("hidden", !beta);
+  if (!beta) $("#toolsTitle").textContent = `Keybinds: ${r.name}`;
+  openModal("#toolsModal"); toolsTab(tab || "keys");
+}
+function toolsTab(t) {
+  TOOLS.tab = t; $("#toolsFoot").textContent = "";
+  $$("[data-ttab]").forEach(b => { b.classList.toggle("on", b.dataset.ttab === t); b.setAttribute("aria-selected", b.dataset.ttab === t); });
+  ({keys: loadKeys, mods: loadMods, tm: loadTm})[t]();
+}
+$$("[data-ttab]").forEach(b => b.onclick = () => toolsTab(b.dataset.ttab));
+const toolsLoading = msg => { $("#toolsBody").innerHTML = `<p class="help tools-wait"><span class="spin"></span> ${msg}</p>`; };
+const toolsErr = e => { $("#toolsBody").innerHTML = `<p class="help" style="color:var(--missing)">${esc(e.message)}</p>`; };
+
+/* keybinds */
+const CODE_KEYS = {Space: "space", ShiftLeft: "left.shift", ShiftRight: "right.shift", ControlLeft: "left.control", ControlRight: "right.control",
+  AltLeft: "left.alt", AltRight: "right.alt", MetaLeft: "left.win", MetaRight: "right.win", Tab: "tab", CapsLock: "caps.lock", Enter: "enter",
+  Backspace: "backspace", Backquote: "grave.accent", Minus: "minus", Equal: "equal", BracketLeft: "left.bracket", BracketRight: "right.bracket",
+  Backslash: "backslash", Semicolon: "semicolon", Quote: "apostrophe", Comma: "comma", Period: "period", Slash: "slash", ArrowUp: "up",
+  ArrowDown: "down", ArrowLeft: "left", ArrowRight: "right", Insert: "insert", Delete: "delete", Home: "home", End: "end", PageUp: "page.up",
+  PageDown: "page.down", NumpadAdd: "keypad.add", NumpadSubtract: "keypad.subtract", NumpadMultiply: "keypad.multiply", NumpadDivide: "keypad.divide",
+  NumpadDecimal: "keypad.decimal", NumpadEnter: "keypad.enter", NumpadEqual: "keypad.equal"};
+function codeToMc(code) {
+  let m;
+  if ((m = code.match(/^Key([A-Z])$/))) return "key.keyboard." + m[1].toLowerCase();
+  if ((m = code.match(/^Digit(\d)$/))) return "key.keyboard." + m[1];
+  if ((m = code.match(/^F(\d{1,2})$/))) return "key.keyboard.f" + m[1];
+  if ((m = code.match(/^Numpad(\d)$/))) return "key.keyboard.keypad." + m[1];
+  return CODE_KEYS[code] ? "key.keyboard." + CODE_KEYS[code] : null;
+}
+function keyLabel(k) {
+  if (!k || k === "key.keyboard.unknown") return "Not bound";
+  if (k.startsWith("key.mouse.")) { const b = k.slice(10); return ({left: "Left click", right: "Right click", middle: "Middle click"})[b] || "Mouse " + b; }
+  const b = k.replace("key.keyboard.", "");
+  const names = {space: "Space", "left.shift": "Left Shift", "right.shift": "Right Shift", "left.control": "Left Ctrl", "right.control": "Right Ctrl",
+    "left.alt": "Left Alt", "right.alt": "Right Alt", "left.win": "Left Win", "right.win": "Right Win", tab: "Tab", "caps.lock": "Caps Lock",
+    enter: "Enter", backspace: "Backspace", "grave.accent": "`", minus: "-", equal: "=", "left.bracket": "[", "right.bracket": "]", backslash: "\\",
+    semicolon: ";", apostrophe: "'", comma: ",", period: ".", slash: "/", up: "Up", down: "Down", left: "Left", right: "Right", insert: "Insert",
+    delete: "Delete", home: "Home", end: "End", "page.up": "Page Up", "page.down": "Page Down", escape: "Esc"};
+  if (b.startsWith("keypad.")) return "Numpad " + (({add: "+", subtract: "-", multiply: "*", divide: "/", decimal: ".", enter: "Enter"})[b.slice(7)] || b.slice(7));
+  return names[b] || (b.length <= 3 ? b.toUpperCase() : b);
+}
+async function loadKeys() {
+  toolsLoading("Reading the game's key settings...");
+  try { TOOLS.keys = await api("/api/keys", {id: TOOLS.id}); TOOLS.draft = {}; drawKeys(); } catch (e) { toolsErr(e); }
+}
+function keyOf(b) { return TOOLS.draft[b.name] || b.key; }
+function keyClashes() {
+  const by = {};
+  (TOOLS.keys.binds || []).forEach(b => { const k = keyOf(b); if (k !== "key.keyboard.unknown") (by[k + "|" + b.modifier] = by[k + "|" + b.modifier] || []).push(b); });
+  return by;
+}
+function drawKeys() {
+  const K = TOOLS.keys;
+  if (K.missing) { $("#toolsBody").innerHTML = `<div class="tools-empty"><b>No key settings yet</b><p>Start this instance in Minecraft once. The game saves its keys when you quit, and they show up here.</p></div>`; return; }
+  const groups = keyClashes(), clashOf = b => (groups[keyOf(b) + "|" + b.modifier] || []).filter(o => o !== b);
+  const nClash = (K.binds || []).filter(b => clashOf(b).length).length, nDraft = Object.keys(TOOLS.draft).length;
+  const q = TOOLS.q.toLowerCase();
+  const shown = K.binds.filter(b => (TOOLS.filter !== "clash" || clashOf(b).length) && (!q || (b.label + " " + b.group + " " + keyLabel(keyOf(b))).toLowerCase().includes(q)));
+  const byGroup = {};
+  shown.forEach(b => (byGroup[b.group] = byGroup[b.group] || []).push(b));
+  const order = Object.keys(byGroup).sort((a, b) => (a === "Minecraft" ? -1 : b === "Minecraft" ? 1 : a.localeCompare(b)));
+  $("#toolsBody").innerHTML = `
+    ${K.running ? `<div class="tools-note warn">Minecraft is open. Close it before saving, or it puts the old keys back when it quits.</div>` : ""}
+    <div class="keys-bar">
+      <input class="keys-q" id="keysQ" placeholder="Search keys" value="${esc(TOOLS.q)}" aria-label="Search keys">
+      <div class="seg"><button data-kf="all" class="${TOOLS.filter === "all" ? "on" : ""}">All ${K.binds.length}</button><button data-kf="clash" class="${TOOLS.filter === "clash" ? "on" : ""}">Clashes <b class="${nClash ? "kc" : ""}">${nClash}</b></button></div>
+      <span class="grow"></span>
+      ${nClash ? `<button class="btn sm" id="keysFix">Fix clashes for me</button>` : ""}
+      ${nDraft ? `<button class="btn quiet sm" id="keysUndo">Undo</button><button class="btn go sm" id="keysSave">Save ${nDraft} ${nDraft === 1 ? "change" : "changes"}</button>` : ""}
+    </div>
+    <div class="keys-list">${order.map(g => `<div class="kg"><h4>${esc(g)}</h4>${byGroup[g].map(b => {
+      const c = clashOf(b), changed = TOOLS.draft[b.name];
+      return `<div class="krow ${c.length ? "clash" : ""} ${changed ? "changed" : ""}"><div class="kl"><b>${esc(b.label)}</b>${c.length ? `<small>Same key as ${esc(c.slice(0, 2).map(o => o.label).join(", "))}${c.length > 2 ? ` and ${c.length - 2} more` : ""}</small>` : ""}</div>
+        <button class="kbtn" data-kname="${esc(b.name)}">${b.modifier ? esc(b.modifier.charAt(0) + b.modifier.slice(1).toLowerCase()) + " + " : ""}${esc(keyLabel(keyOf(b)))}</button>
+        <button class="kx" data-kun="${esc(b.name)}" title="Unbind" aria-label="Unbind ${esc(b.label)}">&times;</button></div>`;
+    }).join("")}</div>`).join("") || `<p class="help">${TOOLS.filter === "clash" ? "No clashes. Every key does one thing." : "Nothing matches."}</p>`}</div>`;
+  $("#toolsFoot").textContent = "Changes are saved to this instance's options.txt. ModHub keeps a copy of the original.";
+  const qi = $("#keysQ"); qi.oninput = () => { TOOLS.q = qi.value; const pos = qi.selectionStart; drawKeys(); const n = $("#keysQ"); n.focus(); n.setSelectionRange(pos, pos); };
+  $$("[data-kf]").forEach(b => b.onclick = () => { TOOLS.filter = b.dataset.kf; drawKeys(); });
+  $$("[data-kname]").forEach(b => b.onclick = () => captureKey(b));
+  $$("[data-kun]").forEach(b => b.onclick = () => { TOOLS.draft[b.dataset.kun] = "key.keyboard.unknown"; drawKeys(); });
+  if ($("#keysUndo")) $("#keysUndo").onclick = () => { TOOLS.draft = {}; drawKeys(); };
+  if ($("#keysFix")) $("#keysFix").onclick = fixKeyClashes;
+  if ($("#keysSave")) $("#keysSave").onclick = saveKeys;
+}
+function captureKey(btn) {
+  const name = btn.dataset.kname;
+  btn.classList.add("listening"); btn.textContent = "Press a key or click";
+  const done = mc => {
+    document.removeEventListener("keydown", onKey, true); btn.removeEventListener("mousedown", onMouse, true); document.removeEventListener("mousedown", away, true);
+    if (mc) { const b = TOOLS.keys.binds.find(x => x.name === name); if (b && mc === b.key) delete TOOLS.draft[name]; else TOOLS.draft[name] = mc; }
+    drawKeys();
+  };
+  const onKey = e => { e.preventDefault(); e.stopPropagation(); if (e.code === "Escape") return done(null); const mc = codeToMc(e.code); if (mc) done(mc); };
+  const onMouse = e => { e.preventDefault(); e.stopPropagation(); done(["key.mouse.left", "key.mouse.middle", "key.mouse.right", "key.mouse.4", "key.mouse.5"][e.button] || null); };
+  const away = e => { if (e.target !== btn) done(null); };
+  setTimeout(() => { document.addEventListener("keydown", onKey, true); btn.addEventListener("mousedown", onMouse, true); document.addEventListener("mousedown", away, true); }, 0);
+}
+function fixKeyClashes() {
+  const used = new Set(TOOLS.keys.binds.map(b => keyOf(b)));
+  const free = (TOOLS.keys.free || []).filter(k => !used.has(k));
+  let moved = 0;
+  Object.values(keyClashes()).forEach(list => {
+    if (list.length < 2) return;
+    const keep = list.find(b => b.group === "Minecraft") || list[0];
+    list.filter(b => b !== keep).forEach(b => { const k = free.shift(); if (k) { TOOLS.draft[b.name] = k; moved++; } });
+  });
+  TOOLS.filter = "all"; drawKeys();
+  toast(moved ? `Moved ${plural(moved, "key", "keys")} to free ones. Check them, then save` : "No free keys left to use");
+}
+async function saveKeys() {
+  const b = $("#keysSave"); b.disabled = true; b.innerHTML = `<span class="spin"></span> Saving`;
+  try { const r = await api("/api/keys/save", {id: TOOLS.id, changes: TOOLS.draft}); TOOLS.keys = r; TOOLS.draft = {}; drawKeys(); toast(`Saved ${plural(r.saved, "key", "keys")}`); }
+  catch (e) { toast(e.message); b.disabled = false; b.textContent = "Save changes"; }
+}
+
+/* why is this here */
+async function loadMods() {
+  toolsLoading("Looking at the mods...");
+  try { TOOLS.mods = (await api("/api/instance/mods", {id: TOOLS.id})).mods; drawMods(); } catch (e) { toolsErr(e); }
+}
+function modWhy(m) {
+  const by = f => TOOLS.mods.find(x => x.file === f);
+  if (m.source === "library") return `You added <b>${esc(m.name)}</b> to your library.`;
+  if (m.source === "hand") return `This file was put in the mods folder by hand (or by another app), not by ModHub.`;
+  const chain = [], seen = new Set([m.file]);
+  let cur = m;
+  while (cur && cur.needed_by.length && chain.length < 5) {
+    const next = cur.needed_by.map(by).find(x => x && !seen.has(x.file));
+    if (!next) break;
+    chain.push(next); seen.add(next.file); cur = next;
+    if (next.source !== "dependency") break;
+  }
+  if (!chain.length) return `ModHub added <b>${esc(m.name)}</b> because another mod needed it, but <b>nothing needs it any more</b>.`;
+  const root = chain[chain.length - 1], B = x => `<b>${esc(x.name)}</b>`;
+  let t = `ModHub added ${B(m)} because ${B(chain[0])} needs it`;
+  for (let i = 1; i < chain.length; i++) t += `. ${B(chain[i - 1])} is there for ${B(chain[i])}`;
+  return t + (root.source === "library" ? (chain.length === 1 ? `, and you added ${B(root)} to your library.` : `, which you added to your library.`) : ".");
+}
+function drawMods() {
+  const q = TOOLS.modQ.toLowerCase(), list = TOOLS.mods.filter(m => !q || (m.name + " " + m.id).toLowerCase().includes(q));
+  const tag = m => !m.on ? `<span class="tag">Off</span>` : m.unneeded ? `<span class="tag warn">Not needed</span>` :
+    m.source === "library" ? `<span class="tag lib">Your library</span>` : m.source === "hand" ? `<span class="tag">Added by hand</span>` : `<span class="tag">Needed by ${m.needed_by.length}</span>`;
+  const n = f => (TOOLS.mods.find(x => x.file === f) || {}).name || f;
+  const unneeded = TOOLS.mods.filter(m => m.unneeded).length;
+  $("#toolsBody").innerHTML = `<div class="keys-bar"><input class="keys-q" id="modQ" placeholder="Search ${TOOLS.mods.length} mods" value="${esc(TOOLS.modQ)}" aria-label="Search mods"><span class="grow"></span>${unneeded ? `<span class="help">${plural(unneeded, "mod isn't", "mods aren't")} needed any more</span>` : ""}</div>
+    <div class="why-list">${list.map(m => `<div class="why ${TOOLS.open === m.file ? "open" : ""}" data-why="${esc(m.file)}">
+      <button class="why-h">${m.icon ? `<img src="${esc(m.icon)}" alt="">` : `<span class="why-ph">${esc((m.name || "?").charAt(0))}</span>`}<span class="grow"><b>${esc(m.name)}</b><small>${esc(m.version || m.file)}</small></span>${tag(m)}</button>
+      ${TOOLS.open === m.file ? `<div class="why-b"><p>${modWhy(m)}</p>
+        <div class="why-cols"><div><h5>It needs</h5>${m.needs_files.length ? m.needs_files.map(f => `<button class="chip" data-jump="${esc(f)}">${esc(n(f))}</button>`).join("") : `<span class="help">Nothing else</span>`}</div>
+        <div><h5>Needed by</h5>${m.needed_by.length ? m.needed_by.map(f => `<button class="chip" data-jump="${esc(f)}">${esc(n(f))}</button>`).join("") : `<span class="help">No other mods</span>`}</div></div>
+        ${m.unneeded ? `<button class="btn sm" data-modoff="${esc(m.file)}">Turn it off</button>` : ""}</div>` : ""}
+    </div>`).join("")}</div>`;
+  $("#toolsFoot").textContent = "Tap a mod to see why it's in this instance.";
+  const qi = $("#modQ"); qi.oninput = () => { TOOLS.modQ = qi.value; const pos = qi.selectionStart; drawMods(); const x = $("#modQ"); x.focus(); x.setSelectionRange(pos, pos); };
+  $$(".why-h").forEach(b => b.onclick = () => { const f = b.parentElement.dataset.why; TOOLS.open = TOOLS.open === f ? null : f; drawMods(); });
+  $$("[data-jump]").forEach(b => b.onclick = () => { TOOLS.open = b.dataset.jump; TOOLS.modQ = ""; drawMods(); const el = $(`[data-why="${CSS.escape(b.dataset.jump)}"]`); if (el) el.scrollIntoView({block: "nearest", behavior: "smooth"}); });
+  $$("[data-modoff]").forEach(b => b.onclick = async () => { try { TOOLS.mods = (await api("/api/instance/mod_off", {id: TOOLS.id, file: b.dataset.modoff})).mods; TOOLS.open = null; drawMods(); toast("Turned it off. You can turn it back on by renaming the file"); } catch (e) { toast(e.message); } });
+}
+
+/* time machine */
+async function loadTm() {
+  toolsLoading("Opening the timeline...");
+  try { drawTm(await api("/api/tm", {id: TOOLS.id})); } catch (e) { toolsErr(e); }
+}
+function drawTm(d) {
+  const list = d.snapshots || [];
+  const fmt = at => new Date(at).toLocaleString([], {weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit"});
+  $("#toolsBody").innerHTML = (d.running ? `<div class="tools-note warn">Minecraft is open. Close it before going back.</div>` : "") +
+    (list.length ? `<ol class="tm">${list.map((s, i) => `<li class="${s.current ? "now" : ""}"><span class="tm-dot" aria-hidden="true"></span>
+      <div class="grow"><div class="tm-when">${s.current ? `<b class="tm-now">Now</b> ` : ""}${esc(fmt(s.at))} <span class="help">${esc(timeAgo(s.at))}</span></div>
+      <div class="tm-what">${esc(s.label)}</div>${s.detail ? `<div class="help">${esc(s.detail)}</div>` : ""}<div class="help">${plural(s.mods, "mod", "mods")}${s.off ? `, ${s.off} off` : ""}</div></div>
+      ${s.current ? "" : `<button class="btn sm" data-tmgo="${esc(s.at)}">Go back to this</button>`}</li>`).join("")}</ol>`
+      : `<div class="tools-empty"><b>The timeline starts now</b><p>ModHub remembers this instance's mods every time they change, whether ModHub changed them or you did. Come back after your next update.</p></div>`);
+  $("#toolsFoot").textContent = "Keeps the last 30 changes. Worlds and settings aren't touched, only mods.";
+  $$("[data-tmgo]").forEach(b => b.onclick = async () => {
+    if (!confirmInline(b, "Sure? Click again")) return;
+    b.disabled = true; b.innerHTML = `<span class="spin"></span> Going back`;
+    try { const r = await follow((await api("/api/tm/restore", {id: TOOLS.id, at: b.dataset.tmgo})).job); toast(`${r.instance} is back to ${r.when}`); loadTm(); S = await api("/api/state"); renderInstances(); }
+    catch (e) { toast(e.message); b.disabled = false; b.textContent = "Go back to this"; }
+  });
+}
+
+/* storage */
+function fmtBytes(n) { if (!n) return "0 MB"; const u = ["B", "KB", "MB", "GB", "TB"]; let i = Math.min(4, Math.floor(Math.log(n) / Math.log(1024))); return (n / Math.pow(1024, i)).toFixed(i >= 3 ? 1 : 0) + " " + u[i]; }
+const PART_NAMES = {saves: "Worlds", mods: "Mods", resourcepacks: "Resource packs", shaderpacks: "Shaders", screenshots: "Screenshots", logs: "Logs", "crash-reports": "Crash reports"};
+async function loadStorage() {
+  const box = $("#storageBody");
+  box.innerHTML = `<p class="help"><span class="spin"></span> Measuring your instances...</p>`;
+  try { drawStorage(await follow((await api("/api/storage")).job)); } catch (e) { box.innerHTML = `<p class="help" style="color:var(--missing)">${esc(e.message)}</p><button class="btn" id="storageGo">Try again</button>`; $("#storageGo").onclick = loadStorage; }
+}
+function drawStorage(d) {
+  const max = Math.max(1, ...d.instances.map(i => i.total)), total = d.instances.reduce((a, i) => a + i.total, 0) + Object.values(d.modhub).reduce((a, b) => a + b, 0);
+  const keys = Object.keys(PART_NAMES);
+  $("#storageBody").innerHTML = `<p class="st-total"><b>${fmtBytes(total)}</b> in your instances and ModHub</p>
+    <div class="st-legend">${keys.map((k, i) => `<span><i class="sp${i}"></i>${PART_NAMES[k]}</span>`).join("")}</div>
+    ${d.instances.map(r => `<div class="st-row"><div class="st-top"><b>${esc(r.name)}</b><span class="help">${r.played ? `Played ${esc(timeAgo(r.played))}` : "Not played yet"}</span><span class="grow"></span><b>${fmtBytes(r.total)}</b><button class="btn quiet sm" data-stopen="${esc(r.path)}">Show folder</button></div>
+      <div class="st-bar" style="--w:${Math.max(2, r.total / max * 100)}%">${keys.map((k, i) => r.parts[k] ? `<i class="sp${i}" style="flex:${r.parts[k]}" title="${PART_NAMES[k]}: ${fmtBytes(r.parts[k])}"></i>` : "").join("")}</div></div>`).join("")}
+    <div class="st-own"><h4>ModHub's own files</h4>${Object.entries(d.modhub).map(([k, v]) => `<span>${esc(k)} <b>${fmtBytes(v)}</b></span>`).join("")}</div>
+    <h4 class="st-h">Safe to clear</h4>
+    ${d.cleanups.map(c => `<label class="check st-clean"><input type="checkbox" data-sc="${c.key}" ${c.count ? "checked" : "disabled"}><span class="grow"><b>${esc(c.label)}</b><small>${esc(c.desc)}</small></span><b>${c.count ? fmtBytes(c.size) : "Nothing"}</b></label>`).join("")}
+    <label class="check st-clean"><input type="checkbox" data-sc="tm"><span class="grow"><b>Old time machine points</b><small>Points more than 30 days old. Each instance keeps at least its latest one.</small></span><b>${fmtBytes(d.modhub["Time machine"] || 0)} in all</b></label>
+    <div class="actions"><button class="btn go" id="storageClean">Clear selected</button><button class="btn quiet" id="storageGo">Measure again</button></div>`;
+  $$("[data-stopen]").forEach(b => b.onclick = () => api("/api/open", {path: b.dataset.stopen}).catch(e => toast(e.message)));
+  $("#storageGo").onclick = loadStorage;
+  $("#storageClean").onclick = async () => {
+    const keys = $$("[data-sc]:checked").map(x => x.dataset.sc); if (!keys.length) return toast("Pick something to clear");
+    try { const r = await api("/api/storage/clean", {keys}); toast(r.files ? `Cleared ${plural(r.files, "file", "files")}, ${fmtBytes(r.freed)}` : "Cleared"); loadStorage(); } catch (e) { toast(e.message); }
+  };
+}
+$("#storageGo").onclick = loadStorage;
+
+/* popular with ModHub users */
+let popData = null, popFor = "";
+async function renderHomePop() {
+  const box = $("#homePop"); if (!box) return;
+  const v = (S.last || {}).version || ((S.versions || []).find(x => x.type === "release") || {}).v || "", ld = (S.last || {}).loader || S.loader || "fabric";
+  const head = `<div class="hc-h"><div class="grow"><h3>Popular with ModHub players <span class="beta-tag">Beta</span></h3><small>${v ? `The mods ModHub players use most, for Minecraft ${esc(v)}` : ""}</small></div>
+    <label class="check pop-share" title="Adds 1 to each of your mods' anonymous tally, once. Nothing about you is sent."><input type="checkbox" id="popShare" ${S.pop_share !== false ? "checked" : ""}> Count my mods</label></div>`;
+  const key = v + "|" + ld;
+  const paint = () => {
+    box.innerHTML = head + (popData.length ? `<div class="hpicks">${popData.slice(0, 8).map((m, i) => `<button class="hpick" data-pp="${i}">${ico(m)}<div class="body"><div class="t">${esc(m.name)}${isFav(m) ? ` <span class="tag lib">Yours</span>` : ""}</div><div class="s">${m.players} ${m.players === 1 ? "player" : "players"}</div></div></button>`).join("")}</div>`
+      : `<p class="h-empty">Not enough ModHub players have counted their mods yet. Check back soon.</p>`);
+    $$("#homePop [data-pp]").forEach(b => b.onclick = () => openModPage(popData[+b.dataset.pp]));
+    $("#popShare").onchange = async e => { try { S = await api("/api/popular/share", {on: e.target.checked}); toast(e.target.checked ? "Thanks. Your mods count towards Popular" : "Your mods won't be counted"); } catch (err) { toast(err.message); } };
+  };
+  if (popData && popFor === key) return paint();
+  box.innerHTML = head + `<div class="hpicks">${Array.from({length: 4}, () => `<div class="dskel" style="height:60px"></div>`).join("")}</div>`;
+  try { popData = (await api("/api/popular", {version: v, loader: ld})).mods || []; popFor = key; } catch (e) { popData = []; }
+  paint();
+}
 /* ---------- 4.2.1: open a pack from a link, a .modhub file, or a copied link ---------- */
 $("#shareLinkCopy").onclick = () => { if ($("#shareLink").value) copyText($("#shareLink").value, "Link copied. Send it to a friend"); };
 $("#clipSet").onchange = async e => { try { S = await api("/api/share/clip_setting", {on: e.target.checked}); } catch (err) { toast(err.message); } };
@@ -10296,6 +11204,9 @@ function renderHome() {
     + (fixes.length ? fixes.map(c => `<div class="hrow"><div class="ico" style="color:var(--ready)">&#10003;</div><div class="body"><div class="t">${esc(c.instance || "An instance")}</div><div class="s">${plural((c.autofix.fixed || []).length, "fix", "fixes")}${c.kind === "precheck" ? " before you played" : " after a crash"}</div></div><div class="ver">${esc(timeAgo(c.at || c.time || ""))}</div></div>`).join("")
       : `<p class="h-empty">Nothing's needed fixing lately. ModHub checks your mods whenever they change.</p>`);
   renderHomeWatch(); renderHomeLive();
+  $("#homePop").classList.toggle("hidden", !(S.features || []).includes("popular"));
+  $("#storageCard").classList.toggle("hidden", !(S.features || []).includes("storage"));
+  if ((S.features || []).includes("popular")) renderHomePop();
   // picks
   renderHomePicks();
   $("#homeCheck") && ($("#homeCheck").onclick = checkModUpdates);
