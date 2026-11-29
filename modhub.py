@@ -53,10 +53,15 @@ from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-APP_VERSION = "4.0.8"
+APP_VERSION = "4.1"
 FROZEN = bool(getattr(sys, "frozen", False))  # running inside ModHub.exe
 # What's new in each version of ModHub, newest first. Shown after an update, before one, and in Settings.
 APP_CHANGES = [
+    {"version": "4.1", "notes": [
+        "Watch for mods that aren't out yet. When a mod isn't available for your Minecraft version, open its page and choose Tell me when it's out. ModHub checks every hour and lets you know as soon as it's released.",
+        "Optionally, ModHub can add a watched mod to your library and your instances automatically the moment it's released.",
+        "A new Watching card on the Home page lists every mod you're waiting for, including the ones in your library. You can check them or stop watching them from there.",
+    ]},
     {"version": "4.0.2", "notes": [
         "ModHub is now available for Linux. Download it from the website, extract the archive and run ModHub.",
     ]},
@@ -2056,19 +2061,35 @@ def _loadout(lid):
     return lid, lo
 
 
+def _pack_data(lo):
+    mr = [f for f in lo["favorites"] if f.get("source") == "modrinth"]
+    return {"n": lo["name"], "m": [SHARE_KINDS.get(f.get("kind") or "mod", "m") + str(f["id"]) for f in mr]}
+
+
+def _pack_items(data):
+    items = []
+    for x in (data.get("m") or [])[:500] if isinstance(data, dict) else []:
+        if isinstance(x, str) and len(x) > 1 and x[0] in SHARE_KINDS_BACK and re.fullmatch(r"[A-Za-z0-9]{2,32}", x[1:]):
+            items.append({"id": x[1:], "kind": SHARE_KINDS_BACK[x[0]]})
+    return items
+
+
 def share_code(lid=None):
     import base64, zlib
     _, lo = _loadout(lid)
     mr = [f for f in lo["favorites"] if f.get("source") == "modrinth"]
     if not mr:
         raise UserError(f"\"{lo['name']}\" has no Modrinth mods to share yet. Files you added yourself can't go in a share code.")
-    data = json.dumps({"n": lo["name"], "m": [SHARE_KINDS.get(f.get("kind") or "mod", "m") + str(f["id"]) for f in mr]}, separators=(",", ":"))
+    data = json.dumps(_pack_data(lo), separators=(",", ":"))
     code = SHARE_PREFIX + base64.urlsafe_b64encode(zlib.compress(data.encode(), 9)).decode().rstrip("=")
     return {"code": code, "name": lo["name"], "count": len(mr), "own": len(lo["favorites"]) - len(mr)}
 
 
 def decode_share(text):
     import base64, zlib
+    lm = re.search(re.escape(LIVE_PREFIX) + r"([A-Za-z0-9]{10})", text or "")
+    if lm:
+        return live_fetch_pack(lm.group(1))
     m = re.search(re.escape(SHARE_PREFIX) + r"([A-Za-z0-9_-]{8,20000})", text or "")
     if not m:
         raise UserError("That doesn't look like a ModHub share code. They start with MH1-.")
@@ -2079,10 +2100,7 @@ def decode_share(text):
         data = json.loads(d.decompress(packed, 200_000).decode())
     except Exception:
         raise UserError("That share code is damaged. Ask for it again, and copy all of it.")
-    items = []
-    for x in (data.get("m") or [])[:500] if isinstance(data, dict) else []:
-        if isinstance(x, str) and len(x) > 1 and x[0] in SHARE_KINDS_BACK and re.fullmatch(r"[A-Za-z0-9]{2,32}", x[1:]):
-            items.append({"id": x[1:], "kind": SHARE_KINDS_BACK[x[0]]})
+    items = _pack_items(data)
     if not items:
         raise UserError("That share code has no mods in it.")
     return {"name": str(data.get("n") or "Shared modpack")[:40], "items": items, "own_files": []}
@@ -2096,11 +2114,12 @@ def _pack_preview(pack):
         if p:
             favs.append(mr_fav(p))
     token = uuid.uuid4().hex
-    SHARE_PENDING[token] = {"name": pack["name"], "favorites": favs, "own_files": pack.get("own_files", []), "at": time.time()}
+    SHARE_PENDING[token] = {"name": pack["name"], "favorites": favs, "own_files": pack.get("own_files", []), "at": time.time(),
+                            "live": pack.get("live"), "ids": [i["id"] for i in pack["items"]]}
     for k in [k for k, v in SHARE_PENDING.items() if time.time() - v["at"] > 3600]:
         SHARE_PENDING.pop(k, None)
     return {"token": token, "name": pack["name"], "items": favs, "missing": len(pack["items"]) - len(favs),
-            "own": [Path(x).name for x in pack.get("own_files", [])]}
+            "own": [Path(x).name for x in pack.get("own_files", [])], "live": bool(pack.get("live"))}
 
 
 def share_preview_code(code):
@@ -2181,6 +2200,9 @@ def share_import(token, mode="new", name=None):
                 nm, n = f"{base} {n}"[:40], n + 1
             lid = uuid.uuid4().hex[:8]
             CFG["loadouts"][lid] = {"name": nm, "favorites": []}
+            if pend.get("live"):
+                CFG["loadouts"][lid]["live"] = {"id": pend["live"]["id"], "rev": pend["live"]["rev"], "items": pend.get("ids", []),
+                                                "checked": now_iso(), "pack_name": pend["name"]}
             CFG["active_loadout"] = lid
             CFG["favorites"] = CFG["loadouts"][lid]["favorites"]
         have = {f"{f['source']}:{f['id']}" for f in CFG["favorites"]}
@@ -2205,7 +2227,7 @@ def share_import(token, mode="new", name=None):
                     p.unlink()
                 except OSError:
                     pass
-    return {"added": added, "own": own, "loadout": target, **state()}
+    return {"added": added, "own": own, "loadout": target, "following": bool(pend.get("live")) and mode == "new", **state()}
 
 
 def _downloads_dir():
@@ -2225,6 +2247,11 @@ def _unique(folder, stem, ext):
 
 def share_save_file(lid=None):
     c = share_code(lid)
+    lid, _ = _loadout(lid)
+    with CFG_LOCK:
+        hosted = (CFG.get("live_hosted") or {}).get(lid)
+    if hosted:
+        c["code"] = LIVE_PREFIX + hosted["id"]
     out = _unique(_downloads_dir(), c["name"], ".modhub")
     out.write_text(json.dumps({"format": "modhub-pack", "version": 1, "name": c["name"], "code": c["code"],
                                "made_with": f"ModHub {APP_VERSION}"}, indent=2), "utf-8")
@@ -2271,6 +2298,261 @@ def mrpack_job(job, lid, gv, loader):
     job.log(f"Saved {out.name}")
     return {"path": str(out), "file": out.name, "where": out.parent.name, "count": len(files) + len(extra),
             "left_out": [{"name": i["name"], "status": i["status"]} for i in items if i["status"] != "ready" and i.get("favorite")]}
+
+
+# =========================================================================== #
+# 4.1: live packs - a shared modpack that friends follow, kept on a small server
+# =========================================================================== #
+LIVE_PREFIX = "MH1L-"
+ENDPOINTS_FILE = "endpoints.json"
+LIVE_FOLLOW_SECONDS = 30 * 60
+LIVE_PUSH_SECONDS = 60
+
+
+def fetch_endpoints():
+    """Where the live-pack server lives. Kept in the repo so it can be switched on or moved without a new release."""
+    try:
+        req = urllib.request.Request(f"https://raw.githubusercontent.com/{REPO}/main/{ENDPOINTS_FILE}?t={int(time.time() // 300)}", headers={"User-Agent": USER_AGENT})
+        raw = json.loads(urllib.request.urlopen(req, timeout=15).read(5_000))
+    except urllib.error.HTTPError as e:
+        raw = {} if e.code == 404 else None
+    except Exception:
+        raw = None
+    if not isinstance(raw, dict):
+        return
+    u = raw.get("packs")
+    packs = u.rstrip("/") if isinstance(u, str) and re.fullmatch(r"https://[A-Za-z0-9.-]+(/[A-Za-z0-9._/-]*)?", u) and len(u) < 200 else ""
+    with CFG_LOCK:
+        if (CFG.get("endpoints") or {}).get("packs", "") != packs:
+            CFG["endpoints"] = {"packs": packs}
+            save_config(CFG)
+
+
+def live_url():
+    env = os.environ.get("MODHUB_PACKS_URL", "")
+    if env:
+        return env.rstrip("/")
+    with CFG_LOCK:
+        return (CFG.get("endpoints") or {}).get("packs", "")
+
+
+def _live_call(method, path, body=None, key=None):
+    base = live_url()
+    if not base:
+        raise UserError("Live packs aren't switched on yet. Check back soon.")
+    data = json.dumps(body).encode() if body is not None else None
+    hdrs = {"User-Agent": USER_AGENT, "Accept": "application/json"}
+    if data is not None:
+        hdrs["Content-Type"] = "application/json"
+    if key:
+        hdrs["Authorization"] = "Bearer " + key
+    req = urllib.request.Request(base + path, data=data, headers=hdrs, method=method)
+    try:
+        with urllib.request.urlopen(req, timeout=20) as r:
+            return json.loads(r.read(100_000) or b"null")
+    except urllib.error.HTTPError as e:
+        if e.code == 404:
+            return None
+        try:
+            msg = json.loads(e.read(5_000)).get("error") or ""
+        except Exception:
+            msg = ""
+        raise UserError(f"The live pack server said no: {msg or e.code}.")
+    except (urllib.error.URLError, TimeoutError, OSError) as e:
+        raise UserError(f"Couldn't reach the live pack server. Check your internet. ({e})")
+
+
+def _pack_hash(data):
+    return hashlib.sha256(json.dumps(data, sort_keys=True).encode()).hexdigest()[:20]
+
+
+def live_fetch_pack(pid):
+    r = _live_call("GET", f"/p/{pid}")
+    if not r:
+        raise UserError("That live pack isn't shared any more. Ask your friend for a new code.")
+    items = _pack_items(r.get("pack"))
+    if not items:
+        raise UserError("That live pack is empty.")
+    return {"name": str((r.get("pack") or {}).get("n") or "Shared modpack")[:40], "items": items, "own_files": [],
+            "live": {"id": pid, "rev": int(r.get("rev") or 1)}}
+
+
+def live_start(lid):
+    lid, lo = _loadout(lid)
+    with CFG_LOCK:
+        hosted = (CFG.get("live_hosted") or {}).get(lid)
+    if hosted:
+        return {"code": LIVE_PREFIX + hosted["id"], "name": lo["name"]}
+    data = _pack_data(lo)
+    if not data["m"]:
+        raise UserError(f"\"{lo['name']}\" has no Modrinth mods to share yet.")
+    r = _live_call("POST", "/p", {"pack": data})
+    if not r or not r.get("id") or not re.fullmatch(r"[A-Za-z0-9]{10}", r["id"]) or not re.fullmatch(r"[0-9a-f]{64}", r.get("key", "")):
+        raise UserError("The live pack server gave a strange answer. Try again later.")
+    with CFG_LOCK:
+        CFG.setdefault("live_hosted", {})[lid] = {"id": r["id"], "key": r["key"], "rev": int(r.get("rev") or 1),
+                                                   "hash": _pack_hash(data), "since": now_iso()}
+        save_config(CFG)
+    return {"code": LIVE_PREFIX + r["id"], "name": lo["name"]}
+
+
+def live_stop(lid):
+    with CFG_LOCK:
+        hosted = (CFG.get("live_hosted") or {}).pop(lid, None)
+        save_config(CFG)
+    if hosted:
+        try:
+            _live_call("DELETE", f"/p/{hosted['id']}", key=hosted["key"])
+        except UserError:
+            pass
+    return state()
+
+
+def live_push_once():
+    """Send changes from the packs you host. Runs every minute; only talks to the server when something changed."""
+    with CFG_LOCK:
+        hosted = json.loads(json.dumps(CFG.get("live_hosted") or {}))
+        loadouts = json.loads(json.dumps(CFG["loadouts"]))
+    for lid, h in hosted.items():
+        if lid not in loadouts:
+            live_stop(lid)
+            continue
+        data = _pack_data(loadouts[lid])
+        hh = _pack_hash(data)
+        if hh == h.get("hash") or not data["m"]:
+            continue
+        try:
+            r = _live_call("PUT", f"/p/{h['id']}", {"pack": data}, key=h["key"])
+        except UserError:
+            continue
+        with CFG_LOCK:
+            cur = (CFG.get("live_hosted") or {}).get(lid)
+            if not cur:
+                continue
+            if r is None:  # gone from the server (unused for a year): stop hosting it
+                CFG["live_hosted"].pop(lid, None)
+            else:
+                cur.update(hash=hh, rev=int(r.get("rev") or cur.get("rev", 1)), pushed=now_iso())
+            save_config(CFG)
+
+
+def live_check_follow(lid=None):
+    """Look for changes to the packs you follow. Small changes apply by themselves; anything that adds or removes mods asks first."""
+    with CFG_LOCK:
+        follow = {k: json.loads(json.dumps(v["live"])) for k, v in CFG["loadouts"].items()
+                  if isinstance(v.get("live"), dict) and not v["live"].get("ended") and (lid is None or k == lid)}
+    if not follow or not live_url():
+        return
+    for k, lv in follow.items():
+        try:
+            r = _live_call("GET", f"/p/{lv['id']}")
+        except UserError:
+            continue
+        with CFG_LOCK:
+            lo = CFG["loadouts"].get(k)
+            if not lo or not isinstance(lo.get("live"), dict):
+                continue
+            live = lo["live"]
+            live["checked"] = now_iso()
+            if r is None:
+                live["ended"] = True
+                live.pop("pending", None)
+                save_config(CFG)
+                continue
+            rev = int(r.get("rev") or 0)
+            if rev <= live.get("rev", 0) or (live.get("pending") or {}).get("rev") == rev:
+                save_config(CFG)
+                continue
+            new_ids = [i["id"] for i in _pack_items(r.get("pack"))]
+            old = set(live.get("items") or [])
+            added = [i for i in new_ids if i not in old]
+            removed = [i for i in live.get("items") or [] if i not in set(new_ids)]
+            save_config(CFG)
+        if not added and not removed:
+            with CFG_LOCK:
+                CFG["loadouts"][k]["live"].update(rev=rev, items=new_ids)
+                CFG["loadouts"][k]["live"].pop("pending", None)
+                save_config(CFG)
+            continue
+        found = {}
+        if added:
+            try:
+                found = mr_projects(added)
+            except Exception:
+                continue
+        add_favs = [mr_fav(found[i]) for i in added if i in found]
+        with CFG_LOCK:
+            lo = CFG["loadouts"].get(k)
+            if not lo or not isinstance(lo.get("live"), dict):
+                continue
+            names = {str(f["id"]): f for f in lo["favorites"] if f.get("source") == "modrinth"}
+            rem = [{"id": i, "name": names[i].get("name", i), "icon": names[i].get("icon", "")} for i in removed if i in names]
+            lo["live"]["pending"] = {"rev": rev, "items": new_ids, "at": now_iso(), "added": add_favs, "removed": rem,
+                                     "name": str((r.get("pack") or {}).get("n") or "")[:40]}
+            save_config(CFG)
+            print(f"The live pack {lo['name']} changed: {len(add_favs)} added, {len(rem)} removed")
+
+
+def live_apply_job(job, lid):
+    with CFG_LOCK:
+        lo = CFG["loadouts"].get(lid)
+        p = ((lo or {}).get("live") or {}).get("pending")
+        if not p:
+            raise UserError("That pack is already up to date.")
+        gone = {r["id"] for r in p["removed"]}
+        lo["favorites"][:] = [f for f in lo["favorites"] if not (f.get("source") == "modrinth" and str(f["id"]) in gone)]
+        have = {str(f["id"]) for f in lo["favorites"] if f.get("source") == "modrinth"}
+        added = [f for f in p["added"] if str(f["id"]) not in have]
+        lo["favorites"].extend(added)
+        lo["live"].update(rev=p["rev"], items=p["items"])
+        lo["live"].pop("pending", None)
+        recs = [r for r in CFG.get("installs", []) if r.get("loadout") == lid and not r["export"]]
+        save_config(CFG)
+    job.log(f"{lo['name']}: added {len(added)}, removed {len(gone)}")
+    done = []
+    for i, rec in enumerate(recs):
+        if rec.get("path") and not Path(rec["path"]).parent.exists():
+            continue
+        job.log(f"--- {rec['name']}")
+        try:
+            install_job(job, install_request(rec), remember=False)
+            done.append(rec["name"])
+        except UserError as e:
+            job.log(f"{rec['name']}: {e}")
+        job.progress = (i + 1) / max(len(recs), 1)
+    return {"added": len(added), "removed": len(gone), "instances": done, "loadout": lo["name"]}
+
+
+def live_view(cfg):
+    out = []
+    for lid, h in (cfg.get("live_hosted") or {}).items():
+        lo = cfg["loadouts"].get(lid)
+        if lo:
+            out.append({"loadout": lid, "name": lo["name"], "role": "host", "code": LIVE_PREFIX + h["id"],
+                        "since": h.get("since", ""), "pushed": h.get("pushed", "")})
+    for lid, lo in cfg["loadouts"].items():
+        lv = lo.get("live")
+        if isinstance(lv, dict):
+            out.append({"loadout": lid, "name": lo["name"], "role": "follow", "code": LIVE_PREFIX + lv["id"],
+                        "checked": lv.get("checked", ""), "ended": bool(lv.get("ended")),
+                        "pending": {**{k: lv["pending"][k] for k in ("added", "removed", "rev", "at")}, "later": bool(lv["pending"].get("later"))} if lv.get("pending") else None})
+    return out
+
+
+def live_watch():
+    time.sleep(25)
+    fetch_endpoints()
+    last_follow = 0
+    while True:
+        try:
+            if time.time() - last_follow > LIVE_FOLLOW_SECONDS:
+                fetch_endpoints()
+                live_check_follow()
+                last_follow = time.time()
+            live_push_once()
+        except Exception:
+            traceback.print_exc()
+        time.sleep(LIVE_PUSH_SECONDS)
 
 
 # =========================================================================== #
@@ -2979,7 +3261,7 @@ def record_install(req, ctx, lid, lname, mods_dir, export, items, updates=None):
                 continue
             wk = f"{it['key']}|{ctx['gv']}|{ctx['loader']}"
             if it["status"] == "not_ready":
-                watch[wk] = {"key": it["key"], "id": it["id"], "kind": it.get("kind", "mod"), "name": it["name"],
+                watch[wk] = {**watch.get(wk, {}), "key": it["key"], "id": it["id"], "kind": it.get("kind", "mod"), "name": it["name"],
                              "icon": it.get("icon", ""), "url": it.get("url", ""), "version": ctx["gv"],
                              "loader": ctx["loader"], "since": watch.get(wk, {}).get("since", now)}
             else:
@@ -3063,7 +3345,7 @@ def update_all_job(job):
     return {"summary": summary}
 
 
-WATCH_SECONDS = 3 * 60 * 60
+WATCH_SECONDS = 60 * 60
 
 
 def watch_loaders(kind, loader):
@@ -3091,7 +3373,45 @@ def check_watched():
             save_config(CFG)
         for _, c in found:
             print(f"{c['name']} is now out for Minecraft {c['version']}")
+            if c.get("auto"):
+                watch_auto_add(c)
     return [c for _, c in found]
+
+
+def watch_add(mod, version, loader, auto=False):
+    """Tap the bell: keep an eye on a mod that isn't out for this version yet."""
+    pid = str(mod.get("id") or "")
+    version = str(version or "").strip()
+    if not re.fullmatch(r"[\w.-]{1,64}", pid) or not re.fullmatch(r"[\w.+-]{1,40}", version):
+        raise UserError("Pick a Minecraft version first.")
+    loader = loader if loader in LOADERS else "fabric"
+    kind = mod.get("kind") if mod.get("kind") in ("resourcepack", "shader") else "mod"
+    key = f"modrinth:{pid}"
+    wk = f"{key}|{version}|{loader}"
+    with CFG_LOCK:
+        w = CFG.setdefault("watch", {})
+        w[wk] = {**w.get(wk, {}), "key": key, "id": pid, "kind": kind, "name": str(mod.get("name") or pid)[:80],
+                 "icon": str(mod.get("icon") or "")[:400], "url": str(mod.get("url") or "")[:400], "slug": str(mod.get("slug") or "")[:80],
+                 "desc": str(mod.get("desc") or "")[:300], "version": version, "loader": loader,
+                 "since": w.get(wk, {}).get("since") or now_iso(), "manual": True, "auto": bool(auto)}
+        save_config(CFG)
+    return state()
+
+
+def watch_auto_add(c):
+    """It's out and you asked ModHub to add it: put it in your library, then into your instances for that version."""
+    fav = {"source": "modrinth", "id": c["id"], "slug": c.get("slug", ""), "name": c["name"], "icon": c.get("icon", ""),
+           "desc": c.get("desc", ""), "url": c.get("url", ""), "kind": c.get("kind", "mod")}
+    with CFG_LOCK:
+        if not any(f.get("source") == "modrinth" and str(f["id"]) == str(c["id"]) for f in CFG["favorites"]):
+            CFG["favorites"].append(fav)
+        for x in CFG.get("caught_up", []):
+            if x["key"] == c["key"] and x["version"] == c["version"]:
+                x["auto_added"] = True
+        has = any(r["version"] == c["version"] and not r["export"] for r in CFG.get("installs", []))
+        save_config(CFG)
+    if has:
+        start_job(apply_caught_up_job, c["key"], c["version"])
 
 
 def watch_loop():
@@ -4184,6 +4504,8 @@ def state():
             "loadouts": loadouts_view(CFG), "active_loadout": cfg.get("active_loadout"),
             "installs": cfg.get("installs", []), "caught_up": cfg.get("caught_up", []),
             "watching": len(cfg.get("watch") or {}), "crashes": cfg.get("crashes", []),
+            "watch_list": sorted([{**w, "wk": k} for k, w in (cfg.get("watch") or {}).items()], key=lambda w: w.get("since", ""), reverse=True),
+            "live_packs": live_view(cfg), "live_enabled": bool(live_url()),
             "update_source": current_update_source(cfg), "update_auto": cfg.get("update_auto", True),
             "update_last_check": cfg.get("update_last_check"), "just_updated": cfg.get("just_updated"),
             "mod_updates": cfg.get("mod_updates"), "live_ping": cfg.get("live_ping"), "dev_mode": bool(cfg.get("dev_mode")), "dev_features": dev_features(cfg) if cfg.get("dev_mode") else {}, "notice": current_notice(cfg), "dev_has_token": bool(cfg.get("dev_github_token")), "pinned": PIN_FILE.exists(), "theme": theme_of(cfg), "secrets": [x for x in cfg.get("secrets", []) if x in SECRETS], "frozen": FROZEN, "os": platform.system(), "app_switch": app_switch_state(),
@@ -4338,6 +4660,20 @@ def api(path, body):
             raise UserError("That crash isn't here any more.")
         return {"text": f"My modded Minecraft ({c['version']}, {LOADER_NAMES_PY.get(c['loader'], c['loader'])}) crashed. "
                         f"Can you tell me why and how to fix it? Here's the crash report:\n\n" + crash_excerpt(c["file"])}
+    if path == "/api/watch/add":
+        return watch_add(body.get("mod") or {}, body.get("version"), body.get("loader"), body.get("auto"))
+    if path == "/api/watch/remove":
+        with CFG_LOCK:
+            (CFG.get("watch") or {}).pop(str(body.get("wk") or ""), None)
+            save_config(CFG)
+        return state()
+    if path == "/api/watch/auto":
+        with CFG_LOCK:
+            w = (CFG.get("watch") or {}).get(str(body.get("wk") or ""))
+            if w:
+                w["auto"] = bool(body.get("on"))
+                save_config(CFG)
+        return state()
     if path == "/api/caught_up/apply":
         return {"job": start_job(apply_caught_up_job, body.get("key"), body.get("version"))}
     if path == "/api/caught_up/dismiss":
@@ -4379,6 +4715,30 @@ def api(path, body):
         return share_preview_code(str(body.get("code") or "")[:600_000])
     if path == "/api/share/import":
         return share_import(str(body.get("token") or ""), "add" if body.get("mode") == "add" else "new", body.get("name"))
+    if path == "/api/share/live/start":
+        return {**live_start(body.get("loadout")), **state()}
+    if path == "/api/share/live/stop":
+        return live_stop(str(body.get("loadout") or ""))
+    if path == "/api/share/live/check":
+        lid = str(body.get("loadout") or "") or None
+        live_check_follow(lid)
+        return state()
+    if path == "/api/share/live/apply":
+        return {"job": start_job(live_apply_job, str(body.get("loadout") or ""))}
+    if path == "/api/share/live/later":
+        with CFG_LOCK:
+            lv = (CFG["loadouts"].get(str(body.get("loadout") or "")) or {}).get("live")
+            if isinstance(lv, dict) and lv.get("pending"):
+                lv["pending"]["later"] = True
+                save_config(CFG)
+        return state()
+    if path == "/api/share/live/unfollow":
+        with CFG_LOCK:
+            lo = CFG["loadouts"].get(str(body.get("loadout") or ""))
+            if lo:
+                lo.pop("live", None)
+                save_config(CFG)
+        return state()
     if path == "/api/live":
         with CFG_LOCK:
             CFG["live_ping"] = bool(body.get("on"))
@@ -5530,6 +5890,7 @@ def main():
     threading.Thread(target=mod_updates_watch, daemon=True).start()
     threading.Thread(target=live_loop, daemon=True).start()
     threading.Thread(target=notice_watch, daemon=True).start()
+    threading.Thread(target=live_watch, daemon=True).start()
     port = int(sys.argv[sys.argv.index("--port") + 1]) if "--port" in sys.argv else PREFERRED_PORT
     try:
         srv = ThreadingHTTPServer(("127.0.0.1", port), Handler)
@@ -6525,7 +6886,7 @@ h1{font-size:36px;letter-spacing:-.8px;margin-bottom:6px}
 
 /* ================= 4.0: Home, mod updates, sharing ================= */
 .home-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:18px}
-.home-upd,.home-picks{grid-column:1 / -1}
+.home-upd,.home-picks,.home-wide{grid-column:1 / -1}
 @media (max-width:980px){.home-grid{grid-template-columns:minmax(0,1fr)}}
 .home-grid .card{margin:0}
 .hc-h{display:flex;align-items:center;gap:12px;margin-bottom:14px}
@@ -6637,6 +6998,28 @@ h1{font-size:36px;letter-spacing:-.8px;margin-bottom:6px}
 .dev-sec h4 .si svg{width:15px;height:15px}
 .dev-stats > div{background:rgb(var(--hi) / .03)}
 .dev-empty{margin-top:14px;color:var(--muted);font-size:14px;text-align:center;padding:18px;border:1px dashed rgb(var(--hi) / .12);border-radius:14px}
+
+/* 4.1: watching and live packs */
+.mp-status .grow{flex:1}
+.mp-status{align-items:center}
+.btn.bell svg,.bell-on svg{flex:none}
+.btn.bell{display:inline-flex;gap:7px;align-items:center}
+.mp-status.watching{border-color:rgb(var(--acc) / .45);background:rgb(var(--acc) / .08)}
+.bell-on{display:grid;place-items:center;width:30px;height:30px;border-radius:50%;background:rgb(var(--acc));color:#fff;flex:none;animation:ring 1.2s ease 1}
+@keyframes ring{10%,30%{transform:rotate(-14deg)}20%,40%{transform:rotate(14deg)}50%{transform:none}}
+.w-on{color:rgb(var(--acc2))}
+.w-auto{display:flex;margin-top:8px;font-size:13.5px}
+.icon-x{font-size:18px;line-height:1;padding:4px 10px}
+.live-ico{font-weight:800;color:#fff}
+.live-ico.host{background:rgb(var(--acc))}.live-ico.follow{background:var(--ready)}
+.live-box{margin:14px 0 4px}
+.live-on,.live-off{display:flex;gap:14px;align-items:flex-start;padding:14px 16px;border-radius:var(--r,12px);border:1px solid var(--line);background:var(--stone-2)}
+.live-on{border-color:rgb(var(--acc) / .5)}
+.live-on .share-code{margin-top:8px}.live-on .share-code input{flex:1;font:600 14px ui-monospace,monospace;letter-spacing:.5px}
+.live-dot{display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--ready);margin-right:7px;vertical-align:middle;animation:livepulse 1.8s infinite}
+@keyframes livepulse{0%{box-shadow:0 0 0 0 rgba(69,185,124,.6)}80%,100%{box-shadow:0 0 0 7px rgba(69,185,124,0)}}
+.live-note{display:flex;gap:6px;align-items:baseline;margin:10px 0;font-size:14px}
+@media (prefers-reduced-motion:reduce){.bell-on,.live-dot{animation:none}}
 </style>
 </head>
 <body>
@@ -6699,6 +7082,8 @@ h1{font-size:36px;letter-spacing:-.8px;margin-bottom:6px}
         <section class="card home-upd" id="homeUpd"></section>
         <section class="card" id="homeInst"></section>
         <section class="card" id="homeFix"></section>
+        <section class="card" id="homeWatch"></section>
+        <section class="card" id="homeLive"></section>
         <section class="card home-picks" id="homePicks"></section>
       </div>
     </section>
@@ -7034,6 +7419,7 @@ h1{font-size:36px;letter-spacing:-.8px;margin-bottom:6px}
       <p class="help">Send this to a friend. They paste it into ModHub under Open a shared one.</p>
       <div class="share-code"><textarea id="shareCode" readonly rows="3" aria-label="Share code"></textarea><button class="btn go" id="shareCopy">Copy</button></div>
       <p class="help" id="shareNote"></p>
+      <div class="live-box" id="liveBox"></div>
       <h4 class="share-h">Files</h4>
       <div class="share-row"><div><b>ModHub file</b><p class="help">The same as the code, as a file you can send.</p></div><button class="btn" id="shareFile">Save .modhub file</button></div>
       <div class="share-row"><div><b>Modrinth modpack</b><p class="help">Opens in Prism, the Modrinth App and other launchers. Pick the version it's for.</p>
@@ -7043,7 +7429,7 @@ h1{font-size:36px;letter-spacing:-.8px;margin-bottom:6px}
     </div>
     <div id="shareGet" class="hidden">
       <label class="lbl" for="shareIn">Paste a share code</label>
-      <textarea id="shareIn" rows="3" placeholder="MH1-..." spellcheck="false"></textarea>
+      <textarea id="shareIn" rows="3" placeholder="MH1-... or MH1L-..." spellcheck="false"></textarea>
       <div class="actions" style="margin-top:10px"><button class="btn go" id="shareOpen">Open</button><button class="btn" id="sharePick">Choose a file (.modhub or .mrpack)</button><input type="file" id="shareFileIn" accept=".modhub,.mrpack" hidden></div>
       <div id="sharePrev"></div>
     </div>
@@ -8154,6 +8540,75 @@ $("#updAll").onclick = async () => {
   b.disabled = false; b.textContent = "Update all";
 };
 
+
+/* ---------- 4.1: watching for mods, live packs ---------- */
+function renderHomeWatch() {
+  const box = $("#homeWatch"); if (!box) return;
+  const list = S.watch_list || [];
+  box.innerHTML = `<div class="hc-h"><div class="grow"><h3>Watching</h3><small>${list.length ? "Mods you're waiting for. Checked every hour" : ""}</small></div>${list.length ? `<button class="btn quiet sm" id="watchNow">Check now</button>` : ""}</div>`
+    + (list.length ? list.slice(0, 6).map((w, i) => `<div class="hrow">${ico(w)}<div class="body"><div class="t">${esc(w.name)}</div><div class="s">For ${esc(w.version)}${w.auto ? ", adds itself when it's out" : ""}. Since ${esc(timeAgo(w.since))}</div></div>
+        <button class="btn quiet sm icon-x" data-unwatch="${i}" aria-label="Stop watching ${esc(w.name)}" title="Stop watching">&times;</button></div>`).join("")
+        + (list.length > 6 ? `<p class="h-empty">And ${list.length - 6} more.</p>` : "")
+      : `<p class="h-empty">When a mod isn't out for your version yet, open its page and tap <b>Tell me when it's out</b>. Mods in your library are watched for you.</p>`);
+  $$("#homeWatch [data-unwatch]").forEach(b => b.onclick = async () => { try { S = await api("/api/watch/remove", {wk: list[+b.dataset.unwatch].wk}); renderHomeWatch(); } catch (e) { toast(e.message); } });
+  const now = $("#watchNow");
+  if (now) now.onclick = async () => {
+    now.disabled = true; now.innerHTML = `<span class="spin"></span>`;
+    try { const r = await api("/api/watch/check"); S = await api("/api/state"); renderCatchUp(); renderHomeWatch();
+      toast(r.found.length ? `${r.found.map(x => x.name).join(", ")} ${r.found.length === 1 ? "is" : "are"} out now` : "Nothing new yet"); }
+    catch (e) { toast(e.message); now.disabled = false; now.textContent = "Check now"; }
+  };
+}
+function renderHomeLive() {
+  const box = $("#homeLive"); if (!box) return;
+  const list = S.live_packs || [];
+  const off = !S.live_enabled && !list.length;
+  box.classList.toggle("hidden", off); $("#homeWatch").classList.toggle("home-wide", off);
+  if (off) return;
+  const head = `<div class="hc-h"><div class="grow"><h3>Live packs</h3><small>${list.length ? "Shared modpacks that stay in sync" : ""}</small></div><button class="btn quiet sm" id="liveShare">Share one</button></div>`;
+  if (!list.length) { box.innerHTML = head + `<p class="h-empty">Share a modpack as a <b>live pack</b> and your friends get your changes as you make them. Paste a friend's live code to follow theirs.</p>`; }
+  else box.innerHTML = head + list.map((l, i) => `<div class="hrow"><div class="ico live-ico ${l.role}">${l.role === "host" ? "&#8593;" : "&#8595;"}</div>
+      <div class="body"><div class="t">${esc(l.name)}</div><div class="s">${l.role === "host" ? `You share this. Code ${esc(l.code)}` : l.ended ? "Your friend stopped sharing it" : l.pending ? `Changed: ${livePendingText(l.pending)}` : `Following. Checked ${esc(timeAgo(l.checked))}`}</div></div>
+      ${l.role === "host" ? `<button class="btn quiet sm" data-lcopy="${i}">Copy code</button><button class="btn quiet sm" data-lstop="${i}">Stop</button>`
+        : l.pending ? `<button class="btn go sm" data-lapply="${i}">Update</button>` : `<button class="btn quiet sm" data-lunf="${i}">${l.ended ? "Remove" : "Unfollow"}</button>`}</div>`).join("");
+  $("#liveShare").onclick = () => openShare("give");
+  $$("#homeLive [data-lcopy]").forEach(b => b.onclick = () => copyText(list[+b.dataset.lcopy].code, "Live code copied"));
+  $$("#homeLive [data-lstop]").forEach(b => b.onclick = async () => {
+    const l = list[+b.dataset.lstop];
+    if (!confirmInline(b, "Stop sharing?")) return;
+    try { S = await api("/api/share/live/stop", {loadout: l.loadout}); renderHomeLive(); toast(`${l.name} isn't live any more. Friends keep what they have.`); } catch (e) { toast(e.message); }
+  });
+  $$("#homeLive [data-lunf]").forEach(b => b.onclick = async () => { try { S = await api("/api/share/live/unfollow", {loadout: list[+b.dataset.lunf].loadout}); renderHomeLive(); renderCatchUp(); } catch (e) { toast(e.message); } });
+  $$("#homeLive [data-lapply]").forEach(b => b.onclick = () => applyLive(list[+b.dataset.lapply].loadout, b));
+}
+function confirmInline(b, q) {
+  if (b.dataset.sure) return true;
+  b.dataset.sure = "1"; const t = b.textContent; b.textContent = q;
+  setTimeout(() => { if (b.isConnected) { delete b.dataset.sure; b.textContent = t; } }, 3500);
+  return false;
+}
+async function copyText(t, msg) { try { await navigator.clipboard.writeText(t); } catch (e) { const a = document.createElement("textarea"); a.value = t; document.body.appendChild(a); a.select(); document.execCommand("copy"); a.remove(); } toast(msg); }
+function livePendingText(p) {
+  const a = p.added || [], r = p.removed || [];
+  const parts = [];
+  if (a.length) parts.push(`added ${a.slice(0, 3).map(x => x.name).join(", ")}${a.length > 3 ? ` and ${a.length - 3} more` : ""}`);
+  if (r.length) parts.push(`removed ${r.slice(0, 3).map(x => x.name).join(", ")}${r.length > 3 ? ` and ${r.length - 3} more` : ""}`);
+  return parts.join("; ") || "small changes";
+}
+async function applyLive(lid, b) {
+  if (b) { b.disabled = true; b.innerHTML = `<span class="spin"></span> Updating`; }
+  try {
+    const res = await follow((await api("/api/share/live/apply", {loadout: lid})).job);
+    S = await api("/api/state"); renderAll();
+    toast(`${res.loadout} is up to date` + (res.instances.length ? `, and so ${res.instances.length === 1 ? "is" : "are"} ${res.instances.join(", ")}` : ""));
+    burst($("#catchUp") || document.body);
+  } catch (e) { toast(e.message); if (b) { b.disabled = false; b.textContent = "Try again"; } }
+}
+function liveCards() {
+  return (S.live_packs || []).filter(l => l.role === "follow" && l.pending && !l.pending.later).map(l => `<div class="catch rise live-catch" data-lid="${esc(l.loadout)}"><div class="ico live-ico follow">&#8595;</div>
+    <div class="grow"><b>${esc(l.name)} was updated by your friend</b><p>${esc(livePendingText(l.pending).replace(/^./, c => c.toUpperCase()))}.</p></div>
+    <button class="btn go sm" data-lgo>Update pack</button><button class="btn quiet sm" data-llater>Not now</button></div>`).join("");
+}
 /* ---------- mods that caught up ---------- */
 function renderCatchUp() {
   const list = S.caught_up || [];
@@ -8161,16 +8616,25 @@ function renderCatchUp() {
   let dot = navI.querySelector(".dot-new");
   if (list.length && !dot) { navI.insertAdjacentHTML("beforeend", `<span class="dot-new" title="A mod you were waiting for is out"></span>`); $("#navInst").style.display = "none"; }
   if (!list.length && dot) { dot.remove(); $("#navInst").style.display = ""; }
-  $("#catchUp").innerHTML = list.map(c => {
+  $("#catchUp").innerHTML = liveCards() + list.map(c => {
     const has = (S.installs || []).some(r => r.version === c.version && !r.export);
+    if (c.auto_added) return `<div class="catch rise" data-ck="${esc(c.key)}|${esc(c.version)}">${ico(c)}
+      <div class="grow"><b>${esc(c.name)} is out for Minecraft ${esc(c.version)}</b><p>ModHub added it to your library${has ? " and your " + esc(c.version) + " instances" : ""}, like you asked.</p></div>
+      <button class="btn quiet sm" data-cdismiss>OK</button></div>`;
     return `<div class="catch rise" data-ck="${esc(c.key)}|${esc(c.version)}">${ico(c)}
       <div class="grow"><b>${esc(c.name)} is now out for Minecraft ${esc(c.version)}</b><p>You were waiting for it${c.release ? `. Version ${esc(c.release)}` : ""}.</p></div>
       <button class="btn go sm" data-capply>${has ? `Add it to my ${esc(c.version)} instances` : `Install for ${esc(c.version)}`}</button>
       <button class="btn quiet sm" data-cdismiss>Dismiss</button></div>`;
   }).join("");
-  $$("#catchUp .catch").forEach(el => {
+  $$("#catchUp .live-catch").forEach(el => {
+    const lid = el.dataset.lid;
+    el.querySelector("[data-lgo]").onclick = ev => applyLive(lid, ev.currentTarget);
+    el.querySelector("[data-llater]").onclick = async () => { try { S = await api("/api/share/live/later", {loadout: lid}); renderCatchUp(); renderHomeLive(); } catch (e) { toast(e.message); } };
+  });
+  $$("#catchUp .catch:not(.live-catch)").forEach(el => {
     const [key, version] = el.dataset.ck.split("|");
     el.querySelector("[data-cdismiss]").onclick = async () => { S = await api("/api/caught_up/dismiss", {key, version}); renderCatchUp(); };
+    if (!el.querySelector("[data-capply]")) return;
     el.querySelector("[data-capply]").onclick = async ev => {
       const b = ev.currentTarget;
       if (!(S.installs || []).some(r => r.version === version && !r.export)) { go("install"); renderVersions(version); updateSteps(); return; }
@@ -8184,7 +8648,14 @@ function renderCatchUp() {
     };
   });
 }
-setInterval(async () => { try { const r = await api("/api/state"); if (JSON.stringify(r.caught_up) !== JSON.stringify(S.caught_up)) { S.caught_up = r.caught_up; S.installs = r.installs; renderCatchUp(); } } catch (e) {} }, 10 * 60 * 1000);
+setInterval(async () => { try { const r = await api("/api/state");
+  const was = JSON.stringify([S.caught_up, S.live_packs, S.watch_list]);
+  if (JSON.stringify([r.caught_up, r.live_packs, r.watch_list]) !== was) {
+    const newLive = (r.live_packs || []).filter(l => l.pending && !l.pending.later && !(S.live_packs || []).some(o => o.loadout === l.loadout && o.pending && o.pending.rev === l.pending.rev));
+    Object.assign(S, {caught_up: r.caught_up, installs: r.installs, live_packs: r.live_packs, watch_list: r.watch_list, favorites: r.favorites});
+    renderCatchUp(); renderHome();
+    newLive.forEach(l => toast(`${l.name} has changes from your friend`));
+  } } catch (e) {} }, 5 * 60 * 1000);
 
 /* ---------- problems popup ---------- */
 const PROB_ICON = {open: "!", fixed: "✓", off: "–"};
@@ -8920,12 +9391,23 @@ async function openModPage(m) {
   }
 }
 function fallBack(img, url) { if (img && url) img.onerror = () => { img.onerror = null; if (img.src !== url) img.src = url; }; }
+const BELL = `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/></svg>`;
+function watchKey(p, ctx) { return `modrinth:${p.id}|${ctx.version}|${(p.kind || "mod") === "mod" ? ctx.loader : ctx.loader}`; }
+function watchBox(p, ctx, ldr) {
+  const v = esc(ctx.version), w = (S.watch_list || []).find(x => x.wk === watchKey(p, ctx));
+  const head = `<b>Not out for Minecraft ${v}${esc(ldr)} yet.</b> ${p.newest_mc ? `It supports up to ${esc(p.newest_mc)}.` : ""}`;
+  if (!w) return `<div class="mp-status no"><span class="dot" style="background:var(--amber)"></span><span class="grow">${head}</span>
+    <button class="btn sm bell" id="mpWatch">${BELL}Tell me when it's out</button></div>`;
+  return `<div class="mp-status no watching"><span class="bell-on" aria-hidden="true">${BELL}</span><span class="grow">${head} <b class="w-on">You're watching it.</b> ModHub checks every hour.
+    <label class="check w-auto"><input type="checkbox" id="mpAuto" ${w.auto ? "checked" : ""}> Add it to my library and instances when it's out</label></span>
+    <button class="btn sm quiet" id="mpUnwatch">Stop watching</button></div>`;
+}
 function renderModPage(p, ctx) {
   const fav = isFav(p), kind = p.kind || "mod", v = esc(ctx.version || "");
   const ldr = kind === "mod" ? ` with ${LOADER_LABEL[ctx.loader] || ""}` : "";
   const status = !ctx.version ? "" : p.ready
     ? `<div class="mp-status ok"><span class="dot" style="background:var(--ready)"></span><span><b>Ready for Minecraft ${v}</b>${esc(ldr)}. Version ${esc(p.ready.version)}${p.ready.type !== "release" ? " (beta)" : ""}.</span></div>`
-    : `<div class="mp-status no"><span class="dot" style="background:var(--amber)"></span><span><b>Not out for Minecraft ${v}${esc(ldr)} yet.</b> ${p.newest_mc ? `It supports up to ${esc(p.newest_mc)}. ` : ""}${fav ? "ModHub tells you when it comes out." : "Add it anyway and ModHub tells you when it comes out."}</span></div>`;
+    : watchBox(p, ctx, ldr);
   const body = plainBody(p.body);
   const short = body.length > 4000 ? body.slice(0, 4000).replace(/\s+\S*$/, "") + "..." : body;
   const links = Object.entries(p.links || {}).map(([k, u]) => `<a class="mp-chip" href="${esc(u)}" target="_blank" rel="noopener">${{source_url: "Source code", issues_url: "Report a bug", wiki_url: "Wiki", discord_url: "Discord"}[k]}</a>`).join("");
@@ -8958,6 +9440,13 @@ function renderModPage(p, ctx) {
     </div>`;
   $("#mpBody").scrollTop = 0;
   if ($("#mpAdd")) $("#mpAdd").onclick = async () => { if (await addToLibrary(p, $("#mpAdd"))) renderModPage(p, ctx); };
+  if ($("#mpWatch")) $("#mpWatch").onclick = async () => {
+    try { S = await api("/api/watch/add", {mod: {id: p.id, slug: p.slug, name: p.name, icon: p.icon, url: p.url, desc: p.desc, kind: p.kind || "mod"}, version: ctx.version, loader: ctx.loader, auto: false});
+      renderModPage(p, ctx); renderHome(); toast(`ModHub will tell you when ${p.name} is out for ${ctx.version}`); } catch (e) { toast(e.message); }
+  };
+  const wk = watchKey(p, ctx);
+  if ($("#mpAuto")) $("#mpAuto").onchange = async e => { try { S = await api("/api/watch/auto", {wk, on: e.target.checked}); renderHome(); } catch (err) { toast(err.message); } };
+  if ($("#mpUnwatch")) $("#mpUnwatch").onclick = async () => { try { S = await api("/api/watch/remove", {wk}); renderModPage(p, ctx); renderHome(); } catch (e) { toast(e.message); } };
   $$("#mpBody [data-need]").forEach(b => b.onclick = () => openModPage(p.needs[+b.dataset.need]));
   if (hero) fallBack($(".mp-banner img"), hero.url);
   $$("#mpBody [data-zoom]").forEach(el => el.onclick = () => {
@@ -9300,6 +9789,7 @@ function renderHome() {
   $("#homeFix").innerHTML = `<div class="hc-h"><div class="grow"><h3>Recent fixes</h3><small>Problems ModHub sorted out for you</small></div></div>`
     + (fixes.length ? fixes.map(c => `<div class="hrow"><div class="ico" style="color:var(--ready)">&#10003;</div><div class="body"><div class="t">${esc(c.instance || "An instance")}</div><div class="s">${plural((c.autofix.fixed || []).length, "fix", "fixes")}${c.kind === "precheck" ? " before you played" : " after a crash"}</div></div><div class="ver">${esc(timeAgo(c.at || c.time || ""))}</div></div>`).join("")
       : `<p class="h-empty">Nothing's needed fixing lately. ModHub checks your mods whenever they change.</p>`);
+  renderHomeWatch(); renderHomeLive();
   // picks
   renderHomePicks();
   $("#homeCheck") && ($("#homeCheck").onclick = checkModUpdates);
@@ -9377,11 +9867,29 @@ async function loadShareCode() {
   $("#shareCode").value = ""; $("#shareNote").textContent = "";
   try {
     const r = await api("/api/share/code", {loadout: $("#shareLo").value});
-    $("#shareCode").value = r.code;
+    $("#shareCode").value = r.code; renderLiveBox();
     $("#shareNote").textContent = `${plural(r.count, "mod", "mods")} from ${r.name}.` + (r.own ? ` ${plural(r.own, "file you added yourself isn't", "files you added yourself aren't")} included. Share a .mrpack to bring them along.` : "");
-  } catch (e) { $("#shareNote").textContent = e.message; }
+  } catch (e) { $("#shareNote").textContent = e.message; renderLiveBox(); }
 }
 $("#shareLo").onchange = loadShareCode;
+function renderLiveBox() {
+  const box = $("#liveBox"); if (!box) return;
+  const lid = $("#shareLo").value, h = (S.live_packs || []).find(l => l.loadout === lid && l.role === "host");
+  if (!S.live_enabled && !h) { box.innerHTML = ""; return; }
+  box.innerHTML = h
+    ? `<div class="live-on"><div class="grow"><b><span class="live-dot"></span>Live</b><p class="help">Friends who open this code get your changes as you make them.</p>
+        <div class="share-code"><input readonly value="${esc(h.code)}" aria-label="Live code"><button class="btn go" id="liveCopy">Copy</button></div></div>
+        <button class="btn quiet sm" id="liveStop">Stop sharing live</button></div>`
+    : `<div class="live-off"><div class="grow"><b>Keep it live</b><p class="help">Get a short code that stays in sync: when you add or remove mods here, your friends' ModHub offers them the update.</p></div>
+        <button class="btn" id="liveStart">Make it live</button></div>`;
+  if ($("#liveCopy")) $("#liveCopy").onclick = () => copyText(h.code, "Live code copied");
+  if ($("#liveStop")) $("#liveStop").onclick = async e => { if (!confirmInline(e.currentTarget, "Sure? Click again")) return; try { S = await api("/api/share/live/stop", {loadout: lid}); renderLiveBox(); renderHomeLive(); } catch (err) { toast(err.message); } };
+  if ($("#liveStart")) $("#liveStart").onclick = async e => {
+    const b = e.currentTarget; b.disabled = true; b.innerHTML = `<span class="spin"></span> Making it live`;
+    try { const r = await api("/api/share/live/start", {loadout: lid}); const {code, name, ...st} = r; S = st; renderLiveBox(); renderHomeLive(); toast(`${name} is live`); }
+    catch (err) { toast(err.message); b.disabled = false; b.textContent = "Make it live"; }
+  };
+}
 $("#shareCopy").onclick = async () => { const t = $("#shareCode").value; if (!t) return; try { await navigator.clipboard.writeText(t); } catch (e) { $("#shareCode").select(); document.execCommand("copy"); } toast("Share code copied"); };
 function savedLine(r) {
   $("#shareSaved").innerHTML = `Saved <b>${esc(r.file)}</b> in your ${esc(r.where)} folder. <button class="linkbtn" id="shareShow">Show it</button>`;
@@ -9419,6 +9927,7 @@ function showSharePreview(p) {
   const n = p.items.length + (p.own || []).length;
   $("#sharePrev").innerHTML = `<h4 class="share-h">${esc(p.name)}</h4><p class="help">${plural(n, "item", "items")}${p.missing ? `. ${plural(p.missing, "mod couldn't", "mods couldn't")} be found on Modrinth and won't be added` : ""}.</p>
     <div class="sp-list">${p.items.map(m => `<div class="hrow">${ico(m)}<div class="body"><div class="t">${esc(m.name)}</div></div></div>`).join("")}${(p.own || []).map(f => `<div class="hrow"><div class="ico">+</div><div class="body"><div class="t">${esc(f)}</div><div class="s">Included file</div></div></div>`).join("")}</div>
+    ${p.live ? `<div class="live-note"><span class="live-dot"></span><span><b>This is a live pack.</b> When your friend changes it, ModHub offers you the update. To follow it, add it as a new loadout.</span></div>` : ""}
     <div class="sp-mode"><label class="check"><input type="radio" name="spMode" value="new" checked> Add as a new loadout called <input id="spName" value="${esc(p.name)}" maxlength="40" style="margin-left:6px;width:200px"></label>
     <label class="check"><input type="radio" name="spMode" value="add"> Add to ${esc(active.name)}</label></div>
     <div class="actions"><button class="btn go" id="spGo">Add to ModHub</button></div>`;
@@ -9427,7 +9936,7 @@ function showSharePreview(p) {
       const mode = ($("input[name=spMode]:checked") || {}).value || "new";
       const r = await api("/api/share/import", {token: p.token, mode, name: $("#spName").value.trim()});
       const {added, own, loadout, ...st} = r; S = st; renderAll(); closeModals(); go("library");
-      toast(`Added ${plural(added + own, "item", "items")} to ${loadout}`);
+      toast(`Added ${plural(added + own, "item", "items")} to ${loadout}` + (r.following ? ". You're following it." : ""));
     } catch (e) { toast(e.message); }
   };
 }
