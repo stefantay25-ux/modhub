@@ -53,10 +53,15 @@ from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-APP_VERSION = "4.2"
+APP_VERSION = "4.2.1"
 FROZEN = bool(getattr(sys, "frozen", False))  # running inside ModHub.exe
 # What's new in each version of ModHub, newest first. Shown after an update, before one, and in Settings.
 APP_CHANGES = [
+    {"version": "4.2.1", "notes": [
+        "Share modpacks with a link. Your friends click it to see what's in the pack and open it straight in ModHub, with nothing to paste.",
+        "Double-click a .modhub file to open it in ModHub.",
+        "Copied a pack link from a chat? Switch to ModHub and it offers to open it. You can turn this off in the Share window.",
+    ]},
     {"version": "4.2", "notes": [
         "Smarter fixes for mods that don't work together. When two mods' versions clash, ModHub now looks at both of them: it updates either one if a newer version fixes it, and otherwise moves one back to the newest version that works.",
         "Each fix is tested before it's kept. If a version would cause a different problem, ModHub undoes it and tries the next one.",
@@ -2354,6 +2359,7 @@ def share_code(lid=None):
         raise UserError(f"\"{lo['name']}\" has no Modrinth mods to share yet. Files you added yourself can't go in a share code.")
     data = json.dumps(_pack_data(lo), separators=(",", ":"))
     code = SHARE_PREFIX + base64.urlsafe_b64encode(zlib.compress(data.encode(), 9)).decode().rstrip("=")
+    OWN_CODES.add(code)
     return {"code": code, "name": lo["name"], "count": len(mr), "own": len(lo["favorites"]) - len(mr)}
 
 
@@ -2573,6 +2579,157 @@ def mrpack_job(job, lid, gv, loader):
 
 
 # =========================================================================== #
+# 4.2.1: opening a pack without pasting a code - links, .modhub files, copied codes
+# =========================================================================== #
+PACK_PAGE = "https://modhub-mc.github.io/pack/"
+CODE_RE = re.compile(r"MH1L-[A-Za-z0-9]{10}|MH1-[A-Za-z0-9_-]{8,}")
+INCOMING = {"code": None}
+CLIP_OFFERED = set()
+OWN_CODES = set()
+
+
+def find_code(text):
+    m = CODE_RE.search(urllib.parse.unquote(text or ""))
+    return m.group(0) if m else None
+
+
+def incoming_from_args(args):
+    """A modhub:// link or a .modhub file the system opened ModHub with."""
+    for a in args:
+        if a.lower().startswith("modhub:"):
+            c = find_code(a)
+            if c:
+                return c
+        elif a.lower().endswith(".modhub"):
+            try:
+                c = find_code(Path(a).read_text("utf-8", "replace")[:200_000])
+                if c:
+                    return c
+            except OSError:
+                pass
+    return None
+
+
+def launch_command():
+    """How the system should start ModHub to open a link or file ("%1" is the link)."""
+    if FROZEN:
+        return f'"{sys.executable}" "%1"'
+    py = Path(sys.executable)
+    pyw = py.with_name("pythonw.exe")
+    return f'"{pyw if pyw.exists() else py}" "{Path(__file__).resolve()}" "%1"'
+
+
+def register_links():
+    """Let modhub:// links and .modhub files open ModHub. Only for this user; nothing system-wide."""
+    try:
+        if platform.system() == "Windows":
+            import winreg
+            cmd = launch_command()
+            icon = sys.executable if FROZEN else ""
+
+            def put(path, values):
+                with winreg.CreateKeyEx(winreg.HKEY_CURRENT_USER, r"Software\Classes" + "\\" + path) as k:
+                    for name, val in values.items():
+                        winreg.SetValueEx(k, name, 0, winreg.REG_SZ, val)
+
+            def current(path):
+                try:
+                    with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Software\Classes" + "\\" + path) as k:
+                        return winreg.QueryValueEx(k, "")[0]
+                except OSError:
+                    return None
+            if current(r"modhub\shell\open\command") != cmd:
+                put("modhub", {"": "URL:ModHub pack", "URL Protocol": ""})
+                put(r"modhub\shell\open\command", {"": cmd})
+                if icon:
+                    put(r"modhub\DefaultIcon", {"": f'"{icon}",0'})
+            if current(r"ModHub.Pack\shell\open\command") != cmd:
+                put(".modhub", {"": "ModHub.Pack"})
+                put("ModHub.Pack", {"": "ModHub modpack"})
+                put(r"ModHub.Pack\shell\open\command", {"": cmd})
+                if icon:
+                    put(r"ModHub.Pack\DefaultIcon", {"": f'"{icon}",0'})
+                try:
+                    import ctypes  # tell Explorer the file icon changed
+                    ctypes.windll.shell32.SHChangeNotify(0x08000000, 0, None, None)
+                except Exception:
+                    pass
+        elif platform.system() == "Linux":
+            apps = Path.home() / ".local" / "share" / "applications"
+            entry = apps / "modhub-links.desktop"
+            exe = (Path.home() / ".local/share/ModHub/ModHub") if FROZEN else None
+            run = f'"{exe if exe and exe.exists() else sys.executable}"' + ("" if FROZEN else f' "{Path(__file__).resolve()}"')
+            text = ("[Desktop Entry]\nType=Application\nName=ModHub\nNoDisplay=true\n"
+                    f"Exec={run} %u\nMimeType=x-scheme-handler/modhub;\n")
+            if not entry.exists() or entry.read_text("utf-8") != text:
+                apps.mkdir(parents=True, exist_ok=True)
+                entry.write_text(text, "utf-8")
+                if shutil.which("xdg-mime"):
+                    subprocess.run(["xdg-mime", "default", "modhub-links.desktop", "x-scheme-handler/modhub"],
+                                   capture_output=True, timeout=10)
+    except Exception:
+        traceback.print_exc()
+
+
+def read_clipboard():
+    """The text on the clipboard, read locally. Only checked for a ModHub pack code; never stored or sent."""
+    system = platform.system()
+    try:
+        if system == "Windows":
+            import ctypes
+            from ctypes import wintypes
+            u32, k32 = ctypes.windll.user32, ctypes.windll.kernel32
+            u32.GetClipboardData.restype = wintypes.HANDLE
+            u32.OpenClipboard.argtypes = [wintypes.HWND]
+            k32.GlobalLock.argtypes = [wintypes.HGLOBAL]
+            k32.GlobalLock.restype = ctypes.c_void_p
+            k32.GlobalUnlock.argtypes = [wintypes.HGLOBAL]
+            if not u32.IsClipboardFormatAvailable(13) or not u32.OpenClipboard(None):
+                return ""
+            try:
+                h = u32.GetClipboardData(13)  # CF_UNICODETEXT
+                if not h:
+                    return ""
+                ptr = k32.GlobalLock(h)
+                if not ptr:
+                    return ""
+                try:
+                    return ctypes.wstring_at(ptr)[:200_000]
+                finally:
+                    k32.GlobalUnlock(h)
+            finally:
+                u32.CloseClipboard()
+        cmds = [["pbpaste"]] if system == "Darwin" else [["wl-paste", "-n"], ["xclip", "-o", "-selection", "clipboard"], ["xsel", "-b", "-o"]]
+        for c in cmds:
+            if shutil.which(c[0]):
+                r = subprocess.run(c, capture_output=True, timeout=2)
+                if r.returncode == 0:
+                    return r.stdout[:200_000].decode("utf-8", "replace")
+    except Exception:
+        pass
+    return ""
+
+
+def pending_pack(clip=False):
+    """A pack someone opened with a link or file, or (when the window comes to the front) one they copied."""
+    c = INCOMING.pop("code", None)
+    if c:
+        return {"code": c, "from": "link"}
+    with CFG_LOCK:
+        on = CFG.get("clip_detect", True)
+    if not clip or not on:
+        return {"code": None}
+    c = find_code(read_clipboard())
+    if not c:
+        return {"code": None}
+    h = hashlib.sha256(c.encode()).hexdigest()[:16]
+    if h in CLIP_OFFERED or c in OWN_CODES:
+        return {"code": None}
+    CLIP_OFFERED.add(h)
+    return {"code": c, "from": "clipboard"}
+
+
+# =========================================================================== #
 # 4.1: live packs - a shared modpack that friends follow, kept on a small server
 # =========================================================================== #
 LIVE_PREFIX = "MH1L-"
@@ -2654,6 +2811,7 @@ def live_start(lid):
     with CFG_LOCK:
         hosted = (CFG.get("live_hosted") or {}).get(lid)
     if hosted:
+        OWN_CODES.add(LIVE_PREFIX + hosted["id"])
         return {"code": LIVE_PREFIX + hosted["id"], "name": lo["name"]}
     data = _pack_data(lo)
     if not data["m"]:
@@ -2665,6 +2823,7 @@ def live_start(lid):
         CFG.setdefault("live_hosted", {})[lid] = {"id": r["id"], "key": r["key"], "rev": int(r.get("rev") or 1),
                                                    "hash": _pack_hash(data), "since": now_iso()}
         save_config(CFG)
+    OWN_CODES.add(LIVE_PREFIX + r["id"])
     return {"code": LIVE_PREFIX + r["id"], "name": lo["name"]}
 
 
@@ -4777,7 +4936,7 @@ def state():
             "installs": cfg.get("installs", []), "caught_up": cfg.get("caught_up", []),
             "watching": len(cfg.get("watch") or {}), "crashes": cfg.get("crashes", []),
             "watch_list": sorted([{**w, "wk": k} for k, w in (cfg.get("watch") or {}).items()], key=lambda w: w.get("since", ""), reverse=True),
-            "live_packs": live_view(cfg), "live_enabled": bool(live_url()),
+            "live_packs": live_view(cfg), "live_enabled": bool(live_url()), "clip_detect": cfg.get("clip_detect", True),
             "update_source": current_update_source(cfg), "update_auto": cfg.get("update_auto", True),
             "update_last_check": cfg.get("update_last_check"), "just_updated": cfg.get("just_updated"),
             "mod_updates": cfg.get("mod_updates"), "live_ping": cfg.get("live_ping"), "dev_mode": bool(cfg.get("dev_mode")), "dev_features": dev_features(cfg) if cfg.get("dev_mode") else {}, "notice": current_notice(cfg), "dev_has_token": bool(cfg.get("dev_github_token")), "pinned": PIN_FILE.exists(), "theme": theme_of(cfg), "secrets": [x for x in cfg.get("secrets", []) if x in SECRETS], "frozen": FROZEN, "os": platform.system(), "app_switch": app_switch_state(),
@@ -4987,6 +5146,18 @@ def api(path, body):
         return share_preview_code(str(body.get("code") or "")[:600_000])
     if path == "/api/share/import":
         return share_import(str(body.get("token") or ""), "add" if body.get("mode") == "add" else "new", body.get("name"))
+    if path == "/api/share/pending":
+        return pending_pack(bool(body.get("clipboard")))
+    if path == "/api/share/incoming":
+        c = find_code(str(body.get("code") or ""))
+        if c:
+            INCOMING["code"] = c
+        return {"ok": bool(c)}
+    if path == "/api/share/clip_setting":
+        with CFG_LOCK:
+            CFG["clip_detect"] = bool(body.get("on"))
+            save_config(CFG)
+        return state()
     if path == "/api/share/live/start":
         return {**live_start(body.get("loadout")), **state()}
     if path == "/api/share/live/stop":
@@ -5799,7 +5970,8 @@ def open_app_instead():
     if not info.get("ok") or not exe.is_file():
         return False
     try:
-        subprocess.Popen([str(exe)], close_fds=True, **detached_kwargs())
+        passed = [a for a in sys.argv[1:] if a.lower().startswith("modhub:") or a.lower().endswith(".modhub")]
+        subprocess.Popen([str(exe), *passed], close_fds=True, **detached_kwargs())
         return True
     except OSError:
         return False
@@ -6137,10 +6309,18 @@ def main():
     if apply_staged_update_on_start():
         return  # the updated ModHub is starting
 
+    incoming = incoming_from_args(sys.argv[1:])
     existing = running_instance()
     if existing and "--port" not in sys.argv:
         print("ModHub is already running. Bringing its window to the front.")
         info = json.loads(RUNNING_FILE.read_text("utf-8"))
+        if incoming:
+            try:
+                req = urllib.request.Request(f"http://127.0.0.1:{info['port']}/api/share/incoming", data=json.dumps({"code": incoming}).encode(),
+                                             method="POST", headers={"X-Token": info["token"], "Content-Type": "application/json"})
+                urllib.request.urlopen(req, timeout=3).read()
+            except Exception:
+                pass
         try:
             req = urllib.request.Request(f"http://127.0.0.1:{info['port']}/api/focus", data=b"{}", method="POST",
                                          headers={"X-Token": info["token"], "Content-Type": "application/json"})
@@ -6153,6 +6333,8 @@ def main():
         brand_app_window(seconds=8)
         return
 
+    INCOMING["code"] = incoming
+    threading.Thread(target=register_links, daemon=True).start()
     prefetch_versions()
     threading.Thread(target=version_watch, daemon=True).start()
     threading.Thread(target=update_watch, daemon=True).start()
@@ -7292,6 +7474,18 @@ h1{font-size:36px;letter-spacing:-.8px;margin-bottom:6px}
 @keyframes livepulse{0%{box-shadow:0 0 0 0 rgba(69,185,124,.6)}80%,100%{box-shadow:0 0 0 7px rgba(69,185,124,0)}}
 .live-note{display:flex;gap:6px;align-items:baseline;margin:10px 0;font-size:14px}
 @media (prefers-reduced-motion:reduce){.bell-on,.live-dot{animation:none}}
+
+/* 4.2.1: share links, copied-pack offer */
+.share-link input{flex:1;font:600 13.5px ui-monospace,monospace;min-width:0;text-overflow:ellipsis}
+.share-raw{margin-top:8px}.share-raw summary{cursor:pointer;color:var(--muted);font-size:13.5px}.share-raw .share-code{margin-top:8px}
+.get-tip{margin-top:0}
+.clip-set{margin-top:16px;font-size:13.5px}
+.clip-offer{position:fixed;right:22px;bottom:22px;z-index:60;display:flex;align-items:center;gap:12px;width:min(460px,calc(100vw - 44px));padding:14px 16px;border-radius:16px;background:var(--stone-2);border:1px solid rgb(var(--acc) / .45);box-shadow:0 18px 50px rgba(0,0,0,.45);animation:coIn .45s cubic-bezier(.2,.9,.2,1)}
+.clip-offer .grow p{margin:2px 0 0;color:var(--muted);font-size:13.5px}
+.co-ico{display:grid;place-items:center;width:40px;height:40px;border-radius:12px;background:rgb(var(--acc));color:#fff;flex:none}
+.clip-offer.bye{opacity:0;transform:translateY(12px);transition:opacity .2s,transform .2s}
+@keyframes coIn{from{opacity:0;transform:translateY(24px) scale(.97)}to{opacity:1;transform:none}}
+@media (prefers-reduced-motion:reduce){.clip-offer{animation:none}}
 </style>
 </head>
 <body>
@@ -7687,9 +7881,12 @@ h1{font-size:36px;letter-spacing:-.8px;margin-bottom:6px}
     <div id="shareGive">
       <label class="lbl" for="shareLo">Loadout</label>
       <select id="shareLo"></select>
-      <h4 class="share-h">Share code</h4>
-      <p class="help">Send this to a friend. They paste it into ModHub under Open a shared one.</p>
-      <div class="share-code"><textarea id="shareCode" readonly rows="3" aria-label="Share code"></textarea><button class="btn go" id="shareCopy">Copy</button></div>
+      <h4 class="share-h">Share link</h4>
+      <p class="help">Send this link to a friend. Clicking it opens the pack straight in ModHub, or shows them where to get ModHub.</p>
+      <div class="share-code share-link"><input id="shareLink" readonly aria-label="Share link"><button class="btn go" id="shareLinkCopy">Copy link</button></div>
+      <details class="share-raw"><summary>Show the code instead</summary>
+        <div class="share-code"><textarea id="shareCode" readonly rows="3" aria-label="Share code"></textarea><button class="btn" id="shareCopy">Copy</button></div>
+      </details>
       <p class="help" id="shareNote"></p>
       <div class="live-box" id="liveBox"></div>
       <h4 class="share-h">Files</h4>
@@ -7700,10 +7897,12 @@ h1{font-size:36px;letter-spacing:-.8px;margin-bottom:6px}
       <p class="help" id="shareSaved"></p>
     </div>
     <div id="shareGet" class="hidden">
-      <label class="lbl" for="shareIn">Paste a share code</label>
-      <textarea id="shareIn" rows="3" placeholder="MH1-... or MH1L-..." spellcheck="false"></textarea>
+      <p class="help get-tip">Easiest way: click the link your friend sent. ModHub opens the pack by itself.</p>
+      <label class="lbl" for="shareIn">Or paste a link or code</label>
+      <textarea id="shareIn" rows="3" placeholder="https://modhub-mc.github.io/pack#MH1-... or MH1-..." spellcheck="false"></textarea>
       <div class="actions" style="margin-top:10px"><button class="btn go" id="shareOpen">Open</button><button class="btn" id="sharePick">Choose a file (.modhub or .mrpack)</button><input type="file" id="shareFileIn" accept=".modhub,.mrpack" hidden></div>
       <div id="sharePrev"></div>
+      <label class="check clip-set"><input type="checkbox" id="clipSet"> When I copy a pack link and come back to ModHub, offer to open it</label>
     </div>
     <div class="foot"><button class="btn quiet" data-close>Close</button></div>
   </div>
@@ -8813,6 +9012,41 @@ $("#updAll").onclick = async () => {
 };
 
 
+
+/* ---------- 4.2.1: open a pack from a link, a .modhub file, or a copied link ---------- */
+$("#shareLinkCopy").onclick = () => { if ($("#shareLink").value) copyText($("#shareLink").value, "Link copied. Send it to a friend"); };
+$("#clipSet").onchange = async e => { try { S = await api("/api/share/clip_setting", {on: e.target.checked}); } catch (err) { toast(err.message); } };
+function openPackCode(code) {
+  closeOffer();
+  openShare("get"); $("#shareIn").value = code; $("#shareOpen").click();
+}
+function closeOffer() { const o = $("#clipOffer"); if (o) { o.classList.add("bye"); setTimeout(() => o.remove(), 250); } }
+function offerPack(code) {
+  closeOffer();
+  const el = document.createElement("div");
+  el.id = "clipOffer"; el.className = "clip-offer"; el.setAttribute("role", "dialog"); el.setAttribute("aria-label", "Open the modpack you copied");
+  el.innerHTML = `<div class="co-ico" aria-hidden="true">${BOX_ICON}</div><div class="grow"><b>Open the modpack you copied?</b><p>${code.startsWith("MH1L-") ? "A live pack" : "A shared pack"} is on your clipboard.</p></div>
+    <button class="btn go sm" id="coOpen">Open it</button><button class="btn quiet sm" id="coNo" aria-label="No thanks">No thanks</button>`;
+  document.body.appendChild(el);
+  $("#coOpen").onclick = () => openPackCode(code);
+  $("#coNo").onclick = closeOffer;
+}
+const BOX_ICON = `<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 8l-9-5-9 5 9 5 9-5z"/><path d="M3 8v8l9 5 9-5V8"/><path d="M12 13v8"/></svg>`;
+let pendBusy = false;
+async function checkPending(clipboard) {
+  if (pendBusy) return; pendBusy = true;
+  try {
+    const r = await api("/api/share/pending", {clipboard});
+    if (r.code) {
+      if (r.from === "link") openPackCode(r.code);
+      else if (!$("#shareModal") || $("#shareModal").classList.contains("hidden")) offerPack(r.code);
+    }
+  } catch (e) {} finally { pendBusy = false; }
+}
+window.addEventListener("focus", () => checkPending(!!S.clip_detect));
+document.addEventListener("visibilitychange", () => { if (!document.hidden) checkPending(!!S.clip_detect); });
+setInterval(() => checkPending(false), 3000);
+setTimeout(() => checkPending(false), 1200);
 /* ---------- 4.1: watching for mods, live packs ---------- */
 function renderHomeWatch() {
   const box = $("#homeWatch"); if (!box) return;
@@ -8840,11 +9074,11 @@ function renderHomeLive() {
   const head = `<div class="hc-h"><div class="grow"><h3>Live packs</h3><small>${list.length ? "Shared modpacks that stay in sync" : ""}</small></div><button class="btn quiet sm" id="liveShare">Share one</button></div>`;
   if (!list.length) { box.innerHTML = head + `<p class="h-empty">Share a modpack as a <b>live pack</b> and your friends get your changes as you make them. Paste a friend's live code to follow theirs.</p>`; }
   else box.innerHTML = head + list.map((l, i) => `<div class="hrow"><div class="ico live-ico ${l.role}">${l.role === "host" ? "&#8593;" : "&#8595;"}</div>
-      <div class="body"><div class="t">${esc(l.name)}</div><div class="s">${l.role === "host" ? `You share this. Code ${esc(l.code)}` : l.ended ? "Your friend stopped sharing it" : l.pending ? `Changed: ${livePendingText(l.pending)}` : `Following. Checked ${esc(timeAgo(l.checked))}`}</div></div>
-      ${l.role === "host" ? `<button class="btn quiet sm" data-lcopy="${i}">Copy code</button><button class="btn quiet sm" data-lstop="${i}">Stop</button>`
+      <div class="body"><div class="t">${esc(l.name)}</div><div class="s">${l.role === "host" ? "You share this. Friends who have the link get your changes" : l.ended ? "Your friend stopped sharing it" : l.pending ? `Changed: ${livePendingText(l.pending)}` : `Following. Checked ${esc(timeAgo(l.checked))}`}</div></div>
+      ${l.role === "host" ? `<button class="btn quiet sm" data-lcopy="${i}">Copy link</button><button class="btn quiet sm" data-lstop="${i}">Stop</button>`
         : l.pending ? `<button class="btn go sm" data-lapply="${i}">Update</button>` : `<button class="btn quiet sm" data-lunf="${i}">${l.ended ? "Remove" : "Unfollow"}</button>`}</div>`).join("");
   $("#liveShare").onclick = () => openShare("give");
-  $$("#homeLive [data-lcopy]").forEach(b => b.onclick = () => copyText(list[+b.dataset.lcopy].code, "Live code copied"));
+  $$("#homeLive [data-lcopy]").forEach(b => b.onclick = () => copyText(packLink(list[+b.dataset.lcopy].code), "Live link copied"));
   $$("#homeLive [data-lstop]").forEach(b => b.onclick = async () => {
     const l = list[+b.dataset.lstop];
     if (!confirmInline(b, "Stop sharing?")) return;
@@ -10127,6 +10361,7 @@ function openShare(tab) {
   if ((S.last || {}).version && vs.includes(S.last.version)) $("#shareVer").value = S.last.version;
   $("#shareLoader").value = (S.last || {}).loader || S.loader || "fabric";
   $("#shareSaved").textContent = ""; $("#sharePrev").innerHTML = ""; $("#shareIn").value = "";
+  $("#clipSet").checked = S.clip_detect !== false;
   shareTab(tab || "give"); openModal("#shareModal"); settle();
   if ((tab || "give") === "give") loadShareCode();
 }
@@ -10135,11 +10370,13 @@ function shareTab(t) {
   $("#shareGive").classList.toggle("hidden", t !== "give"); $("#shareGet").classList.toggle("hidden", t !== "get"); settle();
 }
 $$("[data-stab]").forEach(b => b.onclick = () => { shareTab(b.dataset.stab); if (b.dataset.stab === "give") loadShareCode(); });
+const PACK_PAGE = "https://modhub-mc.github.io/pack/";
+function packLink(code) { return PACK_PAGE + "#" + code; }
 async function loadShareCode() {
-  $("#shareCode").value = ""; $("#shareNote").textContent = "";
+  $("#shareCode").value = ""; $("#shareLink").value = ""; $("#shareNote").textContent = "";
   try {
     const r = await api("/api/share/code", {loadout: $("#shareLo").value});
-    $("#shareCode").value = r.code; renderLiveBox();
+    $("#shareCode").value = r.code; $("#shareLink").value = packLink(r.code); renderLiveBox();
     $("#shareNote").textContent = `${plural(r.count, "mod", "mods")} from ${r.name}.` + (r.own ? ` ${plural(r.own, "file you added yourself isn't", "files you added yourself aren't")} included. Share a .mrpack to bring them along.` : "");
   } catch (e) { $("#shareNote").textContent = e.message; renderLiveBox(); }
 }
@@ -10150,11 +10387,11 @@ function renderLiveBox() {
   if (!S.live_enabled && !h) { box.innerHTML = ""; return; }
   box.innerHTML = h
     ? `<div class="live-on"><div class="grow"><b><span class="live-dot"></span>Live</b><p class="help">Friends who open this code get your changes as you make them.</p>
-        <div class="share-code"><input readonly value="${esc(h.code)}" aria-label="Live code"><button class="btn go" id="liveCopy">Copy</button></div></div>
+        <div class="share-code"><input readonly value="${esc(packLink(h.code))}" aria-label="Live link"><button class="btn go" id="liveCopy">Copy link</button></div></div>
         <button class="btn quiet sm" id="liveStop">Stop sharing live</button></div>`
     : `<div class="live-off"><div class="grow"><b>Keep it live</b><p class="help">Get a short code that stays in sync: when you add or remove mods here, your friends' ModHub offers them the update.</p></div>
         <button class="btn" id="liveStart">Make it live</button></div>`;
-  if ($("#liveCopy")) $("#liveCopy").onclick = () => copyText(h.code, "Live code copied");
+  if ($("#liveCopy")) $("#liveCopy").onclick = () => copyText(packLink(h.code), "Live link copied");
   if ($("#liveStop")) $("#liveStop").onclick = async e => { if (!confirmInline(e.currentTarget, "Sure? Click again")) return; try { S = await api("/api/share/live/stop", {loadout: lid}); renderLiveBox(); renderHomeLive(); } catch (err) { toast(err.message); } };
   if ($("#liveStart")) $("#liveStart").onclick = async e => {
     const b = e.currentTarget; b.disabled = true; b.innerHTML = `<span class="spin"></span> Making it live`;

@@ -156,6 +156,7 @@ jobs:
           pyinstaller --noconfirm --clean --windowed
           --name ModHub --icon build/modhub.icns
           --osx-bundle-identifier io.github.modhub-mc
+          --argv-emulation
           --add-data "modhub.py:." --paths .
           --collect-all webview
           exe/launcher.py
@@ -166,6 +167,16 @@ jobs:
           plutil -replace LSUIElement -bool true "$plist"
           plutil -replace CFBundleShortVersionString -string "$v" "$plist"
           plutil -replace CFBundleVersion -string "$v" "$plist"
+          # modhub:// links open ModHub
+          python - "$plist" <<'PY'
+          import plistlib, sys
+          path = sys.argv[1]
+          with open(path, "rb") as f:
+              d = plistlib.load(f)
+          d["CFBundleURLTypes"] = [{"CFBundleURLName": "io.github.modhub-mc.pack", "CFBundleURLSchemes": ["modhub"]}]
+          with open(path, "wb") as f:
+              plistlib.dump(d, f)
+          PY
           codesign --force --deep -s - dist/ModHub.app
       - name: Check that it starts
         run: |

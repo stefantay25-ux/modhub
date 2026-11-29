@@ -109,8 +109,9 @@ async function create(req, env) {
 
 async function read(id, env) {
   const rec = await env.PACKS.get(id, "json");
-  if (!rec) return json({ error: "That pack doesn't exist any more" }, 404);
-  return json({ pack: rec.p, rev: rec.r, updated: rec.u }, 200, { "Cache-Control": "public, max-age=60" });
+  if (!rec) return json({ error: "That pack doesn't exist any more" }, 404, { "Access-Control-Allow-Origin": "*" });
+  // readable from the ModHub website, so a pack link can show what's in it
+  return json({ pack: rec.p, rev: rec.r, updated: rec.u }, 200, { "Cache-Control": "public, max-age=60", "Access-Control-Allow-Origin": "*" });
 }
 
 async function update(id, req, env) {
