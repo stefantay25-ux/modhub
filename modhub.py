@@ -53,10 +53,17 @@ from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-APP_VERSION = "4.1"
+APP_VERSION = "4.2"
 FROZEN = bool(getattr(sys, "frozen", False))  # running inside ModHub.exe
 # What's new in each version of ModHub, newest first. Shown after an update, before one, and in Settings.
 APP_CHANGES = [
+    {"version": "4.2", "notes": [
+        "Smarter fixes for mods that don't work together. When two mods' versions clash, ModHub now looks at both of them: it updates either one if a newer version fixes it, and otherwise moves one back to the newest version that works.",
+        "Each fix is tested before it's kept. If a version would cause a different problem, ModHub undoes it and tries the next one.",
+        "Mods that ModHub moves back stay on that version until the other mod gets an update, so the next round of updates doesn't bring the clash back.",
+        "If a mod crashes the game shortly after an update, ModHub puts back the version that worked and updates it again once a fix is released.",
+        "ModHub now reads more of Fabric's \"Incompatible mods found!\" messages, and only turns a mod off when changing versions can't fix the problem.",
+    ]},
     {"version": "4.1", "notes": [
         "Watch for mods that aren't out yet. When a mod isn't available for your Minecraft version, open its page and choose Tell me when it's out. ModHub checks every hour and lets you know as soon as it's released.",
         "Optionally, ModHub can add a watched mod to your library and your instances automatically the moment it's released.",
@@ -580,12 +587,41 @@ def mr_fav(p):
             "url": f"https://modrinth.com/{p.get('project_type', 'mod')}/{p.get('slug') or p['id']}"}
 
 
+PARTNER_CACHE = {}
+
+
+def _partner_moved(pid, loaders, gv, since):
+    """Has this mod put out a version newer than `since` for this Minecraft? (Then a hold on its partner can lift.)"""
+    k = (pid, tuple(loaders), gv)
+    hit = PARTNER_CACHE.get(k)
+    if not hit or time.time() - hit[0] > 600:
+        try:
+            vs = http_json("GET", f"{MODRINTH}/project/{pid}/version?" +
+                           q({"loaders": json.dumps(list(loaders)), "game_versions": json.dumps([gv])})) or []
+            newest = max((v.get("date_published", "") for v in vs), default="")
+        except Exception:
+            newest = ""
+        hit = PARTNER_CACHE[k] = (time.time(), newest)
+    return bool(hit[1]) and hit[1] > (since or "")
+
+
+def _apply_pin(versions, pin, loaders, gv):
+    """A pin is either a date (stay on this fix or newer) or a hold (stay on this version or older,
+    until the mod it clashed with releases something new)."""
+    if isinstance(pin, str) and pin:
+        return [v for v in versions if v.get("date_published", "") >= pin] or versions
+    if isinstance(pin, dict) and pin.get("until"):
+        if pin.get("partner") and _partner_moved(pin["partner"], loaders, gv, pin.get("partner_date", "")):
+            return versions
+        return [v for v in versions if v.get("date_published", "") <= pin["until"]] or versions
+    return versions
+
+
 def mr_latest_for(project_id, loaders, gv, since=None):
-    """Newest stable build for this version. `since` (a date) keeps a version ModHub chose to fix a clash."""
+    """Newest stable build for this version. `since` (a pin) keeps a version ModHub chose to fix a clash."""
     versions = http_json("GET", f"{MODRINTH}/project/{project_id}/version?" +
                          q({"loaders": json.dumps(loaders), "game_versions": json.dumps([gv])})) or []
-    if since:
-        versions = [v for v in versions if v.get("date_published", "") >= since] or versions
+    versions = _apply_pin(versions, since, loaders, gv)
     if not versions:
         return None
     versions.sort(key=lambda v: v.get("date_published", ""), reverse=True)
@@ -1261,6 +1297,182 @@ def _ok_for(problem, version):
     return True
 
 
+CLASH_TRIES = 8  # most versions ModHub downloads to try for one clash
+
+
+def _problem_keys(problems):
+    """Problems by what they are about (not by file name, which changes when a mod is swapped)."""
+    return {(x["type"], (x.get("mod_id") or x.get("mod") or "").lower(), (x.get("on") or "").lower()) for x in problems}
+
+
+def _find_project(folder, fname, mod_id, by_file):
+    key = by_file.get(fname)
+    if key and key.startswith("modrinth:"):
+        return key.split(":", 1)[1], key
+    try:  # by the file itself: exact, even for mods ModHub didn't install
+        sha = hashlib.sha1((folder / fname).read_bytes()).hexdigest()
+        found = http_json("POST", f"{MODRINTH}/version_files", {"hashes": [sha], "algorithm": "sha1"}) or {}
+        pid = (found.get(sha) or {}).get("project_id")
+        if pid:
+            return pid, None
+    except Exception:
+        pass
+    if mod_id:
+        try:
+            proj = http_json("GET", f"{MODRINTH}/project/{urllib.parse.quote(mod_id)}")
+            if proj and proj.get("id"):
+                return proj["id"], None
+        except Exception:
+            pass
+    return None, None
+
+
+def _guess_version(v, gv):
+    """The mod's own version from Modrinth's version number ("mc1.21-0.6.3" -> "0.6.3"), to skip hopeless downloads."""
+    games = set(v.get("game_versions") or []) | {gv}
+    for tok in re.findall(r"\d+(?:\.\d+)+(?:[-+.][A-Za-z0-9.]+)?", v.get("version_number") or ""):
+        core = re.match(r"\d+(?:\.\d+)+", tok).group(0)
+        if core not in games and not any(core == g or g.startswith(core + ".") for g in games):
+            return tok
+    return None
+
+
+def _rule_kept(meta, on, have, gv):
+    """Does this build of a mod accept the other mod at the version that's installed?"""
+    for d in meta["deps"]:
+        sat = fabric_satisfies if d["style"] == "fabric" else maven_satisfies
+        if d["on"] == "minecraft":
+            if d["type"] == "requires" and d["pred"] and not sat(gv, d["pred"]):
+                return False
+            continue
+        if d["on"] != on:
+            continue
+        if d["type"] == "requires" and d["pred"] and not sat(have, d["pred"]):
+            return False
+        if d["type"] == "breaks" and d["pred"] and sat(have, d["pred"]):
+            return False
+    return True
+
+
+def _dependents(folder, mod_id):
+    """How many other mods in the folder rely on this one (a mod lots of others need is the last one to move back)."""
+    n = 0
+    for j in folder.glob("*.jar"):
+        m = jar_meta(j)
+        if m["main"] != mod_id and any(d["on"] == mod_id and d["type"] == "requires" for d in m["deps"]):
+            n += 1
+    return n
+
+
+def resolve_clash(job, folder, pr, gv, loader, manifest, by_file, tmpdir, managed):
+    """Two mods' versions don't fit together. Try newer versions of either one first; if there aren't any,
+    move one of them back to the newest version that fits, preferring the one fewer mods depend on.
+    Every swap is tried for real and undone if it causes a new problem."""
+    loaders = search_loaders(loader)
+    sides = []
+    b_pid, b_key = _find_project(folder, pr["on_file"], pr["on"], by_file)
+    if b_pid:
+        sides.append({"side": "on", "pid": b_pid, "key": b_key, "file": pr["on_file"], "id": pr["on"], "name": pr["on_name"]})
+    a_file = pr.get("file") if pr.get("file") and pr.get("file") != pr["on_file"] and (folder / pr["file"]).exists() else None
+    if a_file and pr.get("mod_id"):
+        a_pid, a_key = _find_project(folder, a_file, pr["mod_id"], by_file)
+        if a_pid and a_pid != b_pid:
+            sides.append({"side": "by", "pid": a_pid, "key": a_key, "file": a_file, "id": pr["mod_id"], "name": pr["mod"]})
+    if not sides:
+        return
+    job.log(f"Working out versions of {pr['mod']} and {pr['on_name']} that work together...")
+    baseline = _problem_keys(check_mods(folder, gv, loader))
+    this = (pr["type"], (pr.get("mod_id") or pr.get("mod") or "").lower(), (pr.get("on") or "").lower())
+    options = []
+    for sd in sides:
+        try:
+            vs = http_json("GET", f"{MODRINTH}/project/{sd['pid']}/version?" +
+                           q({"loaders": json.dumps(loaders), "game_versions": json.dumps([gv])})) or []
+        except Exception:
+            vs = []
+        vs.sort(key=lambda v: v.get("date_published", ""), reverse=True)
+        cur = next((v for v in vs if any(f.get("filename") == sd["file"] for f in v.get("files") or [])), None)
+        sd["cur_date"] = cur.get("date_published", "") if cur else ""
+        sd["cur_ver"] = jar_meta(folder / sd["file"])["version"] or (cur or {}).get("version_number", "")
+        sd["deps"] = _dependents(folder, sd["id"])
+        for v in vs:
+            f = mr_primary_file(v)
+            if not f or f["filename"] == sd["file"] or v is cur:
+                continue
+            if sd["side"] == "on":  # skip versions whose number already shows they won't fit
+                g = _guess_version(v, gv)
+                if g and not _ok_for(pr, g):
+                    continue
+            up = v.get("date_published", "") > sd["cur_date"] if sd["cur_date"] else True
+            options.append({**sd, "v": v, "f": f, "up": up})
+    # newer versions first (newest release first), then moving back: the mod fewer others need, the smallest step back
+    newest_first = lambda o: "".join(chr(255 - ord(c)) for c in o["v"].get("date_published", ""))
+    ups = sorted([o for o in options if o["up"]], key=lambda o: (o["v"].get("version_type") != "release", newest_first(o)))
+    downs = sorted([o for o in options if not o["up"]],
+                   key=lambda o: (o["deps"], o["side"] != "by", o["v"].get("version_type") != "release",
+                                  newest_first(o)))
+    tries = 0
+    for o in ups + downs:
+        if tries >= CLASH_TRIES:
+            break
+        tries += 1
+        cand = tmpdir / o["f"]["filename"]
+        try:
+            download(o["f"]["url"], cand, (o["f"].get("hashes") or {}).get("sha1"))
+        except Exception:
+            continue
+        meta = jar_meta(cand)
+        if o["side"] == "on":
+            cver = meta["ids"].get(pr["on"], o["v"].get("version_number", ""))
+            if not _ok_for(pr, cver):
+                cand.unlink(missing_ok=True)
+                continue
+        else:
+            cver = meta["version"] or o["v"].get("version_number", "")
+            if not _rule_kept(meta, pr["on"], pr["have"], gv):
+                cand.unlink(missing_ok=True)
+                continue
+        # try it for real: swap it in, check everything, undo if it made anything new go wrong
+        old = folder / o["file"]
+        parked = folder / (o["file"] + ".modhub-trial")
+        os.replace(old, parked)
+        placed = folder / o["f"]["filename"]
+        shutil.move(str(cand), str(placed))
+        after = _problem_keys(check_mods(folder, gv, loader))
+        if this in after or (after - baseline):
+            placed.unlink(missing_ok=True)
+            os.replace(parked, old)
+            job.log(f"  {o['name']} {_show(cver)} would cause other problems, so not that one")
+            continue
+        parked.unlink(missing_ok=True)
+        if managed and o["key"]:
+            manifest[o["key"]] = o["f"]["filename"]
+        beta = "" if o["v"].get("version_type") == "release" else f" ({o['v'].get('version_type')})"
+        other = next((x for x in sides if x["side"] != o["side"]), None)
+        other_name = pr["mod"] if o["side"] == "on" else pr["on_name"]
+        with CFG_LOCK:
+            pins = CFG.setdefault("pins", {})
+            k = f"{o['pid']}|{gv}|{loader}"
+            if o["up"]:
+                pins[k] = o["v"].get("date_published", "")
+            else:  # hold it here until the other mod releases something new
+                partner = other["pid"] if other else None
+                pdate = other["cur_date"] if other else ""
+                pins[k] = {"until": o["v"].get("date_published", ""), "partner": partner, "partner_date": pdate or now_iso(),
+                           "why": f"{o['name']} {_show(cver)} is the newest version that works with {other_name}"}
+            save_config(CFG)
+        if o["up"]:
+            fix = f"Updated {o['name']} from {_show(o['cur_ver'])} to {_show(cver)}{beta}, which works with {other_name}."
+        else:
+            fix = (f"Moved {o['name']} back from {_show(o['cur_ver'])} to {_show(cver)}{beta}, the newest version that works with "
+                   f"{other_name}. ModHub keeps it there until {other_name} gets an update.")
+        pr.update(status="fixed", fix=fix, changed=o["name"], direction="up" if o["up"] else "down")
+        job.log(f"  fixed: {fix}")
+        job.changes.append(o["name"])
+        return
+    job.log(f"  no versions of {pr['mod']} and {pr['on_name']} for {gv} work together")
+
+
 def fix_problems(job, folder: Path, problems, gv, loader, managed=True):
     """Fix what can be fixed safely: get a version of the other mod that fits, or add what's missing."""
     if not problems:
@@ -1277,48 +1489,10 @@ def fix_problems(job, folder: Path, problems, gv, loader, managed=True):
         for pr in problems:
             pr.setdefault("status", "open")
             if pr["type"] in ("needs_version", "conflict"):
-                key = by_file.get(pr["on_file"])
-                pid = key.split(":", 1)[1] if key and key.startswith("modrinth:") else None
-                if not pid:
-                    try:  # not installed by ModHub: look it up by its mod id
-                        proj = http_json("GET", f"{MODRINTH}/project/{urllib.parse.quote(pr['on'])}")
-                        pid = proj and proj.get("id")
-                    except Exception:
-                        pid = None
-                if not pid:
-                    continue
-                job.log(f"Looking for a {pr['on_name']} that works with {pr['mod']}...")
                 try:
-                    versions = http_json("GET", f"{MODRINTH}/project/{pid}/version?" +
-                                         q({"loaders": json.dumps(loaders), "game_versions": json.dumps([gv])})) or []
+                    resolve_clash(job, folder, pr, gv, loader, manifest, by_file, tmpdir, managed)
                 except Exception:
-                    versions = []
-                versions.sort(key=lambda v: v.get("date_published", ""), reverse=True)
-                for v in versions[:6]:
-                    f = mr_primary_file(v)
-                    if not f:
-                        continue
-                    cand = tmpdir / f["filename"]
-                    try:
-                        download(f["url"], cand, (f.get("hashes") or {}).get("sha1"))
-                    except Exception:
-                        continue
-                    cver = jar_meta(cand)["ids"].get(pr["on"], v.get("version_number", ""))
-                    if _ok_for(pr, cver):
-                        old = folder / pr["on_file"]
-                        if old.exists():
-                            old.unlink()
-                        shutil.move(str(cand), str(folder / f["filename"]))
-                        if managed and key:
-                            manifest[key] = f["filename"]
-                        beta = "" if v.get("version_type") == "release" else f" ({v.get('version_type')})"
-                        with CFG_LOCK:  # remember it, so updates don't swap back to the clashing version
-                            CFG.setdefault("pins", {})[f"{pid}|{gv}|{loader}"] = v.get("date_published", "")
-                            save_config(CFG)
-                        pr.update(status="fixed", fix=f"Switched {pr['on_name']} from {_show(pr['have'])} to {_show(cver)}{beta}.")
-                        job.log(f"  fixed: {pr['fix']}")
-                        job.changes.append(pr["on_name"])
-                        break
+                    traceback.print_exc()
             elif pr["type"] == "duplicate":
                 keep = next((c for c in pr["copies"] if c in by_file), None)
                 if not keep:  # the newest one wins
@@ -1521,12 +1695,13 @@ def parse_mod_errors(text, mods_dir: Path):
             add({"type": "missing", "on": dep, "mod": by, "file": "", "want": None, "style": "fabric",
                  "message": f"{by} needs {dep}, which isn't installed."})
 
-    def needs(dep, dep_name, have, pred, style, by="a mod"):
+    def needs(dep, dep_name, have, pred, style, by="a mod", by_id=None):
         m = find(dep, dep_name)
         if m:
+            asker = find(by_id, by) if by_id else find("", by)
             add({"type": "needs_version", "on": m["id"], "on_name": m["name"], "on_file": m["file"], "have": have or "",
-                 "want": pred, "style": style, "mod": by, "file": m["file"],
-                 "message": f"{by} needs a different version of {m['name']}."})
+                 "want": pred, "style": style, "mod": (asker or {}).get("name", by), "mod_id": (asker or {}).get("id"),
+                 "file": (asker or m)["file"], "message": f"{(asker or {}).get('name', by)} needs a different version of {m['name']}."})
 
     # Fabric / Quilt: the suggested solution
     for m in re.finditer(r"^\s*-\s*Install ([\w.\-]+)(?:,\s*(.+?))?\.?\s*$", text, re.M):
@@ -1545,7 +1720,15 @@ def parse_mod_errors(text, mods_dir: Path):
         if m.group(6).lower() == "minecraft":  # the mod is made for another Minecraft: get the right build of it
             needs(m.group(2), m.group(1), m.group(3), "*", "fabric", m.group(1))
         elif m.group(6).lower() not in SKIP_DEPS:
-            needs(m.group(6), m.group(5), m.group(7).strip(), _fabric_pred(m.group(4)), "fabric", m.group(1))
+            needs(m.group(6), m.group(5), m.group(7).strip(), _fabric_pred(m.group(4)), "fabric", m.group(1), m.group(2))
+    for m in re.finditer(r"Mod '([^']+)' \(([^)]+)\) (\S+) is incompatible with (.+?) of (?:mod )?'([^']+)' \(([^)]+)\), "
+                         r"but only the incompatible version is present: ([^!\n]+)", text):
+        a, b = find(m.group(2), m.group(1)), find(m.group(6), m.group(5))
+        if a and b:
+            spec = m.group(4)
+            add({"type": "conflict", "file": a["file"], "mod": a["name"], "mod_id": a["id"], "on": b["id"], "on_name": b["name"],
+                 "on_file": b["file"], "have": m.group(7).strip(), "want": "*" if spec.startswith("any") else _fabric_pred(spec),
+                 "style": "fabric", "message": f"{a['name']} doesn't work with {b['name']} {_show(m.group(7).strip())}."})
     # NeoForge / Forge
     for m in re.finditer(r"Mod ID: '([^']+)', Requested by: '([^']+)', Expected range: '([^']+)', Actual version: '([^']+)'", text):
         dep, by, rng, actual = m.groups()
@@ -1555,8 +1738,85 @@ def parse_mod_errors(text, mods_dir: Path):
         if "MISSING" in actual.upper():
             missing(dep, by_name)
         else:
-            needs(dep, "", actual, rng, "maven", by_name)
+            needs(dep, "", actual, rng, "maven", by_name, by)
     return out
+
+
+ROLLBACK_DAYS = 14
+
+
+def _rollback_candidates(rec, culprits, folder):
+    """Mods the crash points at that ModHub updated in this instance in the last two weeks."""
+    if not rec.get("changes_at") or not culprits:
+        return []
+    try:
+        age = datetime.now(timezone.utc) - datetime.fromisoformat(rec["changes_at"].replace("Z", "+00:00"))
+    except Exception:
+        return []
+    if age.days > ROLLBACK_DAYS:
+        return []
+    try:
+        manifest = json.loads((folder / MANIFEST_NAME).read_text("utf-8"))
+    except Exception:
+        manifest = {}
+    by_file = {v: k for k, v in manifest.items()}
+    changed = {c.get("key"): c for c in rec.get("last_changes") or [] if c.get("key") and c.get("from")}
+    out = []
+    for c in culprits:
+        key = by_file.get(c["file"])
+        if key in changed and key.startswith("modrinth:"):
+            out.append((c, key, changed[key]))
+    return out
+
+
+def rollback_bad_updates(job, rec, culprits, folder):
+    """A mod crashed the game right after it was updated: put back the version that worked, and hold it there
+    until the mod releases something newer than the one that crashed."""
+    done = []
+    cands = _rollback_candidates(rec, culprits, folder)
+    if not cands:
+        return done
+    mpath = folder / MANIFEST_NAME
+    manifest = json.loads(mpath.read_text("utf-8"))
+    loaders = search_loaders(rec["loader"])
+    gv = rec["version"]
+    for c, key, ch in cands:
+        pid = key.split(":", 1)[1]
+        job.log(f"{c['name']} was updated recently and crashed the game. Putting back the version you had...")
+        try:
+            vs = http_json("GET", f"{MODRINTH}/project/{pid}/version?" +
+                           q({"loaders": json.dumps(loaders), "game_versions": json.dumps([gv])})) or []
+        except Exception:
+            continue
+        vs.sort(key=lambda v: v.get("date_published", ""), reverse=True)
+        cur = next((v for v in vs if any(f.get("filename") == c["file"] for f in v.get("files") or [])), None)
+        if not cur:
+            continue
+        stem = lambda v: re.sub(r"\.(jar|zip)$", "", (mr_primary_file(v) or {}).get("filename", ""))
+        prev = next((v for v in vs if v is not cur and (v.get("version_number") == ch["from"] or stem(v) == ch["from"])), None) \
+            or next((v for v in vs if v.get("date_published", "") < cur.get("date_published", "")), None)
+        f = prev and mr_primary_file(prev)
+        if not f:
+            continue
+        try:
+            download(f["url"], folder / f["filename"], (f.get("hashes") or {}).get("sha1"))
+        except Exception:
+            continue
+        if f["filename"] != c["file"]:
+            (folder / c["file"]).unlink(missing_ok=True)
+        manifest[key] = f["filename"]
+        mpath.write_text(json.dumps(manifest, indent=2), "utf-8")
+        with CFG_LOCK:
+            CFG.setdefault("pins", {})[f"{pid}|{gv}|{rec['loader']}"] = {
+                "until": prev.get("date_published", ""), "partner": pid, "partner_date": cur.get("date_published", ""),
+                "why": f"{c['name']} {cur.get('version_number', '')} crashed the game"}
+            save_config(CFG)
+        fix = (f"{c['name']} crashed the game after updating to {_show(cur.get('version_number'))}, so ModHub put back "
+               f"{_show(prev.get('version_number'))}, the version that worked. It'll update again when {c['name']} releases a fix.")
+        job.log(f"  fixed: {fix}")
+        job.changes.append(c["name"])
+        done.append(fix)
+    return done
 
 
 def autofix_mods_job(job, iid, text):
@@ -1568,17 +1828,28 @@ def autofix_mods_job(job, iid, text):
     folder = Path(rec["path"])
     actions = parse_mod_errors(text, folder)
     done = []
+    # a mod that crashed the game right after an update goes back to the version that worked
+    d = diagnose_crash(text, folder)
+    if d["kind"] != "clash":
+        done += rollback_bad_updates(job, rec, d.get("culprits") or [], folder)
+    problems = [a for a in actions if a["type"] != "remove"]
+    if problems:
+        job.log("Doing what the game asked for...")
+        problems = fix_problems(job, folder, problems, rec["version"], rec["loader"], managed=True)
+    # turning a mod off is the last resort: only if moving versions didn't already sort it out
+    sorted_ids = {(x or "").lower() for p in problems if p.get("status") == "fixed" for x in (p.get("mod_id"), p.get("on"))}
     for a in [a for a in actions if a["type"] == "remove"]:
+        if (a.get("on") or "").lower() in sorted_ids or not (folder / a["file"]).exists():
+            continue
+        still_wrong = any(a["on"].lower() in (k[1], k[2]) for k in _problem_keys(check_mods(folder, rec["version"], rec["loader"])))
+        if problems and not still_wrong:
+            continue  # the version fixes already sorted it out
         try:
             turn_off_mod(iid, a["file"])
             done.append(f"Turned off {a['on_name']}, which doesn't work with your other mods.")
             job.log(f"  turned off {a['on_name']}")
         except UserError:
             pass
-    problems = [a for a in actions if a["type"] != "remove"]
-    if problems:
-        job.log("Doing what the game asked for...")
-        problems = fix_problems(job, folder, problems, rec["version"], rec["loader"], managed=True)
     more = check_and_fix(job, folder, rec["version"], rec["loader"], managed=True)
     for p in problems + more:
         if p.get("status") == "fixed" and p.get("fix") and p["fix"] not in done:
@@ -1753,7 +2024,8 @@ def scan_crashes():
             CFG["crashes"] = [c for c in CFG.get("crashes", []) if c["install_id"] != r["id"]] + [crash]
             auto = CFG.get("autofix_mods", True)
             save_config(CFG)
-        if auto and d["kind"] == "clash":  # "Incompatible mods found!": fix it without being asked
+        if auto and (d["kind"] == "clash" or (d["kind"] == "mod" and _rollback_candidates(r, d.get("culprits") or [], mods_dir))):
+            # "Incompatible mods found!", or a mod that crashed right after an update: fix it without being asked
             crash["autofix"] = {"status": "fixing"}
             start_autofix(r["id"], text)
     return new
@@ -1960,7 +2232,7 @@ def check_mod_updates(job=None):
                 continue
             pid = key.split(":", 1)[1]
             loaders = watch_loaders(kind, rec["loader"])
-            lk = (pid, tuple(loaders), rec["version"], pins.get(f"{pid}|{rec['version']}|{rec['loader']}") if kind == "mod" else None)
+            lk = (pid, tuple(loaders), rec["version"], json.dumps(pins.get(f"{pid}|{rec['version']}|{rec['loader']}")) if kind == "mod" else "null")
             wanted[lk] = None
             rows.append((rec, kind, key, fname, ver, lk))
     if job:
@@ -1969,7 +2241,7 @@ def check_mod_updates(job=None):
     def look(lk):
         pid, loaders, gv, since = lk
         try:
-            return lk, mr_latest_for(pid, list(loaders), gv, since=since)
+            return lk, mr_latest_for(pid, list(loaders), gv, since=json.loads(since))
         except Exception:
             return lk, None
     with ThreadPoolExecutor(max_workers=8) as pool:
