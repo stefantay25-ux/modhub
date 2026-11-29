@@ -53,7 +53,7 @@ from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-APP_VERSION = "4.3.91"
+APP_VERSION = "4.3.2"
 FROZEN = bool(getattr(sys, "frozen", False))  # running inside ModHub.exe
 # What's new in each version of ModHub, newest first. Shown after an update, before one, and in Settings.
 APP_CHANGES = [
@@ -61,6 +61,8 @@ APP_CHANGES = [
         "A keybinds editor for every instance. On the Instances page, choose Keybinds to see all of the game's and your mods' keys in one list, with their real names.",
         "Keys that clash are marked in red, and Fix clashes for me moves the extras to free keys. Change any key by clicking it and pressing the new one.",
         "When an update check fails, ModHub now says why, instead of always blaming your internet.",
+        "Keybinds now live on the Library page. If you have more than one instance, pick which one at the top.",
+        "Fixed Show folder on the Instances page not working after ModHub restarts.",
     ]},
     {"version": "4.2.1", "notes": [
         "Share modpacks with a link. Your friends click it to see what's in the pack and open it straight in ModHub, with nothing to paste.",
@@ -2593,6 +2595,14 @@ FEATURES = {"keys"} | ({"why", "tm", "storage", "popular"} if BETA_BUILD else se
 def _feature(name):
     if name not in FEATURES:
         raise UserError("That's only in the beta for now.")
+
+
+def _openable_installs(recs):
+    """Instances' folders stay openable after ModHub restarts (Show folder)."""
+    for r in recs:
+        if r.get("open"):
+            OPENABLE.add(str(r["open"]))
+    return recs
 
 
 def _rec(iid):
@@ -5483,7 +5493,7 @@ def state():
             "native_broken": native_broken_now(cfg), "version": APP_VERSION, "update": find_update(), "changelog": APP_CHANGES,
             "has_backup": any((DATA_DIR / "backups").glob("modhub-*.py")) if (DATA_DIR / "backups").is_dir() else False,
             "loadouts": loadouts_view(CFG), "active_loadout": cfg.get("active_loadout"),
-            "installs": cfg.get("installs", []), "caught_up": cfg.get("caught_up", []),
+            "installs": _openable_installs(cfg.get("installs", [])), "caught_up": cfg.get("caught_up", []),
             "watching": len(cfg.get("watch") or {}), "crashes": cfg.get("crashes", []),
             "watch_list": sorted([{**w, "wk": k} for k, w in (cfg.get("watch") or {}).items()], key=lambda w: w.get("since", ""), reverse=True),
             "live_packs": live_view(cfg), "live_enabled": bool(live_url()), "clip_detect": cfg.get("clip_detect", True), "pop_share": cfg.get("pop_share", True), "features": sorted(FEATURES),
@@ -8085,7 +8095,7 @@ h1{font-size:36px;letter-spacing:-.8px;margin-bottom:6px}
 .beta-tag{display:inline-block;padding:1px 7px;border-radius:99px;background:rgb(var(--acc) / .16);color:rgb(var(--acc2));font-size:11px;font-weight:700;letter-spacing:.2px;vertical-align:middle}
 .beta-tag.big{font-size:12.5px;padding:3px 10px}
 .tools-modal{width:min(820px,100%);max-height:min(88vh,900px);display:flex;flex-direction:column}
-.tools-h{display:flex;align-items:flex-start;gap:12px}.tools-h h2{margin-bottom:2px}.tools-h .help{margin:0}
+.tools-h{display:flex;align-items:flex-start;gap:12px}.tools-h>.grow{flex:1;min-width:0}#toolsInst{width:auto;max-width:240px}.tools-h h2{margin-bottom:2px}.tools-h .help{margin:0}
 .tools-tabs{margin:14px 0 12px;align-self:flex-start}
 .tools-body{flex:1;min-height:320px;overflow:auto;padding-right:4px}
 .tools-wait{padding:30px 0}
@@ -8213,7 +8223,7 @@ h1{font-size:36px;letter-spacing:-.8px;margin-bottom:6px}
           <h1>Library</h1>
           <p class="lede">The mods, packs and shaders you always play with.</p>
         </div>
-        <div class="actions"><button class="btn quiet" id="libShare">Share</button><button class="btn" onclick="openImport()">Import from a launcher</button></div>
+        <div class="actions"><button class="btn quiet" id="libKeys">Keybinds</button><button class="btn quiet" id="libShare">Share</button><button class="btn" onclick="openImport()">Import from a launcher</button></div>
       </div>
 
       <div class="banner warn hidden" id="nativeBanner" style="margin:0 0 24px;border-left-color:var(--accent)">
@@ -8533,7 +8543,7 @@ h1{font-size:36px;letter-spacing:-.8px;margin-bottom:6px}
 </div>
 <div class="scrim hidden" id="toolsModal" role="dialog" aria-modal="true" aria-labelledby="toolsTitle">
   <div class="modal tools-modal">
-    <div class="tools-h"><div class="grow"><h2 id="toolsTitle">Tools</h2><p class="help" id="toolsSub"></p></div><span class="beta-tag big">Beta</span></div>
+    <div class="tools-h"><div class="grow"><h2 id="toolsTitle">Tools</h2><p class="help" id="toolsSub"></p></div><select id="toolsInst" class="hidden" aria-label="Instance"></select><span class="beta-tag big">Beta</span></div>
     <div class="seg tools-tabs" role="tablist">
       <button class="on" data-ttab="keys" role="tab">Keybinds</button><button data-ttab="mods" role="tab">Why is this here?</button><button data-ttab="tm" role="tab">Time machine</button>
     </div>
@@ -9613,7 +9623,7 @@ function renderInstances() {
         ${r.export ? `<button class="btn" data-iup="${esc(r.id)}">Build a fresh pack</button>` : `<button class="btn go" data-iup="${esc(r.id)}">Update</button>`}
         ${r.export ? "" : `<button class="btn" data-icheck="${esc(r.id)}">Check for problems</button>`}
         ${(r.last_changes || []).length ? `<button class="btn quiet" data-ichg="${esc(r.id)}">What changed</button>` : ""}
-        ${r.export ? "" : `<button class="btn quiet" data-itools="${esc(r.id)}">${(S.features || []).length > 1 ? `Tools <span class="beta-tag">Beta</span>` : "Keybinds"}</button>`}
+        ${r.export || (S.features || []).length < 2 ? "" : `<button class="btn quiet" data-itools="${esc(r.id)}">Tools <span class="beta-tag">Beta</span></button>`}
         ${r.open ? `<button class="btn quiet" data-iopen="${esc(r.open)}">Show folder</button>` : ""}
         <button class="btn quiet" data-irm="${esc(r.id)}">Remove from list</button>
       </div>
@@ -9685,15 +9695,26 @@ $("#updAll").onclick = async () => {
 
 /* ---------- 4.3 beta: instance tools (keybinds, why is this here, time machine), storage, popular ---------- */
 const TOOLS = {id: null, tab: "keys", keys: null, draft: {}, filter: "all", q: "", mods: null, modQ: "", open: null};
-function openTools(id, tab) {
+const keyInstances = () => (S.installs || []).filter(r => !r.export && r.path).sort((a, b) => (b.updated || "").localeCompare(a.updated || ""));
+$("#libKeys").onclick = () => {
+  const list = keyInstances();
+  if (!list.length) return toast("Keybinds belong to an instance. Install your mods into a launcher first");
+  openTools(list[0].id, "keys", true);
+};
+$("#toolsInst").onchange = e => openTools(e.target.value, "keys", true);
+function openTools(id, tab, picker) {
   const r = (S.installs || []).find(x => x.id === id); if (!r) return;
+  const list = keyInstances(), sel = $("#toolsInst");
+  sel.classList.toggle("hidden", !picker || list.length < 2);
+  if (picker) sel.innerHTML = list.map(x => `<option value="${esc(x.id)}" ${x.id === id ? "selected" : ""}>${esc(x.name)}</option>`).join("");
   Object.assign(TOOLS, {id, keys: null, draft: {}, mods: null, open: null, q: "", modQ: "", filter: "all"});
   $("#toolsTitle").textContent = r.name; $("#toolsSub").textContent = `Minecraft ${r.version} with ${LOADER_NAMES[r.loader] || r.loader}`;
   const feats = S.features || ["keys"], beta = feats.length > 1;
   $$("[data-ttab]").forEach(b => b.classList.toggle("hidden", !feats.includes({keys: "keys", mods: "why", tm: "tm"}[b.dataset.ttab])));
   $(".tools-tabs").classList.toggle("hidden", $$("[data-ttab]:not(.hidden)").length < 2);
   $(".tools-h .beta-tag").classList.toggle("hidden", !beta);
-  if (!beta) $("#toolsTitle").textContent = `Keybinds: ${r.name}`;
+  if (!beta || picker) $("#toolsTitle").textContent = picker ? "Keybinds" : `Keybinds: ${r.name}`;
+  if (picker) { $$("[data-ttab]").forEach(b => b.classList.toggle("hidden", b.dataset.ttab !== "keys")); $(".tools-tabs").classList.add("hidden"); $(".tools-h .beta-tag").classList.add("hidden"); }
   openModal("#toolsModal"); toolsTab(tab || "keys");
 }
 function toolsTab(t) {
