@@ -53,11 +53,12 @@ from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-APP_VERSION = "4.3-beta.1"
+APP_VERSION = "4.2.91"
 FROZEN = bool(getattr(sys, "frozen", False))  # running inside ModHub.exe
 # What's new in each version of ModHub, newest first. Shown after an update, before one, and in Settings.
 APP_CHANGES = [
-    {"version": "4.3-beta.1", "notes": [
+    {"version": "4.2.91", "notes": [
+        "This is the 4.3 beta.",
         "Beta: a Tools button on each instance with a keybinds editor. See every key, spot clashes, change a key by pressing it, or fix all clashes at once.",
         "Beta: Why is this here? shows why each mod is in an instance, what it needs and what needs it, and which mods nothing needs any more.",
         "Beta: Time machine remembers your instances' mods every time they change, and takes you back to any point in one click.",
