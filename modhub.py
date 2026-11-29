@@ -53,7 +53,7 @@ from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-APP_VERSION = "4.3.93"
+APP_VERSION = "4.3.4"
 FROZEN = bool(getattr(sys, "frozen", False))  # running inside ModHub.exe
 # What's new in each version of ModHub, newest first. Shown after an update, before one, and in Settings.
 APP_CHANGES = [
@@ -8007,6 +8007,16 @@ h1{font-size:36px;letter-spacing:-.8px;margin-bottom:6px}
 .mini-row{display:flex;align-items:center;gap:14px}
 .mini-row p{margin:0;color:var(--muted);font-size:14px}.mini-row p b{color:var(--text);font-weight:600}
 .mini-ico{display:grid;place-items:center;width:34px;height:34px;border-radius:10px;background:var(--stone-3);color:rgb(var(--acc2));flex:none}
+
+/* secret theme hints */
+.ttile.mystery{grid-column:span 2;background:transparent;border:1.5px dashed rgb(var(--hi) / .22);color:var(--muted);text-align:left;box-shadow:none}
+.ttile.mystery:hover{border-color:rgb(var(--acc) / .6);color:var(--text)}
+.ttile.mystery b{color:var(--text)}
+.ttile.mystery small{display:block;line-height:1.4;white-space:normal;overflow:visible;text-overflow:clip;opacity:.85}
+.ttile.mystery .myq{position:absolute;top:10px;right:12px;font:800 22px/1 'Bricolage Grotesque',Inter,sans-serif;color:rgb(var(--acc2));opacity:.8}
+.ttile.mystery small.hint-in{animation:hintIn .45s ease}
+@keyframes hintIn{from{opacity:0;transform:translateY(4px)}to{opacity:1;transform:none}}
+@media (prefers-reduced-motion:reduce){.ttile.mystery small.hint-in{animation:none}}
 </style>
 </head>
 <body>
@@ -10721,6 +10731,25 @@ const SECRET_PRESETS = {
   golden: {id: "golden", n: "Gold", m: "Secret: for big collections", t: {mode: "dark", accent: "gold", bg: "embers", dir: "bottom"}},
   redstone: {id: "redstone", n: "Redstone", m: "Secret: powered up, blocky letters", t: {mode: "dark", accent: "redstone", bg: "pulse", dir: "bottom", font: "pixel"}},
 };
+// gentle nudges towards the secret themes: cryptic, never the answer itself
+const SECRET_HINTS = {
+  rainbow: "Old cheat codes never really die. It starts with up, up...",
+  retro: "The logo gets a little dizzy if you keep clicking it.",
+  diamond: "The search box on the Library page understands chat commands. Give yourself something shiny.",
+  redstone: "Same search box. Ask for the red dust that powers everything.",
+  void: "Chat command: what's the quickest way out of the world?",
+  ghost: "Chat command: switch to the game mode where you can fly through walls.",
+  nightowl: "Some themes only come out long after bedtime.",
+  golden: "Collectors get a shiny reward. Keep filling your library.",
+};
+let hintAt = -1;
+function mysteryTile() {
+  const all = Object.keys(SECRET_PRESETS), left = all.filter(k => !(S.secrets || []).includes(k));
+  if (!left.length) return "";
+  const shown = hintAt >= 0 ? SECRET_HINTS[left[hintAt % left.length]] : "";
+  return `<button class="ttile mystery" id="secretHint" type="button" aria-live="polite"><span class="myq" aria-hidden="true">?</span>
+    <b>Secret themes</b><small>${shown ? esc(shown) : `\u2605 ${all.length - left.length} of ${all.length} found. Click for a hint`}</small></button>`;
+}
 const SECRET_NAMES = {rainbow: "Rainbow", retro: "Retro", diamond: "Diamond", nightowl: "Night owl", void: "Void", ghost: "Ghost", golden: "Gold", redstone: "Redstone"};
 const ACCENT_HEX = Object.fromEntries(ACCENTS.concat(SECRET_ACCENTS).map(a => [a[0], a[2]]));
 const ACCENT_HEX2 = Object.fromEntries(ACCENTS.concat(SECRET_ACCENTS).map(a => [a[0], a[3] || a[2]]));
@@ -10744,15 +10773,22 @@ function tileHtml(id, name, sub, t, hex, on, extra = "", tag = "button") {
   return `<${tag} class="ttile ${on ? "on" : ""} ${dark ? "dk" : "lt"}" data-preset="${id}" role="radio" aria-checked="${on}" style="--tbg:${tileBg(t, hex)};--tc:${hex}">
     <span class="tbars" aria-hidden="true"><i></i><s></s></span><b>${esc(name)}</b><small>${esc(sub)}</small>${extra}</${tag}>`;
 }
+document.addEventListener("click", e => {
+  const b = e.target.closest && e.target.closest("#secretHint"); if (!b) return;
+  e.stopPropagation(); hintAt++;
+  const left = Object.keys(SECRET_PRESETS).filter(k => !(S.secrets || []).includes(k));
+  const sm = b.querySelector("small"); sm.classList.remove("hint-in"); void sm.offsetWidth;
+  sm.textContent = SECRET_HINTS[left[hintAt % left.length]]; sm.classList.add("hint-in");
+}, true);
 function renderThemeTiles(t) {
   const resolved = t.mode;
   const match = p => p.t.mode === resolved && p.t.accent === t.accent && p.t.bg === t.bg && (p.t.bg === "plain" || p.t.dir === t.dir) && (p.t.font || "normal") === (t.font || "normal");
   const secrets = (S.secrets || []).map(k => SECRET_PRESETS[k]).filter(Boolean);
-  const sc = $("#secretCount"); if (sc) { sc.classList.toggle("hidden", !secrets.length); sc.textContent = `\u2605 ${secrets.length} of ${Object.keys(SECRET_PRESETS).length} secret themes found` + (secrets.length === Object.keys(SECRET_PRESETS).length ? ". You found them all!" : ""); }
+  const sc = $("#secretCount"); if (sc) { const all = secrets.length === Object.keys(SECRET_PRESETS).length; sc.classList.toggle("hidden", !all); sc.textContent = `\u2605 You found all ${secrets.length} secret themes!`; }
   const custom = t.accent === "custom";
   $("#themeGrid").innerHTML = PRESETS.concat(secrets).map(p => tileHtml(p.id, p.n, p.m, p.t, ACCENT_HEX[p.t.accent], !custom && match(p)).replace('class="ttile', SECRET_PRESETS[p.id] ? 'class="ttile secret' : 'class="ttile')).join("")
     + tileHtml("custom", "Your colour", custom ? "Click to change it" : "Any colour you pick", {mode: t.mode === "light" ? "light" : "dark", bg: t.bg === "plain" ? "gradient" : t.bg, dir: t.dir}, t.custom, custom,
-      `<input type="color" id="customTile" value="${t.custom}" aria-label="Pick your colour">`, "label");
+      `<input type="color" id="customTile" value="${t.custom}" aria-label="Pick your colour">`, "label") + mysteryTile();
   $$("#themeGrid button[data-preset]").forEach(b => b.onclick = () => { const p = PRESETS.find(x => x.id === b.dataset.preset) || SECRET_PRESETS[b.dataset.preset]; setTheme({font: "normal", ...p.t}); });
   const ct = $("#customTile");
   ct.oninput = () => { S.theme = {...t, accent: "custom", custom: ct.value, bg: t.bg === "plain" ? "gradient" : t.bg}; applyTheme(S.theme); };
@@ -10840,7 +10876,7 @@ function runCommand(raw) {
   else if (c.startsWith("/give")) { blockParty(40); say("There are no diamonds here, but here are some blocks."); }
   else if (c === "/kill" || c === "/kill @s") { document.documentElement.animate([{filter: "brightness(1)"}, {filter: "brightness(0)"}, {filter: "brightness(1)"}], {duration: 1600}); unlockSecret("void", "ModHub fell out of the world."); }
   else if (c === "/seed") { say("Seed: [" + (Math.random() * 2 ** 53 | 0) * (Math.random() < .5 ? -1 : 1) + "]"); }
-  else if (c === "/help" || c === "/?") { say("Try /time set night, /weather rain, /gamemode creative, /seed and a few more you'll have to find."); }
+  else if (c === "/help" || c === "/?") { say("Try /time set night, /weather rain, /gamemode creative and /seed. A few others are hidden, and some of them unlock things."); }
   else say(`Unknown command: ${raw.trim()}. Try /help.`);
   return true;
 }
