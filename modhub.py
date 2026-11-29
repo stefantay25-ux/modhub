@@ -53,7 +53,7 @@ from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-APP_VERSION = "4.3.4"
+APP_VERSION = "4.3.5"
 FROZEN = bool(getattr(sys, "frozen", False))  # running inside ModHub.exe
 # What's new in each version of ModHub, newest first. Shown after an update, before one, and in Settings.
 APP_CHANGES = [
@@ -61,6 +61,7 @@ APP_CHANGES = [
         "When an update check fails, ModHub now says why, instead of always blaming your internet.",
         "Tidier suggestion cards in Discover.",
         "Fixed Show folder on the Instances page not working after ModHub restarts.",
+        "Hovering a mod in your Library now opens a small menu you can move onto, with See its page, Modrinth and Remove.",
     ]},
     {"version": "4.2.1", "notes": [
         "Share modpacks with a link. Your friends click it to see what's in the pack and open it straight in ModHub, with nothing to paste.",
@@ -8017,6 +8018,15 @@ h1{font-size:36px;letter-spacing:-.8px;margin-bottom:6px}
 .ttile.mystery small.hint-in{animation:hintIn .45s ease}
 @keyframes hintIn{from{opacity:0;transform:translateY(4px)}to{opacity:1;transform:none}}
 @media (prefers-reduced-motion:reduce){.ttile.mystery small.hint-in{animation:none}}
+
+/* library hover menu */
+#tip.menu{pointer-events:auto;max-width:330px;padding:10px 12px 10px}
+#tip.menu::after{content:"";position:absolute;left:0;right:0;height:10px;top:100%}
+#tip.menu.below::after{top:auto;bottom:100%}
+.tip-acts{display:flex;flex-wrap:wrap;gap:6px;margin-top:9px}
+.tip-acts button,.tip-acts a{padding:5px 10px;border-radius:8px;border:1px solid rgb(var(--hi) / .1);background:rgb(var(--hi) / .05);color:var(--text);font:600 12.5px var(--body);cursor:pointer;text-decoration:none;transition:background .15s,border-color .15s}
+.tip-acts button:hover,.tip-acts a:hover{background:rgb(var(--hi) / .1);border-color:var(--accent)}
+.tip-acts .ta-rm{color:var(--missing)}
 </style>
 </head>
 <body>
@@ -10344,26 +10354,53 @@ $("#topUp").onclick = () => window.scrollTo({top: 0, behavior: REDUCED ? "auto" 
 // hover labels on library slots
 const tip = document.createElement("div"); tip.id = "tip"; document.body.appendChild(tip);
 let tipTimer, tipFor = null;
-function hideTip() { clearTimeout(tipTimer); tip.classList.remove("on"); tipFor = null; }
+function hideTip() { clearTimeout(tipTimer); clearTimeout(tipLeave); tip.classList.remove("on", "menu"); tipFor = null; }
+let tipLeave;
+// mods in the Library get a small menu you can move the mouse onto; everything else gets a plain tooltip
+function tipMenu(el) {
+  const cell = el.closest("#inv .cell"); if (!cell) return "";
+  const own = cell.dataset.own, mp = cell.dataset.mp, rm = cell.querySelector("[data-rm]");
+  const m = mp ? (S.favorites || []).find(f => f.source === "modrinth" && String(f.id) === mp) : null;
+  const url = m && safeUrl(m.url) ? m.url : "";
+  return `<div class="tip-acts">${own ? `<button data-ta="files">See its files</button>` : ""}${m ? `<button data-ta="page">See its page</button>` : ""}${url ? `<a href="${esc(url)}" target="_blank" rel="noopener" data-ta="web">Modrinth</a>` : ""}${rm ? `<button data-ta="rm" class="ta-rm">Remove</button>` : ""}</div>`;
+}
+tip.addEventListener("click", e => {
+  const a = e.target.closest("[data-ta]"); if (!a || !tipFor) return;
+  const cell = tipFor.closest(".cell"), act = a.dataset.ta;
+  if (act === "web") { hideTip(); return; }
+  e.preventDefault(); hideTip();
+  if (act === "rm") cell.querySelector("[data-rm]").click();
+  else cell.click();
+});
+tip.addEventListener("pointerenter", () => clearTimeout(tipLeave));
+tip.addEventListener("pointerleave", e => { if (!(e.relatedTarget && tipFor && tipFor.contains(e.relatedTarget))) tipLeave = setTimeout(hideTip, 180); });
 document.addEventListener("pointerover", e => {
+  if (tip.contains(e.target)) return;
   const el = e.target.closest("[data-tip]");
-  if (el === tipFor) return;
+  if (el === tipFor) { clearTimeout(tipLeave); return; }
+  if (tip.classList.contains("menu") && tipFor) {  // give the mouse a moment to reach the menu
+    clearTimeout(tipLeave);
+    if (!el) { tipLeave = setTimeout(hideTip, 220); return; }
+  }
   hideTip();
   if (!el) return;
   tipFor = el;
   tipTimer = setTimeout(() => {
-    const d = el.dataset.tipD, h = el.dataset.tipH;
-    tip.innerHTML = `<b>${esc(el.dataset.tip)}</b>${d ? esc(d.length > 140 ? d.slice(0, 137) + "..." : d) : ""}${h ? `<em>${esc(h)}</em>` : ""}`;
-    const r = el.getBoundingClientRect(), tr = tip.getBoundingClientRect();
-    let x = r.left + r.width / 2 - tr.width / 2, y = r.top - tr.height - 10;
-    if (y < 8) y = r.bottom + 10;
+    const d = el.dataset.tipD, h = el.dataset.tipH, menu = tipMenu(el);
+    tip.innerHTML = `<b>${esc(el.dataset.tip)}</b>${d ? esc(d.length > 140 ? d.slice(0, 137) + "..." : d) : ""}${menu || (h ? `<em>${esc(h)}</em>` : "")}`;
+    tip.classList.toggle("menu", !!menu);
+    const r = el.getBoundingClientRect(), tr = tip.getBoundingClientRect(), gap = menu ? 4 : 10;
+    let x = r.left + r.width / 2 - tr.width / 2, y = r.top - tr.height - gap;
+    tip.classList.toggle("below", y < 8);
+    if (y < 8) y = r.bottom + gap;
     x = Math.max(8, Math.min(innerWidth - tr.width - 8, x));
     const z = uiZoom();
     Object.assign(tip.style, {left: x / z + "px", top: y / z + "px"});
     tip.classList.add("on");
   }, 280);
 });
-["scroll", "pointerdown", "keydown"].forEach(ev => document.addEventListener(ev, hideTip, {passive: true, capture: true}));
+["scroll", "keydown"].forEach(ev => document.addEventListener(ev, hideTip, {passive: true, capture: true}));
+document.addEventListener("pointerdown", e => { if (!tip.contains(e.target)) hideTip(); }, {passive: true, capture: true});
 
 // small blocky pictures for empty pages
 function emptyArt(kind) {
