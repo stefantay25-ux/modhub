@@ -53,17 +53,14 @@ from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-APP_VERSION = "4.2.91"
+APP_VERSION = "4.3"
 FROZEN = bool(getattr(sys, "frozen", False))  # running inside ModHub.exe
 # What's new in each version of ModHub, newest first. Shown after an update, before one, and in Settings.
 APP_CHANGES = [
-    {"version": "4.2.91", "notes": [
-        "This is the 4.3 beta.",
-        "Beta: a Tools button on each instance with a keybinds editor. See every key, spot clashes, change a key by pressing it, or fix all clashes at once.",
-        "Beta: Why is this here? shows why each mod is in an instance, what it needs and what needs it, and which mods nothing needs any more.",
-        "Beta: Time machine remembers your instances' mods every time they change, and takes you back to any point in one click.",
-        "Beta: Storage in Settings shows what takes up space and clears out old logs, leftover files and old ModHub downloads.",
-        "Beta: Popular with ModHub players on the Home page shows the mods ModHub players use most.",
+    {"version": "4.3", "notes": [
+        "A keybinds editor for every instance. On the Instances page, choose Keybinds to see all of the game's and your mods' keys in one list, with their real names.",
+        "Keys that clash are marked in red, and Fix clashes for me moves the extras to free keys. Change any key by clicking it and pressing the new one.",
+        "When an update check fails, ModHub now says why, instead of always blaming your internet.",
     ]},
     {"version": "4.2.1", "notes": [
         "Share modpacks with a link. Your friends click it to see what's in the pack and open it straight in ModHub, with nothing to paste.",
@@ -2589,6 +2586,15 @@ def mrpack_job(job, lid, gv, loader):
 # =========================================================================== #
 # 4.3 beta: instance tools - keybinds, why a mod is here, time machine, storage; popular mods
 # =========================================================================== #
+BETA_BUILD = False  # the beta channel's copy turns this on
+FEATURES = {"keys"} | ({"why", "tm", "storage", "popular"} if BETA_BUILD else set())
+
+
+def _feature(name):
+    if name not in FEATURES:
+        raise UserError("That's only in the beta for now.")
+
+
 def _rec(iid):
     with CFG_LOCK:
         rec = next((dict(r) for r in CFG.get("installs", []) if r["id"] == iid), None)
@@ -5480,7 +5486,7 @@ def state():
             "installs": cfg.get("installs", []), "caught_up": cfg.get("caught_up", []),
             "watching": len(cfg.get("watch") or {}), "crashes": cfg.get("crashes", []),
             "watch_list": sorted([{**w, "wk": k} for k, w in (cfg.get("watch") or {}).items()], key=lambda w: w.get("since", ""), reverse=True),
-            "live_packs": live_view(cfg), "live_enabled": bool(live_url()), "clip_detect": cfg.get("clip_detect", True), "pop_share": cfg.get("pop_share", True),
+            "live_packs": live_view(cfg), "live_enabled": bool(live_url()), "clip_detect": cfg.get("clip_detect", True), "pop_share": cfg.get("pop_share", True), "features": sorted(FEATURES),
             "update_source": current_update_source(cfg), "update_auto": cfg.get("update_auto", True),
             "update_last_check": cfg.get("update_last_check"), "just_updated": cfg.get("just_updated"),
             "mod_updates": cfg.get("mod_updates"), "live_ping": cfg.get("live_ping"), "dev_mode": bool(cfg.get("dev_mode")), "dev_features": dev_features(cfg) if cfg.get("dev_mode") else {}, "notice": current_notice(cfg), "dev_has_token": bool(cfg.get("dev_github_token")), "pinned": PIN_FILE.exists(), "theme": theme_of(cfg), "secrets": [x for x in cfg.get("secrets", []) if x in SECRETS], "frozen": FROZEN, "os": platform.system(), "app_switch": app_switch_state(),
@@ -5695,27 +5701,35 @@ def api(path, body):
     if path == "/api/keys/save":
         return save_keybinds(str(body.get("id") or ""), body.get("changes") or {})
     if path == "/api/instance/mods":
+        _feature("why")
         return instance_mods(str(body.get("id") or ""))
     if path == "/api/instance/mod_off":
+        _feature("why")
         rec = _rec(str(body.get("id") or ""))
         turn_off_mod(rec["id"], str(body.get("file") or ""))
         return instance_mods(rec["id"])
     if path == "/api/tm":
+        _feature("tm")
         return tm_view(str(body.get("id") or ""))
     if path == "/api/tm/restore":
+        _feature("tm")
         return {"job": start_job(tm_restore_job, str(body.get("id") or ""), str(body.get("at") or ""))}
     if path == "/api/storage":
+        _feature("storage")
         return {"job": start_job(storage_job)}
     if path == "/api/storage/clean":
+        _feature("storage")
         keys = [k for k in body.get("keys") or [] if k in ("logs", "temp", "updates", "tm")]
         if "tm" in keys:
             tm_clear_old()
         return storage_clean(keys)
     if path == "/api/popular":
+        _feature("popular")
         if not LIVE_URL:
             return {"mods": []}
         return {"mods": popular_mods(str(body.get("version") or ""), body.get("loader") if body.get("loader") in LOADERS else "fabric")}
     if path == "/api/popular/share":
+        _feature("popular")
         with CFG_LOCK:
             CFG["pop_share"] = bool(body.get("on"))
             save_config(CFG)
@@ -6919,8 +6933,10 @@ def main():
     threading.Thread(target=live_loop, daemon=True).start()
     threading.Thread(target=notice_watch, daemon=True).start()
     threading.Thread(target=live_watch, daemon=True).start()
-    threading.Thread(target=tm_watch, daemon=True).start()
-    threading.Thread(target=pop_watch, daemon=True).start()
+    if "tm" in FEATURES:
+        threading.Thread(target=tm_watch, daemon=True).start()
+    if "popular" in FEATURES:
+        threading.Thread(target=pop_watch, daemon=True).start()
     port = int(sys.argv[sys.argv.index("--port") + 1]) if "--port" in sys.argv else PREFERRED_PORT
     try:
         srv = ThreadingHTTPServer(("127.0.0.1", port), Handler)
@@ -8185,7 +8201,7 @@ h1{font-size:36px;letter-spacing:-.8px;margin-bottom:6px}
         <section class="card" id="homeWatch"></section>
         <section class="card" id="homeLive"></section>
         <section class="card home-picks" id="homePicks"></section>
-        <section class="card home-picks" id="homePop"></section>
+        <section class="card home-picks hidden" id="homePop"></section>
       </div>
     </section>
 
@@ -8402,7 +8418,7 @@ h1{font-size:36px;letter-spacing:-.8px;margin-bottom:6px}
             <button class="btn quiet hidden" id="updUndo">Go back to the previous version</button>
           </div>
         </section>
-        <section class="card" id="storageCard">
+        <section class="card hidden" id="storageCard">
           <div class="card-h"><span class="card-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v6c0 1.7 3.6 3 8 3s8-1.3 8-3V5"/><path d="M4 11v6c0 1.7 3.6 3 8 3s8-1.3 8-3v-6"/></svg></span><div><h3>Storage <span class="beta-tag">Beta</span></h3><p>See what takes up space, and clear out what you don't need.</p></div></div>
           <div id="storageBody"><button class="btn" id="storageGo">See what's using space</button></div>
         </section>
@@ -9403,7 +9419,7 @@ $("#updCheck").onclick = async () => {
   try {
     const r = await api("/api/update/check");
     S.update = r.update; if (r.update_last_check) S.update_last_check = r.update_last_check; renderUpdateBits();
-    toast(r.update ? `ModHub ${r.update.version} is ready to install` : r.update_last_check && r.update_last_check.status === "error" ? "Couldn't reach GitHub. Check your internet" : "You're on the newest version");
+    toast(r.update ? `ModHub ${r.update.version} is ready to install` : r.update_last_check && r.update_last_check.status === "error" ? `Couldn't check for updates: ${r.update_last_check.message || "something went wrong"}` : "You're on the newest version");
   } catch (e) { toast(e.message); }
   b.disabled = false; b.textContent = "Check for updates";
 };
@@ -9595,7 +9611,7 @@ function renderInstances() {
         ${r.export ? `<button class="btn" data-iup="${esc(r.id)}">Build a fresh pack</button>` : `<button class="btn go" data-iup="${esc(r.id)}">Update</button>`}
         ${r.export ? "" : `<button class="btn" data-icheck="${esc(r.id)}">Check for problems</button>`}
         ${(r.last_changes || []).length ? `<button class="btn quiet" data-ichg="${esc(r.id)}">What changed</button>` : ""}
-        ${r.export ? "" : `<button class="btn quiet" data-itools="${esc(r.id)}">Tools <span class="beta-tag">Beta</span></button>`}
+        ${r.export ? "" : `<button class="btn quiet" data-itools="${esc(r.id)}">${(S.features || []).length > 1 ? `Tools <span class="beta-tag">Beta</span>` : "Keybinds"}</button>`}
         ${r.open ? `<button class="btn quiet" data-iopen="${esc(r.open)}">Show folder</button>` : ""}
         <button class="btn quiet" data-irm="${esc(r.id)}">Remove from list</button>
       </div>
@@ -9671,6 +9687,11 @@ function openTools(id, tab) {
   const r = (S.installs || []).find(x => x.id === id); if (!r) return;
   Object.assign(TOOLS, {id, keys: null, draft: {}, mods: null, open: null, q: "", modQ: "", filter: "all"});
   $("#toolsTitle").textContent = r.name; $("#toolsSub").textContent = `Minecraft ${r.version} with ${LOADER_NAMES[r.loader] || r.loader}`;
+  const feats = S.features || ["keys"], beta = feats.length > 1;
+  $$("[data-ttab]").forEach(b => b.classList.toggle("hidden", !feats.includes({keys: "keys", mods: "why", tm: "tm"}[b.dataset.ttab])));
+  $(".tools-tabs").classList.toggle("hidden", $$("[data-ttab]:not(.hidden)").length < 2);
+  $(".tools-h .beta-tag").classList.toggle("hidden", !beta);
+  if (!beta) $("#toolsTitle").textContent = `Keybinds: ${r.name}`;
   openModal("#toolsModal"); toolsTab(tab || "keys");
 }
 function toolsTab(t) {
@@ -11182,7 +11203,10 @@ function renderHome() {
   $("#homeFix").innerHTML = `<div class="hc-h"><div class="grow"><h3>Recent fixes</h3><small>Problems ModHub sorted out for you</small></div></div>`
     + (fixes.length ? fixes.map(c => `<div class="hrow"><div class="ico" style="color:var(--ready)">&#10003;</div><div class="body"><div class="t">${esc(c.instance || "An instance")}</div><div class="s">${plural((c.autofix.fixed || []).length, "fix", "fixes")}${c.kind === "precheck" ? " before you played" : " after a crash"}</div></div><div class="ver">${esc(timeAgo(c.at || c.time || ""))}</div></div>`).join("")
       : `<p class="h-empty">Nothing's needed fixing lately. ModHub checks your mods whenever they change.</p>`);
-  renderHomeWatch(); renderHomeLive(); renderHomePop();
+  renderHomeWatch(); renderHomeLive();
+  $("#homePop").classList.toggle("hidden", !(S.features || []).includes("popular"));
+  $("#storageCard").classList.toggle("hidden", !(S.features || []).includes("storage"));
+  if ((S.features || []).includes("popular")) renderHomePop();
   // picks
   renderHomePicks();
   $("#homeCheck") && ($("#homeCheck").onclick = checkModUpdates);
