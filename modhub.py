@@ -53,15 +53,13 @@ from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-APP_VERSION = "4.3.2"
+APP_VERSION = "4.3.3"
 FROZEN = bool(getattr(sys, "frozen", False))  # running inside ModHub.exe
 # What's new in each version of ModHub, newest first. Shown after an update, before one, and in Settings.
 APP_CHANGES = [
     {"version": "4.3", "notes": [
-        "A keybinds editor for every instance. On the Instances page, choose Keybinds to see all of the game's and your mods' keys in one list, with their real names.",
-        "Keys that clash are marked in red, and Fix clashes for me moves the extras to free keys. Change any key by clicking it and pressing the new one.",
         "When an update check fails, ModHub now says why, instead of always blaming your internet.",
-        "Keybinds now live on the Library page. If you have more than one instance, pick which one at the top.",
+        "Tidier suggestion cards in Discover.",
         "Fixed Show folder on the Instances page not working after ModHub restarts.",
     ]},
     {"version": "4.2.1", "notes": [
@@ -2586,10 +2584,10 @@ def mrpack_job(job, lid, gv, loader):
 
 
 # =========================================================================== #
-# 4.3 beta: instance tools - keybinds, why a mod is here, time machine, storage; popular mods
+# 4.3 beta: instance tools - why a mod is here, time machine; storage; popular mods
 # =========================================================================== #
 BETA_BUILD = False  # the beta channel's copy turns this on
-FEATURES = {"keys"} | ({"why", "tm", "storage", "popular"} if BETA_BUILD else set())
+FEATURES = {"why", "tm", "storage", "popular"} if BETA_BUILD else set()
 
 
 def _feature(name):
@@ -2613,140 +2611,6 @@ def _rec(iid):
     if not Path(rec["path"]).is_dir():
         raise UserError("That instance's folder isn't there any more.")
     return rec
-
-
-# ---------------------------------------------------------------- keybinds
-VANILLA_KEYS = {
-    "key.forward": "Walk forwards", "key.back": "Walk backwards", "key.left": "Strafe left", "key.right": "Strafe right",
-    "key.jump": "Jump", "key.sneak": "Sneak", "key.sprint": "Sprint", "key.inventory": "Open/close inventory",
-    "key.swapOffhand": "Swap item with offhand", "key.drop": "Drop selected item", "key.use": "Use item/place block",
-    "key.attack": "Attack/destroy", "key.pickItem": "Pick block", "key.chat": "Open chat", "key.playerlist": "List players",
-    "key.command": "Open command", "key.socialInteractions": "Social interactions screen", "key.screenshot": "Take screenshot",
-    "key.togglePerspective": "Toggle perspective", "key.smoothCamera": "Toggle cinematic camera", "key.fullscreen": "Toggle fullscreen",
-    "key.spectatorOutlines": "Highlight players (spectators)", "key.advancements": "Advancements", "key.saveToolbarActivator": "Save hotbar",
-    "key.loadToolbarActivator": "Load hotbar", "key.quickActions": "Quick actions", "key.toggleGui": "Toggle HUD",
-    **{f"key.hotbar.{i}": f"Hotbar slot {i}" for i in range(1, 10)},
-}
-KEY_NAMES = {"space": "Space", "left.shift": "Left Shift", "right.shift": "Right Shift", "left.control": "Left Ctrl",
-             "right.control": "Right Ctrl", "left.alt": "Left Alt", "right.alt": "Right Alt", "left.win": "Left Win",
-             "right.win": "Right Win", "tab": "Tab", "caps.lock": "Caps Lock", "escape": "Esc", "enter": "Enter",
-             "backspace": "Backspace", "grave.accent": "`", "minus": "-", "equal": "=", "left.bracket": "[", "right.bracket": "]",
-             "backslash": "\\", "semicolon": ";", "apostrophe": "'", "comma": ",", "period": ".", "slash": "/",
-             "up": "Up", "down": "Down", "left": "Left", "right": "Right", "insert": "Insert", "delete": "Delete",
-             "home": "Home", "end": "End", "page.up": "Page Up", "page.down": "Page Down", "unknown": "Not bound"}
-FREE_KEY_ORDER = ["key.keyboard." + k for k in
-                  ["k", "j", "u", "i", "o", "p", "h", "y", "b", "n", "m", "g", "v", "x", "z", "c", "comma", "period",
-                   "semicolon", "apostrophe", "left.bracket", "right.bracket", "keypad.1", "keypad.2", "keypad.3", "keypad.4",
-                   "keypad.5", "keypad.6", "keypad.7", "keypad.8", "keypad.9", "keypad.0", "f6", "f7", "f8", "f9", "f10", "f12"]]
-KEY_RE = re.compile(r"key\.(keyboard|mouse)\.[a-z0-9.]{1,24}")
-
-
-def key_label(k):
-    if not k or k == "key.keyboard.unknown":
-        return "Not bound"
-    if k.startswith("key.mouse."):
-        b = k[10:]
-        return {"left": "Left click", "right": "Right click", "middle": "Middle click"}.get(b, f"Mouse {b}")
-    b = k[13:] if k.startswith("key.keyboard.") else k
-    if b.startswith("keypad."):
-        return "Numpad " + {"add": "+", "subtract": "-", "multiply": "*", "divide": "/", "decimal": ".", "enter": "Enter", "equal": "="}.get(b[7:], b[7:])
-    return KEY_NAMES.get(b, b.upper() if len(b) <= 3 else b.replace(".", " ").title())
-
-
-LANG_CACHE = {}
-
-
-def _mod_lang(mods_dir):
-    """Readable names for key bindings, from the mods' own English language files: key -> (label, mod name)."""
-    sig = _folder_sig(mods_dir)
-    hit = LANG_CACHE.get(str(mods_dir))
-    if hit and hit[0] == sig:
-        return hit[1]
-    names = {}
-    for j in sorted(mods_dir.glob("*.jar")):
-        meta = jar_meta(j)
-        modname = meta.get("name") or j.stem
-        try:
-            with zipfile.ZipFile(j) as z:
-                for n in z.namelist():
-                    if re.fullmatch(r"assets/[^/]+/lang/en_us\.json", n):
-                        try:
-                            data = json.loads(z.read(n).decode("utf-8", "replace"))
-                        except Exception:
-                            continue
-                        for k, v in data.items() if isinstance(data, dict) else []:
-                            if isinstance(v, str) and (k.startswith("key.") or k.startswith("category.")):
-                                names.setdefault(k, (v[:80], modname))
-        except Exception:
-            continue
-    LANG_CACHE[str(mods_dir)] = (sig, names)
-    return names
-
-
-def read_keybinds(iid):
-    rec = _rec(iid)
-    mods_dir = Path(rec["path"])
-    opts = mods_dir.parent / "options.txt"
-    if not opts.is_file():
-        return {"binds": [], "missing": True, "running": minecraft_running()}
-    lang = _mod_lang(mods_dir)
-    binds = []
-    for line in opts.read_text("utf-8", "replace").splitlines():
-        if not line.startswith("key_"):
-            continue
-        name, _, rest = line[4:].partition(":")
-        parts = rest.split(":")
-        key, modifier = parts[0], (parts[1] if len(parts) > 1 else "")
-        if name in VANILLA_KEYS:
-            label, group = VANILLA_KEYS[name], "Minecraft"
-        elif name in lang:
-            label, group = lang[name]
-        else:
-            tail = name.split(".")[-1]
-            label = re.sub(r"(?<=[a-z])(?=[A-Z])|[_-]", " ", tail).strip().capitalize() or name
-            group = name.split(".")[1].capitalize() if name.count(".") >= 2 else "Other"
-        binds.append({"name": name, "label": label, "group": group, "key": key, "modifier": modifier if modifier not in ("", "NONE") else "",
-                      "key_label": key_label(key)})
-    seen = {}
-    for b in binds:
-        if b["key"] != "key.keyboard.unknown":
-            seen.setdefault((b["key"], b["modifier"]), []).append(b["name"])
-    for b in binds:
-        others = seen.get((b["key"], b["modifier"]), [])
-        b["clash"] = [o for o in others if o != b["name"]] if b["key"] != "key.keyboard.unknown" else []
-    return {"binds": binds, "missing": False, "running": minecraft_running(), "free": FREE_KEY_ORDER}
-
-
-def save_keybinds(iid, changes):
-    rec = _rec(iid)
-    if minecraft_running():
-        raise UserError("Close Minecraft first: it rewrites its key settings when it quits, which would undo these.")
-    opts = Path(rec["path"]).parent / "options.txt"
-    if not opts.is_file():
-        raise UserError("Start the game once with these mods, then their keys show up here.")
-    clean = {}
-    for name, key in (changes or {}).items():
-        if isinstance(name, str) and re.fullmatch(r"[\w.:-]{1,120}", name) and isinstance(key, str) and KEY_RE.fullmatch(key):
-            clean[name] = key
-    if not clean:
-        return read_keybinds(iid)
-    backup = opts.with_name("options.txt.before-modhub")
-    if not backup.exists():
-        shutil.copy2(opts, backup)
-    lines = opts.read_text("utf-8", "replace").splitlines()
-    out = []
-    for line in lines:
-        if line.startswith("key_"):
-            name, _, rest = line[4:].partition(":")
-            if name in clean:
-                parts = rest.split(":")
-                parts[0] = clean[name]
-                line = f"key_{name}:" + ":".join(parts)
-        out.append(line)
-    tmp = opts.with_name("options.txt.modhub-tmp")
-    tmp.write_text("\n".join(out) + "\n", "utf-8")
-    os.replace(tmp, opts)
-    return {**read_keybinds(iid), "saved": len(clean)}
 
 
 # ---------------------------------------------------------------- why is this here
@@ -5706,10 +5570,6 @@ def api(path, body):
         return share_preview_code(str(body.get("code") or "")[:600_000])
     if path == "/api/share/import":
         return share_import(str(body.get("token") or ""), "add" if body.get("mode") == "add" else "new", body.get("name"))
-    if path == "/api/keys":
-        return read_keybinds(str(body.get("id") or ""))
-    if path == "/api/keys/save":
-        return save_keybinds(str(body.get("id") or ""), body.get("changes") or {})
     if path == "/api/instance/mods":
         _feature("why")
         return instance_mods(str(body.get("id") or ""))
@@ -7962,7 +7822,7 @@ h1{font-size:36px;letter-spacing:-.8px;margin-bottom:6px}
 .hrow .ver b{color:var(--ready);font-weight:700}
 .h-empty{color:var(--muted);font-size:14px;margin:4px 0 0}
 .h-more{margin-top:12px;display:flex;gap:8px;flex-wrap:wrap}
-.hpicks{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:10px}
+.hpicks{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:10px}
 .hpick{display:flex;align-items:center;gap:10px;padding:10px;border-radius:12px;background:rgb(var(--hi) / .03);border:1px solid rgb(var(--hi) / .05);cursor:pointer;text-align:left;color:inherit;font:inherit}
 .hpick:hover{border-color:var(--accent-edge)}
 .hpick .ico{width:38px;height:38px;border-radius:10px;flex:none}
@@ -8095,26 +7955,15 @@ h1{font-size:36px;letter-spacing:-.8px;margin-bottom:6px}
 .beta-tag{display:inline-block;padding:1px 7px;border-radius:99px;background:rgb(var(--acc) / .16);color:rgb(var(--acc2));font-size:11px;font-weight:700;letter-spacing:.2px;vertical-align:middle}
 .beta-tag.big{font-size:12.5px;padding:3px 10px}
 .tools-modal{width:min(820px,100%);max-height:min(88vh,900px);display:flex;flex-direction:column}
-.tools-h{display:flex;align-items:flex-start;gap:12px}.tools-h>.grow{flex:1;min-width:0}#toolsInst{width:auto;max-width:240px}.tools-h h2{margin-bottom:2px}.tools-h .help{margin:0}
+.tools-h{display:flex;align-items:flex-start;gap:12px}.tools-h>.grow{flex:1;min-width:0}.tools-h h2{margin-bottom:2px}.tools-h .help{margin:0}
 .tools-tabs{margin:14px 0 12px;align-self:flex-start}
 .tools-body{flex:1;min-height:320px;overflow:auto;padding-right:4px}
 .tools-wait{padding:30px 0}
 .tools-empty{padding:40px 20px;text-align:center;color:var(--muted)}.tools-empty b{color:var(--text);font-size:17px}
 .tools-note{padding:10px 14px;border-radius:10px;margin-bottom:10px;font-size:14px}.tools-note.warn{background:rgba(255,178,62,.12);color:var(--amber)}
 .foot .grow{flex:1;text-align:left;margin:0}
-.keys-bar{display:flex;gap:10px;align-items:center;flex-wrap:wrap;position:sticky;top:0;background:var(--stone);padding:2px 0 10px;z-index:2}
-.keys-q{width:200px}
-.keys-bar .seg b{font-weight:700}.keys-bar .seg b.kc{color:var(--missing)}
-.kg h4{margin:16px 0 6px;font-size:13px;color:var(--muted);font-weight:700}
-.krow{display:flex;align-items:center;gap:10px;padding:7px 10px;border-radius:10px}
-.krow:hover{background:var(--stone-3)}
-.krow .kl{flex:1;min-width:0}.krow .kl b{font-weight:500;display:block}.krow .kl small{color:var(--missing);font-size:12.5px}
-.krow.clash{background:rgba(255,90,95,.07)}.krow.changed .kbtn{border-color:rgb(var(--acc))}
-.kbtn{min-width:132px;height:34px;padding:0 12px;border-radius:9px;border:1px solid var(--edge);background:var(--deep);color:var(--text);font:600 13.5px Inter,sans-serif;cursor:pointer;transition:border-color .15s,box-shadow .15s}
-.krow.clash .kbtn{border-color:rgba(255,90,95,.6);color:var(--missing)}
-.kbtn.listening{border-color:rgb(var(--acc));box-shadow:0 0 0 3px rgb(var(--acc) / .25);color:rgb(var(--acc2));animation:listen 1s ease-in-out infinite alternate}
-@keyframes listen{to{box-shadow:0 0 0 6px rgb(var(--acc) / .12)}}
-.kx{width:28px;height:28px;border:0;border-radius:8px;background:none;color:var(--faint);font-size:18px;cursor:pointer}.kx:hover{background:var(--stone-3);color:var(--text)}
+.tools-bar{display:flex;gap:10px;align-items:center;flex-wrap:wrap;position:sticky;top:0;background:var(--stone);padding:2px 0 10px;z-index:2}
+.tools-q{width:200px}
 .why-list{display:flex;flex-direction:column;gap:6px}
 .wm{border:1px solid var(--edge);border-radius:12px;overflow:hidden;background:var(--deep)}
 .wm-h{display:flex;align-items:center;gap:12px;width:100%;padding:10px 12px;border:0;background:none;color:var(--text);text-align:left;cursor:pointer}
@@ -8133,7 +7982,7 @@ h1{font-size:36px;letter-spacing:-.8px;margin-bottom:6px}
 .tm li:hover{background:var(--stone-3)}
 .tm-dot{position:absolute;left:1px;top:18px;width:14px;height:14px;border-radius:50%;background:var(--stone-2);border:2px solid var(--faint)}
 .tm li.now .tm-dot{background:rgb(var(--acc));border-color:rgb(var(--acc));box-shadow:0 0 0 4px rgb(var(--acc) / .2)}
-.tm li>.grow{flex:1;min-width:0}.keys-bar .grow,.st-top .grow,.st-clean .grow,.wm-h .grow{flex:1}
+.tm li>.grow{flex:1;min-width:0}.tools-bar .grow,.st-top .grow,.st-clean .grow,.wm-h .grow{flex:1}
 .tm-when{font-size:13.5px;color:var(--muted)}.tm-now{color:rgb(var(--acc2))}
 .tm-what{font-weight:600;margin:2px 0}
 .st-total{margin:0 0 8px;font-size:15px}.st-total b{font-size:20px}
@@ -8147,7 +7996,17 @@ h1{font-size:36px;letter-spacing:-.8px;margin-bottom:6px}
 .st-h{margin:18px 0 6px}
 .st-clean{display:flex;align-items:center;gap:12px;padding:8px 0}.st-clean small{display:block;color:var(--muted);font-size:12.5px}
 .pop-share{font-size:13px;margin:0}
-@media (prefers-reduced-motion:reduce){.kbtn.listening{animation:none}.st-bar{transition:none}}
+@media (prefers-reduced-motion:reduce){.st-bar{transition:none}}
+
+/* 4.3.3 tidy-up */
+@media (min-width:1180px){
+  .settings{max-width:none;grid-template-columns:repeat(2,minmax(0,1fr));grid-auto-flow:row dense;align-items:start}
+  #appearanceCard,#storageCard,#devCard{grid-column:1 / -1}
+}
+.card.home-mini{padding:14px 18px}
+.mini-row{display:flex;align-items:center;gap:14px}
+.mini-row p{margin:0;color:var(--muted);font-size:14px}.mini-row p b{color:var(--text);font-weight:600}
+.mini-ico{display:grid;place-items:center;width:34px;height:34px;border-radius:10px;background:var(--stone-3);color:rgb(var(--acc2));flex:none}
 </style>
 </head>
 <body>
@@ -8223,7 +8082,7 @@ h1{font-size:36px;letter-spacing:-.8px;margin-bottom:6px}
           <h1>Library</h1>
           <p class="lede">The mods, packs and shaders you always play with.</p>
         </div>
-        <div class="actions"><button class="btn quiet" id="libKeys">Keybinds</button><button class="btn quiet" id="libShare">Share</button><button class="btn" onclick="openImport()">Import from a launcher</button></div>
+        <div class="actions"><button class="btn quiet" id="libShare">Share</button><button class="btn" onclick="openImport()">Import from a launcher</button></div>
       </div>
 
       <div class="banner warn hidden" id="nativeBanner" style="margin:0 0 24px;border-left-color:var(--accent)">
@@ -8543,9 +8402,9 @@ h1{font-size:36px;letter-spacing:-.8px;margin-bottom:6px}
 </div>
 <div class="scrim hidden" id="toolsModal" role="dialog" aria-modal="true" aria-labelledby="toolsTitle">
   <div class="modal tools-modal">
-    <div class="tools-h"><div class="grow"><h2 id="toolsTitle">Tools</h2><p class="help" id="toolsSub"></p></div><select id="toolsInst" class="hidden" aria-label="Instance"></select><span class="beta-tag big">Beta</span></div>
+    <div class="tools-h"><div class="grow"><h2 id="toolsTitle">Tools</h2><p class="help" id="toolsSub"></p></div><span class="beta-tag big">Beta</span></div>
     <div class="seg tools-tabs" role="tablist">
-      <button class="on" data-ttab="keys" role="tab">Keybinds</button><button data-ttab="mods" role="tab">Why is this here?</button><button data-ttab="tm" role="tab">Time machine</button>
+      <button class="on" data-ttab="mods" role="tab">Why is this here?</button><button data-ttab="tm" role="tab">Time machine</button>
     </div>
     <div class="tools-body" id="toolsBody"></div>
     <div class="foot"><span class="grow help" id="toolsFoot"></span><button class="btn quiet" data-close>Close</button></div>
@@ -9693,141 +9552,27 @@ $("#updAll").onclick = async () => {
 
 
 
-/* ---------- 4.3 beta: instance tools (keybinds, why is this here, time machine), storage, popular ---------- */
-const TOOLS = {id: null, tab: "keys", keys: null, draft: {}, filter: "all", q: "", mods: null, modQ: "", open: null};
-const keyInstances = () => (S.installs || []).filter(r => !r.export && r.path).sort((a, b) => (b.updated || "").localeCompare(a.updated || ""));
-$("#libKeys").onclick = () => {
-  const list = keyInstances();
-  if (!list.length) return toast("Keybinds belong to an instance. Install your mods into a launcher first");
-  openTools(list[0].id, "keys", true);
-};
-$("#toolsInst").onchange = e => openTools(e.target.value, "keys", true);
-function openTools(id, tab, picker) {
+/* ---------- 4.3 beta: instance tools (why is this here, time machine), storage, popular ---------- */
+const TOOLS = {id: null, tab: "mods", mods: null, modQ: "", open: null};
+function openTools(id, tab) {
   const r = (S.installs || []).find(x => x.id === id); if (!r) return;
-  const list = keyInstances(), sel = $("#toolsInst");
-  sel.classList.toggle("hidden", !picker || list.length < 2);
-  if (picker) sel.innerHTML = list.map(x => `<option value="${esc(x.id)}" ${x.id === id ? "selected" : ""}>${esc(x.name)}</option>`).join("");
-  Object.assign(TOOLS, {id, keys: null, draft: {}, mods: null, open: null, q: "", modQ: "", filter: "all"});
+  const feats = S.features || [];
+  Object.assign(TOOLS, {id, mods: null, open: null, modQ: ""});
   $("#toolsTitle").textContent = r.name; $("#toolsSub").textContent = `Minecraft ${r.version} with ${LOADER_NAMES[r.loader] || r.loader}`;
-  const feats = S.features || ["keys"], beta = feats.length > 1;
-  $$("[data-ttab]").forEach(b => b.classList.toggle("hidden", !feats.includes({keys: "keys", mods: "why", tm: "tm"}[b.dataset.ttab])));
+  $$("[data-ttab]").forEach(b => b.classList.toggle("hidden", !feats.includes({mods: "why", tm: "tm"}[b.dataset.ttab])));
+  const first = $$("[data-ttab]:not(.hidden)")[0];
+  if (!first) return;
   $(".tools-tabs").classList.toggle("hidden", $$("[data-ttab]:not(.hidden)").length < 2);
-  $(".tools-h .beta-tag").classList.toggle("hidden", !beta);
-  if (!beta || picker) $("#toolsTitle").textContent = picker ? "Keybinds" : `Keybinds: ${r.name}`;
-  if (picker) { $$("[data-ttab]").forEach(b => b.classList.toggle("hidden", b.dataset.ttab !== "keys")); $(".tools-tabs").classList.add("hidden"); $(".tools-h .beta-tag").classList.add("hidden"); }
-  openModal("#toolsModal"); toolsTab(tab || "keys");
+  openModal("#toolsModal"); toolsTab(tab || first.dataset.ttab);
 }
 function toolsTab(t) {
   TOOLS.tab = t; $("#toolsFoot").textContent = "";
   $$("[data-ttab]").forEach(b => { b.classList.toggle("on", b.dataset.ttab === t); b.setAttribute("aria-selected", b.dataset.ttab === t); });
-  ({keys: loadKeys, mods: loadMods, tm: loadTm})[t]();
+  ({mods: loadMods, tm: loadTm})[t]();
 }
 $$("[data-ttab]").forEach(b => b.onclick = () => toolsTab(b.dataset.ttab));
 const toolsLoading = msg => { $("#toolsBody").innerHTML = `<p class="help tools-wait"><span class="spin"></span> ${msg}</p>`; };
 const toolsErr = e => { $("#toolsBody").innerHTML = `<p class="help" style="color:var(--missing)">${esc(e.message)}</p>`; };
-
-/* keybinds */
-const CODE_KEYS = {Space: "space", ShiftLeft: "left.shift", ShiftRight: "right.shift", ControlLeft: "left.control", ControlRight: "right.control",
-  AltLeft: "left.alt", AltRight: "right.alt", MetaLeft: "left.win", MetaRight: "right.win", Tab: "tab", CapsLock: "caps.lock", Enter: "enter",
-  Backspace: "backspace", Backquote: "grave.accent", Minus: "minus", Equal: "equal", BracketLeft: "left.bracket", BracketRight: "right.bracket",
-  Backslash: "backslash", Semicolon: "semicolon", Quote: "apostrophe", Comma: "comma", Period: "period", Slash: "slash", ArrowUp: "up",
-  ArrowDown: "down", ArrowLeft: "left", ArrowRight: "right", Insert: "insert", Delete: "delete", Home: "home", End: "end", PageUp: "page.up",
-  PageDown: "page.down", NumpadAdd: "keypad.add", NumpadSubtract: "keypad.subtract", NumpadMultiply: "keypad.multiply", NumpadDivide: "keypad.divide",
-  NumpadDecimal: "keypad.decimal", NumpadEnter: "keypad.enter", NumpadEqual: "keypad.equal"};
-function codeToMc(code) {
-  let m;
-  if ((m = code.match(/^Key([A-Z])$/))) return "key.keyboard." + m[1].toLowerCase();
-  if ((m = code.match(/^Digit(\d)$/))) return "key.keyboard." + m[1];
-  if ((m = code.match(/^F(\d{1,2})$/))) return "key.keyboard.f" + m[1];
-  if ((m = code.match(/^Numpad(\d)$/))) return "key.keyboard.keypad." + m[1];
-  return CODE_KEYS[code] ? "key.keyboard." + CODE_KEYS[code] : null;
-}
-function keyLabel(k) {
-  if (!k || k === "key.keyboard.unknown") return "Not bound";
-  if (k.startsWith("key.mouse.")) { const b = k.slice(10); return ({left: "Left click", right: "Right click", middle: "Middle click"})[b] || "Mouse " + b; }
-  const b = k.replace("key.keyboard.", "");
-  const names = {space: "Space", "left.shift": "Left Shift", "right.shift": "Right Shift", "left.control": "Left Ctrl", "right.control": "Right Ctrl",
-    "left.alt": "Left Alt", "right.alt": "Right Alt", "left.win": "Left Win", "right.win": "Right Win", tab: "Tab", "caps.lock": "Caps Lock",
-    enter: "Enter", backspace: "Backspace", "grave.accent": "`", minus: "-", equal: "=", "left.bracket": "[", "right.bracket": "]", backslash: "\\",
-    semicolon: ";", apostrophe: "'", comma: ",", period: ".", slash: "/", up: "Up", down: "Down", left: "Left", right: "Right", insert: "Insert",
-    delete: "Delete", home: "Home", end: "End", "page.up": "Page Up", "page.down": "Page Down", escape: "Esc"};
-  if (b.startsWith("keypad.")) return "Numpad " + (({add: "+", subtract: "-", multiply: "*", divide: "/", decimal: ".", enter: "Enter"})[b.slice(7)] || b.slice(7));
-  return names[b] || (b.length <= 3 ? b.toUpperCase() : b);
-}
-async function loadKeys() {
-  toolsLoading("Reading the game's key settings...");
-  try { TOOLS.keys = await api("/api/keys", {id: TOOLS.id}); TOOLS.draft = {}; drawKeys(); } catch (e) { toolsErr(e); }
-}
-function keyOf(b) { return TOOLS.draft[b.name] || b.key; }
-function keyClashes() {
-  const by = {};
-  (TOOLS.keys.binds || []).forEach(b => { const k = keyOf(b); if (k !== "key.keyboard.unknown") (by[k + "|" + b.modifier] = by[k + "|" + b.modifier] || []).push(b); });
-  return by;
-}
-function drawKeys() {
-  const K = TOOLS.keys;
-  if (K.missing) { $("#toolsBody").innerHTML = `<div class="tools-empty"><b>No key settings yet</b><p>Start this instance in Minecraft once. The game saves its keys when you quit, and they show up here.</p></div>`; return; }
-  const groups = keyClashes(), clashOf = b => (groups[keyOf(b) + "|" + b.modifier] || []).filter(o => o !== b);
-  const nClash = (K.binds || []).filter(b => clashOf(b).length).length, nDraft = Object.keys(TOOLS.draft).length;
-  const q = TOOLS.q.toLowerCase();
-  const shown = K.binds.filter(b => (TOOLS.filter !== "clash" || clashOf(b).length) && (!q || (b.label + " " + b.group + " " + keyLabel(keyOf(b))).toLowerCase().includes(q)));
-  const byGroup = {};
-  shown.forEach(b => (byGroup[b.group] = byGroup[b.group] || []).push(b));
-  const order = Object.keys(byGroup).sort((a, b) => (a === "Minecraft" ? -1 : b === "Minecraft" ? 1 : a.localeCompare(b)));
-  $("#toolsBody").innerHTML = `
-    ${K.running ? `<div class="tools-note warn">Minecraft is open. Close it before saving, or it puts the old keys back when it quits.</div>` : ""}
-    <div class="keys-bar">
-      <input class="keys-q" id="keysQ" placeholder="Search keys" value="${esc(TOOLS.q)}" aria-label="Search keys">
-      <div class="seg"><button data-kf="all" class="${TOOLS.filter === "all" ? "on" : ""}">All ${K.binds.length}</button><button data-kf="clash" class="${TOOLS.filter === "clash" ? "on" : ""}">Clashes <b class="${nClash ? "kc" : ""}">${nClash}</b></button></div>
-      <span class="grow"></span>
-      ${nClash ? `<button class="btn sm" id="keysFix">Fix clashes for me</button>` : ""}
-      ${nDraft ? `<button class="btn quiet sm" id="keysUndo">Undo</button><button class="btn go sm" id="keysSave">Save ${nDraft} ${nDraft === 1 ? "change" : "changes"}</button>` : ""}
-    </div>
-    <div class="keys-list">${order.map(g => `<div class="kg"><h4>${esc(g)}</h4>${byGroup[g].map(b => {
-      const c = clashOf(b), changed = TOOLS.draft[b.name];
-      return `<div class="krow ${c.length ? "clash" : ""} ${changed ? "changed" : ""}"><div class="kl"><b>${esc(b.label)}</b>${c.length ? `<small>Same key as ${esc(c.slice(0, 2).map(o => o.label).join(", "))}${c.length > 2 ? ` and ${c.length - 2} more` : ""}</small>` : ""}</div>
-        <button class="kbtn" data-kname="${esc(b.name)}">${b.modifier ? esc(b.modifier.charAt(0) + b.modifier.slice(1).toLowerCase()) + " + " : ""}${esc(keyLabel(keyOf(b)))}</button>
-        <button class="kx" data-kun="${esc(b.name)}" title="Unbind" aria-label="Unbind ${esc(b.label)}">&times;</button></div>`;
-    }).join("")}</div>`).join("") || `<p class="help">${TOOLS.filter === "clash" ? "No clashes. Every key does one thing." : "Nothing matches."}</p>`}</div>`;
-  $("#toolsFoot").textContent = "Changes are saved to this instance's options.txt. ModHub keeps a copy of the original.";
-  const qi = $("#keysQ"); qi.oninput = () => { TOOLS.q = qi.value; const pos = qi.selectionStart; drawKeys(); const n = $("#keysQ"); n.focus(); n.setSelectionRange(pos, pos); };
-  $$("[data-kf]").forEach(b => b.onclick = () => { TOOLS.filter = b.dataset.kf; drawKeys(); });
-  $$("[data-kname]").forEach(b => b.onclick = () => captureKey(b));
-  $$("[data-kun]").forEach(b => b.onclick = () => { TOOLS.draft[b.dataset.kun] = "key.keyboard.unknown"; drawKeys(); });
-  if ($("#keysUndo")) $("#keysUndo").onclick = () => { TOOLS.draft = {}; drawKeys(); };
-  if ($("#keysFix")) $("#keysFix").onclick = fixKeyClashes;
-  if ($("#keysSave")) $("#keysSave").onclick = saveKeys;
-}
-function captureKey(btn) {
-  const name = btn.dataset.kname;
-  btn.classList.add("listening"); btn.textContent = "Press a key or click";
-  const done = mc => {
-    document.removeEventListener("keydown", onKey, true); btn.removeEventListener("mousedown", onMouse, true); document.removeEventListener("mousedown", away, true);
-    if (mc) { const b = TOOLS.keys.binds.find(x => x.name === name); if (b && mc === b.key) delete TOOLS.draft[name]; else TOOLS.draft[name] = mc; }
-    drawKeys();
-  };
-  const onKey = e => { e.preventDefault(); e.stopPropagation(); if (e.code === "Escape") return done(null); const mc = codeToMc(e.code); if (mc) done(mc); };
-  const onMouse = e => { e.preventDefault(); e.stopPropagation(); done(["key.mouse.left", "key.mouse.middle", "key.mouse.right", "key.mouse.4", "key.mouse.5"][e.button] || null); };
-  const away = e => { if (e.target !== btn) done(null); };
-  setTimeout(() => { document.addEventListener("keydown", onKey, true); btn.addEventListener("mousedown", onMouse, true); document.addEventListener("mousedown", away, true); }, 0);
-}
-function fixKeyClashes() {
-  const used = new Set(TOOLS.keys.binds.map(b => keyOf(b)));
-  const free = (TOOLS.keys.free || []).filter(k => !used.has(k));
-  let moved = 0;
-  Object.values(keyClashes()).forEach(list => {
-    if (list.length < 2) return;
-    const keep = list.find(b => b.group === "Minecraft") || list[0];
-    list.filter(b => b !== keep).forEach(b => { const k = free.shift(); if (k) { TOOLS.draft[b.name] = k; moved++; } });
-  });
-  TOOLS.filter = "all"; drawKeys();
-  toast(moved ? `Moved ${plural(moved, "key", "keys")} to free ones. Check them, then save` : "No free keys left to use");
-}
-async function saveKeys() {
-  const b = $("#keysSave"); b.disabled = true; b.innerHTML = `<span class="spin"></span> Saving`;
-  try { const r = await api("/api/keys/save", {id: TOOLS.id, changes: TOOLS.draft}); TOOLS.keys = r; TOOLS.draft = {}; drawKeys(); toast(`Saved ${plural(r.saved, "key", "keys")}`); }
-  catch (e) { toast(e.message); b.disabled = false; b.textContent = "Save changes"; }
-}
 
 /* why is this here */
 async function loadMods() {
@@ -9858,7 +9603,7 @@ function drawMods() {
     m.source === "library" ? `<span class="tag lib">Your library</span>` : m.source === "hand" ? `<span class="tag">Added by hand</span>` : `<span class="tag">Needed by ${m.needed_by.length}</span>`;
   const n = f => (TOOLS.mods.find(x => x.file === f) || {}).name || f;
   const unneeded = TOOLS.mods.filter(m => m.unneeded).length;
-  $("#toolsBody").innerHTML = `<div class="keys-bar"><input class="keys-q" id="modQ" placeholder="Search ${TOOLS.mods.length} mods" value="${esc(TOOLS.modQ)}" aria-label="Search mods"><span class="grow"></span>${unneeded ? `<span class="help">${plural(unneeded, "mod isn't", "mods aren't")} needed any more</span>` : ""}</div>
+  $("#toolsBody").innerHTML = `<div class="tools-bar"><input class="tools-q" id="modQ" placeholder="Search ${TOOLS.mods.length} mods" value="${esc(TOOLS.modQ)}" aria-label="Search mods"><span class="grow"></span>${unneeded ? `<span class="help">${plural(unneeded, "mod isn't", "mods aren't")} needed any more</span>` : ""}</div>
     <div class="why-list">${list.map(m => `<div class="wm ${TOOLS.open === m.file ? "open" : ""}" data-why="${esc(m.file)}">
       <button class="wm-h">${m.icon ? `<img src="${esc(m.icon)}" alt="">` : `<span class="wm-ph">${esc((m.name || "?").charAt(0))}</span>`}<span class="grow"><b>${esc(m.name)}</b><small>${esc(m.version || m.file)}</small></span>${tag(m)}</button>
       ${TOOLS.open === m.file ? `<div class="wm-b"><p>${modWhy(m)}</p>
@@ -9982,7 +9727,12 @@ setTimeout(() => checkPending(false), 1200);
 function renderHomeWatch() {
   const box = $("#homeWatch"); if (!box) return;
   const list = S.watch_list || [];
-  box.innerHTML = `<div class="hc-h"><div class="grow"><h3>Watching</h3><small>${list.length ? "Mods you're waiting for. Checked every hour" : ""}</small></div>${list.length ? `<button class="btn quiet sm" id="watchNow">Check now</button>` : ""}</div>`
+  box.classList.toggle("home-mini", !list.length);
+  if (!list.length) {
+    box.innerHTML = `<div class="mini-row"><span class="mini-ico" aria-hidden="true">${BELL}</span><p><b>Waiting for a mod?</b> If one isn't out for your version yet, open its page and choose <b>Tell me when it's out</b>.</p></div>`;
+    return;
+  }
+  box.innerHTML = `<div class="hc-h"><div class="grow"><h3>Watching</h3><small>Mods you're waiting for. Checked every hour</small></div><button class="btn quiet sm" id="watchNow">Check now</button></div>`
     + (list.length ? list.slice(0, 6).map((w, i) => `<div class="hrow">${ico(w)}<div class="body"><div class="t">${esc(w.name)}</div><div class="s">For ${esc(w.version)}${w.auto ? ", adds itself when it's out" : ""}. Since ${esc(timeAgo(w.since))}</div></div>
         <button class="btn quiet sm icon-x" data-unwatch="${i}" aria-label="Stop watching ${esc(w.name)}" title="Stop watching">&times;</button></div>`).join("")
         + (list.length > 6 ? `<p class="h-empty">And ${list.length - 6} more.</p>` : "")
