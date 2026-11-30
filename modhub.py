@@ -53,7 +53,7 @@ from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-APP_VERSION = "4.3.95"
+APP_VERSION = "4.3.6"
 FROZEN = bool(getattr(sys, "frozen", False))  # running inside ModHub.exe
 # What's new in each version of ModHub, newest first. Shown after an update, before one, and in Settings.
 APP_CHANGES = [
@@ -62,6 +62,7 @@ APP_CHANGES = [
         "Tidier suggestion cards in Discover.",
         "Fixed Show folder on the Instances page not working after ModHub restarts.",
         "Hovering a mod in your Library now opens a small menu you can move onto, with See its page, Modrinth and Remove.",
+        "Mod pages show descriptions properly: pictures and GIFs, italics, lists and links, without stray badge links.",
     ]},
     {"version": "4.2.1", "notes": [
         "Share modpacks with a link. Your friends click it to see what's in the pack and open it straight in ModHub, with nothing to paste.",
@@ -8027,6 +8028,15 @@ h1{font-size:36px;letter-spacing:-.8px;margin-bottom:6px}
 .tip-acts button,.tip-acts a{padding:5px 10px;border-radius:8px;border:1px solid rgb(var(--hi) / .1);background:rgb(var(--hi) / .05);color:var(--text);font:600 12.5px var(--body);cursor:pointer;text-decoration:none;transition:background .15s,border-color .15s}
 .tip-acts button:hover,.tip-acts a:hover{background:rgb(var(--hi) / .1);border-color:var(--accent)}
 .tip-acts .ta-rm{color:var(--missing)}
+
+/* mod descriptions */
+.mp-body ul,.mp-body ol{margin:0 0 10px;padding-left:22px}.mp-body li{margin:3px 0}
+.mp-body a{color:var(--link)}
+.mp-body i{color:var(--text);font-style:italic}.mp-body b{color:var(--text)}
+.md-img{display:block;max-width:100%;max-height:380px;height:auto;border-radius:10px;margin:6px 0 12px;background:rgb(var(--hi) / .04)}
+.md-pics{display:flex;flex-wrap:wrap;gap:8px}.md-pics .md-img{margin:6px 0}
+.md-q{border-left:3px solid var(--accent);padding:2px 0 2px 12px;margin:0 0 10px;color:var(--muted)}
+.md-code{white-space:pre-wrap;background:rgb(var(--hi) / .05);border-radius:8px;padding:10px 12px;font:12.5px/1.5 ui-monospace,monospace;margin:0 0 10px;overflow:auto}
 </style>
 </head>
 <body>
@@ -10053,22 +10063,57 @@ async function loadCarry() {
 $("#carryOn").onchange = () => { $("#carryFrom").disabled = !$("#carryOn").checked; };
 
 /* ---------- what changed ---------- */
-function mdLite(text) {
-  // a tiny, safe subset of Markdown for changelogs
-  const lines = esc(text || "").replace(/\r/g, "").split("\n");
-  let html = "", inList = false;
-  for (let raw of lines) {
+// a small, safe Markdown reader for mod descriptions and changelogs (no raw HTML ever reaches the page)
+const BADGE_RE = /shields\.io|badge|devins-badges|cf\.way2muchnoise|\.svg(?:[?#]|$)/i;
+function mdRich(text, opt = {}) {
+  const imgs = [];
+  const keepImg = (url, alt) => {
+    url = (url || "").trim().replace(/^<|>$/g, "");
+    if (!opt.images || !/^https:\/\//i.test(url) || BADGE_RE.test(url)) return "";
+    imgs.push({url, alt: alt || ""}); return `\u0000${imgs.length - 1}\u0000`;
+  };
+  let s = String(text || "").replace(/\r/g, "").replace(/<!--[\s\S]*?-->/g, "");
+  s = s.replace(/!\[([^\]]*)\]\(\s*(<[^>]+>|[^)\s]+)(?:\s+"[^"]*")?\s*\)/g, (_, alt, url) => keepImg(url, alt));
+  s = s.replace(/<img\b[^>]*?\bsrc\s*=\s*["']([^"']+)["'][^>]*>/gi, (_, url) => keepImg(url, ""));
+  s = s.replace(/<a\b[^>]*?\bhref\s*=\s*["']([^"']+)["'][^>]*>([\s\S]*?)<\/a>/gi, (_, href, inner) => `[${inner.replace(/<[^>]+>/g, "")}](${href})`);
+  s = s.replace(/<br\s*\/?>/gi, "\n").replace(/<\/?(?:p|div|center|h[1-6]|li|ul|ol|details|summary|table|tr|blockquote)\b[^>]*>/gi, "\n").replace(/<\/?[a-z][^>]*>/gi, "");
+  s = s.replace(/&nbsp;/g, " ").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&amp;/g, "&");
+  const inline = l => {
+    l = l.replace(/\[([^\]]*)\]\(\s*([^)\s]+)(?:\s+&quot;[^)]*?&quot;)?\s*\)/g, (_, label, href) => {
+      const url = href.replace(/&amp;/g, "&"), text = label.trim();
+      if (!text) return "";
+      if (/\u0000\d+\u0000/.test(text) && !text.replace(/\u0000\d+\u0000/g, "").trim()) return text;  // a picture that links somewhere: keep the picture
+      return /^https?:\/\//i.test(url) ? `<a href="${esc(url)}" target="_blank" rel="noopener">${text}</a>` : text;
+    });
+    l = l.replace(/\*\*(?!\s)([^*]+?)\*\*/g, "<b>$1</b>").replace(/__(?!\s)([^_]+?)__/g, "<b>$1</b>");
+    l = l.replace(/(^|[\s(\[>])\*(?![\s*])([^*]+?)\*(?=[\s).,!?:;\]<]|$)/g, "$1<i>$2</i>").replace(/(^|[\s(\[>])_(?![\s_])([^_]+?)_(?=[\s).,!?:;\]<]|$)/g, "$1<i>$2</i>");
+    l = l.replace(/~~([^~]+)~~/g, "<s>$1</s>").replace(/`([^`]+)`/g, "<code>$1</code>");
+    return l;
+  };
+  const lines = esc(s).split("\n");
+  let html = "", list = null, code = null;
+  const close = () => { if (list) { html += `</${list}>`; list = null; } };
+  for (const raw of lines) {
+    if (/^\s*```/.test(raw)) { if (code === null) { close(); code = []; } else { html += `<pre class="md-code">${code.join("\n")}</pre>`; code = null; } continue; }
+    if (code !== null) { code.push(raw); continue; }
     let l = raw.trim();
-    if (!l || /^!\[/.test(l) || /^-{3,}$/.test(l)) { if (inList) { html += "</ul>"; inList = false; } continue; }
-    l = l.replace(/\[([^\]]+)\]\((?:[^)]+)\)/g, "$1").replace(/\*\*([^*]+)\*\*/g, "<b>$1</b>").replace(/__([^_]+)__/g, "<b>$1</b>").replace(/`([^`]+)`/g, "<code>$1</code>");
-    const li = l.match(/^[-*+]\s+(.*)/);
-    if (li) { if (!inList) { html += "<ul>"; inList = true; } html += `<li>${li[1]}</li>`; continue; }
-    if (inList) { html += "</ul>"; inList = false; }
-    const h = l.match(/^#{1,6}\s+(.*)/);
-    html += h ? `<div><b>${h[1]}</b></div>` : `<div>${l}</div>`;
+    if (!l || /^(-{3,}|\*{3,}|_{3,})$/.test(l) || /^\|?[\s:|-]+\|?$/.test(l) && l.includes("-")) { close(); continue; }
+    if (l.startsWith("|")) l = l.replace(/^\||\|$/g, "").split("|").map(c => c.trim()).filter(Boolean).join("&nbsp;&nbsp;·&nbsp;&nbsp;");
+    l = inline(l);
+    if (!l.replace(/\u0000\d+\u0000/g, "x").replace(/<[^>]+>/g, "").trim()) { close(); continue; }  // only empty badges were here
+    const li = l.match(/^[-*+]\s+(.*)/), ol = l.match(/^\d+[.)]\s+(.*)/);
+    if (li || ol) { const kind = li ? "ul" : "ol"; if (list !== kind) { close(); html += `<${kind}>`; list = kind; } html += `<li>${(li || ol)[1]}</li>`; continue; }
+    close();
+    const h = l.match(/^#{1,6}\s+(.*)/), q = l.match(/^&gt;\s?(.*)/);
+    if (h) html += opt.headings ? `<h3>${h[1].replace(/\s+#+$/, "")}</h3>` : `<div><b>${h[1]}</b></div>`;
+    else if (q) html += `<div class="md-q">${q[1]}</div>`;
+    else html += /^\u0000\d+\u0000(\s*\u0000\d+\u0000)*$/.test(l) ? `<div class="md-pics">${l}</div>` : (opt.headings ? `<p>${l}</p>` : `<div>${l}</div>`);
   }
-  return (inList ? html + "</ul>" : html) || "<div>No notes for this update.</div>";
+  close();
+  if (code) html += `<pre class="md-code">${code.join("\n")}</pre>`;
+  return html.replace(/\u0000(\d+)\u0000/g, (_, n) => { const im = imgs[+n]; return im ? `<img class="md-img" src="${esc(im.url)}" alt="${esc(im.alt)}" loading="lazy" referrerpolicy="no-referrer">` : ""; });
 }
+function mdLite(text) { return mdRich(text) || "<div>No notes for this update.</div>"; }
 function showChanges(updates, title) {
   if (!updates || !updates.length) return false;
   const seen = new Map();
@@ -10659,7 +10704,7 @@ function renderModPage(p, ctx) {
     ${status}
     ${p.gallery.length > 1 ? `<div class="mp-gal">${p.gallery.slice(1).map((g, i) => `<img src="${esc(g.url)}" alt="${esc(g.title)}" loading="lazy" decoding="async" referrerpolicy="no-referrer" data-zoom="${i + 1}">`).join("")}</div>` : ""}
     <div class="mp-grid">
-      <div class="mp-body">${body ? mdLite(short).replace("<div>No notes for this update.</div>", "") : `<p>${esc(p.desc)}</p>`}
+      <div class="mp-body">${body ? mdRich(short, {images: true, headings: true}) : `<p>${esc(p.desc)}</p>`}
         ${body.length > 4000 && safeUrl(p.url) ? `<p style="margin-top:12px"><a href="${esc(p.url)}" target="_blank" rel="noopener">Read the full description on Modrinth</a></p>` : ""}</div>
       <dl class="mp-facts">
         <div><dt>Downloads</dt><dd>${fmt(p.downloads)}, followed by ${fmt(p.followers)}</dd></div>
