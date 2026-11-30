@@ -53,7 +53,7 @@ from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-APP_VERSION = "4.3.96"
+APP_VERSION = "4.3.7"
 FROZEN = bool(getattr(sys, "frozen", False))  # running inside ModHub.exe
 # What's new in each version of ModHub, newest first. Shown after an update, before one, and in Settings.
 APP_CHANGES = [
@@ -61,7 +61,7 @@ APP_CHANGES = [
         "When an update check fails, ModHub now says why, instead of always blaming your internet.",
         "Tidier suggestion cards in Discover.",
         "Fixed Show folder on the Instances page not working after ModHub restarts.",
-        "Hovering a mod in your Library now opens a small menu you can move onto, with See its page, Modrinth and Remove.",
+        "Hovering a mod in your Library shows a card with its icon and description, plus Open on Modrinth and Copy link. The Library's mod tiles have a fresher look too.",
         "Mod pages show descriptions properly: pictures and GIFs, italics, lists and links, without stray badge links.",
     ]},
     {"version": "4.2.1", "notes": [
@@ -8020,14 +8020,28 @@ h1{font-size:36px;letter-spacing:-.8px;margin-bottom:6px}
 @keyframes hintIn{from{opacity:0;transform:translateY(4px)}to{opacity:1;transform:none}}
 @media (prefers-reduced-motion:reduce){.ttile.mystery small.hint-in{animation:none}}
 
-/* library hover menu */
-#tip.menu{pointer-events:auto;max-width:330px;padding:10px 12px 10px}
-#tip.menu::after{content:"";position:absolute;left:0;right:0;height:10px;top:100%}
+/* library hover card and tiles, refreshed */
+#tip.lib{max-width:300px;padding:12px 14px;border-radius:14px;box-shadow:0 18px 40px rgb(0 0 0 / .45)}
+#tip.menu{pointer-events:auto}
+#tip.menu::after{content:"";position:absolute;left:0;right:0;height:12px;top:100%}
 #tip.menu.below::after{top:auto;bottom:100%}
-.tip-acts{display:flex;flex-wrap:wrap;gap:6px;margin-top:9px}
-.tip-acts button,.tip-acts a{padding:5px 10px;border-radius:8px;border:1px solid rgb(var(--hi) / .1);background:rgb(var(--hi) / .05);color:var(--text);font:600 12.5px var(--body);cursor:pointer;text-decoration:none;transition:background .15s,border-color .15s}
+.tip-h{display:flex;align-items:center;gap:10px;margin-bottom:8px}
+.tip-h img,.tip-l{width:32px;height:32px;border-radius:8px;object-fit:cover;flex:none;background:rgb(var(--hi) / .06)}
+.tip-l{display:grid;place-items:center;font:800 15px var(--display);color:var(--faint)}
+.tip-h b{margin:0 !important;font-size:14px !important}.tip-h small{display:block;color:var(--faint);font-size:11.5px}
+.tip-d{display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
+.tip-acts{display:flex;gap:6px;margin-top:10px;padding-top:10px;border-top:1px solid rgb(var(--hi) / .07)}
+.tip-acts button,.tip-acts a{display:inline-flex;align-items:center;gap:5px;padding:6px 11px;border-radius:8px;border:1px solid rgb(var(--hi) / .1);background:rgb(var(--hi) / .05);color:var(--text);font:600 12.5px var(--body);cursor:pointer;text-decoration:none;transition:background .15s,border-color .15s}
 .tip-acts button:hover,.tip-acts a:hover{background:rgb(var(--hi) / .1);border-color:var(--accent)}
-.tip-acts .ta-rm{color:var(--missing)}
+.inv{gap:20px 16px;padding:24px}
+.slot{border-radius:12px;background:linear-gradient(180deg, rgb(var(--hi) / .035), transparent 60%), var(--slot);
+  box-shadow:inset 0 0 0 1px rgb(var(--hi) / .05),inset 0 -2px 0 rgb(0 0 0 / calc(.35 * var(--shk)));transition:transform .2s cubic-bezier(.2,.9,.2,1), box-shadow .2s}
+.cell:not(.ghost):hover .slot{transform:translateY(-3px);box-shadow:inset 0 0 0 1px rgb(var(--hi) / .08),0 0 0 2px var(--accent),0 10px 26px -8px var(--accent)}
+.slot img{border-radius:10px;filter:drop-shadow(0 4px 8px rgb(0 0 0 / .35))}
+.slot .rm{top:6px;right:6px;border-radius:8px}
+.slot .srcmark{right:9px;bottom:9px}
+.cell .cap{font-size:12.5px;color:var(--muted)}.cell:not(.ghost):hover .cap{color:var(--text)}
+:root[data-mode="light"] .slot{box-shadow:inset 0 0 0 1px rgb(0 0 0 / .06),inset 0 -2px 0 rgb(0 0 0 / .06)}
 
 /* mod descriptions */
 .mp-body ul,.mp-body ol{margin:0 0 10px;padding-left:22px}.mp-body li{margin:3px 0}
@@ -10403,19 +10417,22 @@ function hideTip() { clearTimeout(tipTimer); clearTimeout(tipLeave); tip.classLi
 let tipLeave;
 // mods in the Library get a small menu you can move the mouse onto; everything else gets a plain tooltip
 function tipMenu(el) {
-  const cell = el.closest("#inv .cell"); if (!cell) return "";
-  const own = cell.dataset.own, mp = cell.dataset.mp, rm = cell.querySelector("[data-rm]");
-  const m = mp ? (S.favorites || []).find(f => f.source === "modrinth" && String(f.id) === mp) : null;
+  const cell = el.closest("#inv .cell"); if (!cell || !cell.dataset.mp) return "";
+  const m = (S.favorites || []).find(f => f.source === "modrinth" && String(f.id) === cell.dataset.mp);
   const url = m && safeUrl(m.url) ? m.url : "";
-  return `<div class="tip-acts">${own ? `<button data-ta="files">See its files</button>` : ""}${m ? `<button data-ta="page">See its page</button>` : ""}${url ? `<a href="${esc(url)}" target="_blank" rel="noopener" data-ta="web">Modrinth</a>` : ""}${rm ? `<button data-ta="rm" class="ta-rm">Remove</button>` : ""}</div>`;
+  if (!url) return "";
+  return `<div class="tip-acts"><a href="${esc(url)}" target="_blank" rel="noopener" data-ta="web">Open on Modrinth <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 17L17 7M8 7h9v9"/></svg></a><button data-ta="copy" data-url="${esc(url)}">Copy link</button></div>`;
+}
+function tipHead(el) {
+  const cell = el.closest("#inv .cell"); if (!cell) return `<b>${esc(el.dataset.tip)}</b>`;
+  const img = cell.querySelector(".slot img"), own = cell.classList.contains("own");
+  return `<div class="tip-h">${img ? `<img src="${esc(img.getAttribute("src"))}" alt="" referrerpolicy="no-referrer">` : `<span class="tip-l">${esc((el.dataset.tip || "?")[0])}</span>`}<div><b>${esc(el.dataset.tip)}</b><small>${own ? "Your own file" : "From Modrinth"}</small></div></div>`;
 }
 tip.addEventListener("click", e => {
   const a = e.target.closest("[data-ta]"); if (!a || !tipFor) return;
-  const cell = tipFor.closest(".cell"), act = a.dataset.ta;
-  if (act === "web") { hideTip(); return; }
-  e.preventDefault(); hideTip();
-  if (act === "rm") cell.querySelector("[data-rm]").click();
-  else cell.click();
+  if (a.dataset.ta === "web") { hideTip(); return; }
+  e.preventDefault();
+  if (a.dataset.ta === "copy") { copyText(a.dataset.url, "Link copied"); a.textContent = "Copied"; setTimeout(hideTip, 700); }
 });
 tip.addEventListener("pointerenter", () => clearTimeout(tipLeave));
 tip.addEventListener("pointerleave", e => { if (!(e.relatedTarget && tipFor && tipFor.contains(e.relatedTarget))) tipLeave = setTimeout(hideTip, 180); });
@@ -10432,8 +10449,9 @@ document.addEventListener("pointerover", e => {
   tipFor = el;
   tipTimer = setTimeout(() => {
     const d = el.dataset.tipD, h = el.dataset.tipH, menu = tipMenu(el);
-    tip.innerHTML = `<b>${esc(el.dataset.tip)}</b>${d ? esc(d.length > 140 ? d.slice(0, 137) + "..." : d) : ""}${menu || (h ? `<em>${esc(h)}</em>` : "")}`;
-    tip.classList.toggle("menu", !!menu);
+    const inLib = !!el.closest("#inv .cell");
+    tip.innerHTML = (inLib ? tipHead(el) : `<b>${esc(el.dataset.tip)}</b>`) + (d ? `<span class="tip-d">${esc(d.length > 140 ? d.slice(0, 137) + "..." : d)}</span>` : "") + (menu || (h ? `<em>${esc(h)}</em>` : ""));
+    tip.classList.toggle("menu", !!menu); tip.classList.toggle("lib", inLib);
     const r = el.getBoundingClientRect(), tr = tip.getBoundingClientRect(), gap = menu ? 4 : 10;
     let x = r.left + r.width / 2 - tr.width / 2, y = r.top - tr.height - gap;
     tip.classList.toggle("below", y < 8);
