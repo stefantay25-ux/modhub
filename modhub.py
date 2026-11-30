@@ -53,14 +53,14 @@ from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-APP_VERSION = "4.4.91"
+APP_VERSION = "4.4.2"
 FROZEN = bool(getattr(sys, "frozen", False))  # running inside ModHub.exe
 # What's new in each version of ModHub, newest first. Shown after an update, before one, and in Settings.
 APP_CHANGES = [
     {"version": "4.4", "notes": [
         "ModHub no longer counts its users. It doesn't send anything about you or your computer anywhere.",
         "ModHub now asks before setting itself up to open shared pack links and .modhub files. You can change your answer in Settings, App.",
-        "You can remove ModHub completely from Settings, App, with one button. It removes its shortcuts, link setup, data folder and every ModHub file you downloaded, and leaves your Minecraft instances and mods alone.",
+        "You can remove ModHub completely with one button, at the bottom of Settings. It removes its shortcuts, link setup, data folder and every ModHub file you downloaded, and leaves your Minecraft instances and mods alone.",
         "ModHub is now open source under the MIT licence.",
     ]},
     {"version": "4.3", "notes": [
@@ -8100,7 +8100,7 @@ h1{font-size:36px;letter-spacing:-.8px;margin-bottom:6px}
 /* 4.3.3 tidy-up */
 @media (min-width:1180px){
   .settings{max-width:none;grid-template-columns:repeat(2,minmax(0,1fr));grid-auto-flow:row dense;align-items:start}
-  #appearanceCard,#storageCard,#devCard{grid-column:1 / -1}
+  #appearanceCard,#storageCard,#devCard,#uninstCard{grid-column:1 / -1}
 }
 .card.home-mini{padding:14px 18px}
 .mini-row{display:flex;align-items:center;gap:14px}
@@ -8158,7 +8158,8 @@ img.px{image-rendering:pixelated;image-rendering:crisp-edges}
 .cell:not(.ghost):hover .slot img,.cell:not(.ghost):hover .slot .letter{transform:scale(1.07)}
 
 .uninst{margin-top:6px}.uninst summary{cursor:pointer;color:var(--muted);font-size:13.5px}.uninst summary:hover{color:var(--text)}
-.uninst .btn.danger{background:var(--missing);color:#fff;border-color:transparent}
+.uninst-card .btn.danger{background:var(--missing);color:#fff;border-color:transparent}.uninst-card .btn.danger:hover{filter:brightness(1.1)}
+.uninst-card{border-color:rgba(255,90,95,.25)}.uninst-card .card-ico{color:var(--missing)}
 .uninst-list ul{margin:4px 0 8px;padding-left:20px;font-size:12.5px}.uninst-list code{word-break:break-all}
 </style>
 </head>
@@ -8472,10 +8473,6 @@ img.px{image-rendering:pixelated;image-rendering:crisp-edges}
           <p class="help" style="margin:0" id="shortcutHelp"></p>
           <div><button class="btn" data-shortcut>Add shortcut</button></div>
           <label class="check hidden" id="linksSet"><input type="checkbox" id="linksSetBox"> Open shared pack links and .modhub files with ModHub</label>
-          <details class="uninst"><summary>Remove ModHub from this computer</summary>
-            <div id="uninstBody"><p class="help">Removes everything ModHub put on this computer: its shortcuts, its link setup, its data folder (your library, settings and backups) and the ModHub app itself, including the file you downloaded. <b>Your Minecraft instances and mods stay</b>, because they belong to your launchers.</p>
-            <button class="btn danger" id="uninstGo">Remove ModHub</button></div>
-          </details>
         </section>
         <details class="card adv">
           <summary class="card-h"><span class="card-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg></span><div><h3>Launcher folders</h3><p>ModHub finds these on its own. Change them only if you moved a launcher.</p></div></summary>
@@ -8488,6 +8485,11 @@ img.px{image-rendering:pixelated;image-rendering:crisp-edges}
           <div class="card-h"><span class="card-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/></svg></span><div><h3>About</h3><p>ModHub <span id="aboutVer"></span>. Your library and settings are saved on this computer in <code class="inline" id="dataDir"></code>.</p></div></div>
           <p class="help" style="margin:0" id="quitHelp"></p>
           <div class="actions"><button class="btn quiet" id="aboutNotes">What's new</button><button class="btn quiet" id="quitBtn">Stop ModHub</button></div>
+        </section>
+        <section class="card uninst-card" id="uninstCard">
+          <div class="card-h"><span class="card-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M8 6V4h8v2M6 6l1 14h10l1-14M10 11v5M14 11v5"/></svg></span><div><h3>Remove ModHub</h3><p>Uninstall ModHub from this computer with one click.</p></div></div>
+          <div id="uninstBody"><p class="help">Removes everything ModHub put on this computer: its shortcuts, its link setup, its data folder (your library, settings and backups) and the ModHub app itself, including the file you downloaded. <b>Your Minecraft instances and mods stay</b>, because they belong to your launchers.</p>
+          <div><button class="btn danger" id="uninstGo">Remove ModHub</button></div></div>
         </section>
       </div>
     </section>
