@@ -53,10 +53,13 @@ from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-APP_VERSION = "4.5"
+APP_VERSION = "4.5.1"
 FROZEN = bool(getattr(sys, "frozen", False))  # running inside ModHub.exe
 # What's new in each version of ModHub, newest first. Shown after an update, before one, and in Settings.
 APP_CHANGES = [
+    {"version": "4.5.1", "notes": [
+        "Rename your instances. On the Instances page, click the pencil next to a name, type a new one and press Enter. The Minecraft Launcher and Prism show the new name too, and updates keep it.",
+    ]},
     {"version": "4.5", "notes": [
         "Sync your keybinds and mod settings. On the Instances page, choose Sync settings, pick the instance that's set up the way you like, and copy its keys and mod settings to your other instances in one click.",
         "Turn on Keep them in sync and, whenever you change a key or a mod setting in one instance, ModHub copies it to the others after you quit the game.",
@@ -4167,7 +4170,7 @@ def official_prepare(ctx):
         shutil.copy2(p, p.with_suffix(".json.modhub-backup"))
         profiles = data.setdefault("profiles", {})
         pid = next((k for k, v in profiles.items() if v.get("gameDir") == str(game_dir)), uuid.uuid4().hex)
-        profiles[pid] = {**profiles.get(pid, {}), "name": name, "type": "custom", "lastVersionId": vid,
+        profiles[pid] = {**profiles.get(pid, {}), "name": ctx.get("title") or name, "type": "custom", "lastVersionId": vid,
                          "gameDir": str(game_dir), "icon": "Bookshelf", "lastUsed": now_iso(),
                          "created": profiles.get(pid, {}).get("created", now_iso())}
         p.write_text(json.dumps(data, indent=2), "utf-8")
@@ -4175,7 +4178,7 @@ def official_prepare(ctx):
     if not wrote:
         raise UserError("Found the Minecraft folder but no launcher_profiles.json. Open the Minecraft Launcher once, then try again.")
     ctx["open"] = game_dir
-    ctx["message"] = (f"Added the profile \"{name}\" to the Minecraft Launcher. "
+    ctx["message"] = (f"Added the profile \"{ctx.get('title') or name}\" to the Minecraft Launcher. "
                       "If the launcher was open, restart it to see it.")
     return game_dir / "mods"
 
@@ -4227,13 +4230,13 @@ def prism_prepare(ctx):
     (inst / "mmc-pack.json").write_text(json.dumps({"formatVersion": 1, "components": comps}, indent=2), "utf-8")
     cfgp = inst / "instance.cfg"
     if not cfgp.exists():
-        cfgp.write_text(f"[General]\nConfigVersion=1.2\nInstanceType=OneSix\nname={name}\niconKey=default\n", "utf-8")
+        cfgp.write_text(f"[General]\nConfigVersion=1.2\nInstanceType=OneSix\nname={ctx.get('title') or name}\niconKey=default\n", "utf-8")
     game = inst / ".minecraft"
     if not game.exists() and (inst / "minecraft").exists():
         game = inst / "minecraft"
     ctx["log"](f"Prism instance ready ({loader} {lv})")
     ctx["open"] = inst
-    ctx["message"] = f"Created the Prism instance \"{name}\". If Prism was open and you don't see it, restart Prism."
+    ctx["message"] = f"Created the Prism instance \"{ctx.get('title') or name}\". If Prism was open and you don't see it, restart Prism."
     return game / "mods"
 
 
@@ -4247,7 +4250,7 @@ def modrinth_app_finish(ctx):
     gv, loader, name, stage = ctx["gv"], ctx["loader"], ctx["name"], ctx["stage"]
     key = {"fabric": "fabric-loader", "quilt": "quilt-loader", "forge": "forge", "neoforge": "neoforge"}[loader]
     index = {"formatVersion": 1, "game": "minecraft", "versionId": datetime.now().strftime("%Y.%m.%d"),
-             "name": name, "summary": "Made with ModHub", "files": [],
+             "name": ctx.get("title") or name, "summary": "Made with ModHub", "files": [],
              "dependencies": {"minecraft": gv, key: ctx["lv"]}}
     EXPORT_DIR.mkdir(parents=True, exist_ok=True)
     out = EXPORT_DIR / f"{safe_name(name)}.mrpack"
@@ -4269,7 +4272,7 @@ def modrinth_app_finish(ctx):
 def curseforge_app_finish(ctx):
     gv, loader, name, stage = ctx["gv"], ctx["loader"], ctx["name"], ctx["stage"]
     manifest = {"minecraft": {"version": gv, "modLoaders": [{"id": f"{loader}-{ctx['lv']}", "primary": True}]},
-                "manifestType": "minecraftModpack", "manifestVersion": 1, "name": name,
+                "manifestType": "minecraftModpack", "manifestVersion": 1, "name": ctx.get("title") or name,
                 "version": "1.0", "author": "ModHub", "files": [], "overrides": "overrides"}
     EXPORT_DIR.mkdir(parents=True, exist_ok=True)
     out = EXPORT_DIR / f"{safe_name(name)}-curseforge.zip"
@@ -4347,7 +4350,8 @@ def install_job(job, req, remember=True):
         raise UserError(f"The loadout \"{lname}\" is empty. Add some mods in Library first.")
     name = (req.get("name") or "").strip() or (f"ModHub {gv}" if lname == "My mods" else f"{lname} {gv}")
     L = LAUNCHERS[launcher]
-    ctx = {"cfg": cfg, "gv": gv, "loader": loader, "launcher": launcher, "name": name,
+    title = (req.get("title") or "").strip()[:40] or name  # what the launcher shows; name keeps the folder
+    ctx = {"cfg": cfg, "gv": gv, "loader": loader, "launcher": launcher, "name": name, "title": title,
            "folder": req.get("folder"), "log": job.log}
 
     job.log(f"Installing {lname} for Minecraft {gv} ({loader}) -> {L['name']}")
@@ -4393,7 +4397,7 @@ def record_install(req, ctx, lid, lname, mods_dir, export, items, updates=None):
     folder = (req.get("folder") or "").strip()
     iid = f"{launcher}:{folder.lower() if LAUNCHERS[launcher].get('folder') else ctx['name'].lower()}"
     now = now_iso()
-    rec = {"id": iid, "name": ctx["name"], "launcher": launcher, "launcher_name": LAUNCHERS[launcher]["name"],
+    rec = {"id": iid, "name": ctx.get("title") or ctx["name"], "launcher": launcher, "launcher_name": LAUNCHERS[launcher]["name"],
            "version": ctx["gv"], "loader": ctx["loader"], "loadout": lid, "loadout_name": lname,
            "folder": folder, "path": "" if export else str(mods_dir), "open": str(ctx.get("open") or ""),
            "export": export, "updated": now,
@@ -4403,6 +4407,8 @@ def record_install(req, ctx, lid, lname, mods_dir, export, items, updates=None):
         installs = CFG.setdefault("installs", [])
         old = next((r for r in installs if r["id"] == iid), None)
         rec["installed"] = old.get("installed", now) if old else now
+        if rec["name"] != ctx["name"]:
+            rec["key_name"] = ctx["name"]  # the original name: it picks the folder, so it never changes
         rec["disabled"] = (old or {}).get("disabled", [])
         if not export:  # ModHub just checked this folder itself
             rec["checked_sig"] = _folder_sig(Path(mods_dir))
@@ -4434,9 +4440,78 @@ def record_install(req, ctx, lid, lname, mods_dir, export, items, updates=None):
     return iid
 
 
+def rename_instance(iid, name):
+    """Give an instance a new name in ModHub and in its launcher. Its folder stays where it is."""
+    name = " ".join(str(name or "").split())[:40]
+    if not name:
+        raise UserError("Give the instance a name.")
+    if any(c in name for c in '\n\r\0'):
+        raise UserError("That name has characters ModHub can't use.")
+    with CFG_LOCK:
+        rec = next((r for r in CFG.get("installs", []) if r["id"] == iid), None)
+        if not rec:
+            raise UserError("That instance isn't in the list any more.")
+        if any(r["id"] != iid and r["name"].lower() == name.lower() for r in CFG["installs"]):
+            raise UserError(f"You already have an instance called {name}.")
+        old = rec["name"]
+        launcher, path, opened = rec.get("launcher"), rec.get("path") or "", rec.get("open") or ""
+        cfg = json.loads(json.dumps({k: v for k, v in CFG.items() if k != "favorites"}))
+    note = ""
+    if launcher == "official" and path:
+        game = str(Path(path).parent)
+        mc = launcher_path(cfg, "official")
+        hit = False
+        for pf in ("launcher_profiles.json", "launcher_profiles_microsoft_store.json"):
+            p = mc / pf
+            if not p.is_file():
+                continue
+            try:
+                data = json.loads(p.read_text("utf-8"))
+            except (OSError, ValueError):
+                continue
+            for prof in (data.get("profiles") or {}).values():
+                if isinstance(prof, dict) and prof.get("gameDir") == game:
+                    prof["name"] = name
+                    hit = True
+            if hit:
+                shutil.copy2(p, p.with_suffix(".json.modhub-backup"))
+                tmp = p.with_suffix(".json.modhub-tmp")
+                tmp.write_text(json.dumps(data, indent=2), "utf-8")
+                os.replace(tmp, p)
+        note = (" If the Minecraft Launcher is open, restart it to see the new name." if hit
+                else " Couldn't find its profile in the Minecraft Launcher, so only ModHub shows the new name.")
+    elif launcher == "prism" and opened:
+        cfgp = Path(opened) / "instance.cfg"
+        if cfgp.is_file():
+            text = cfgp.read_text("utf-8", "replace")
+            line = "name=" + name
+            text = re.sub(r"^name=.*$", lambda m: line, text, count=1, flags=re.M) if re.search(r"^name=", text, re.M) \
+                else re.sub(r"^\[General\]\s*$", lambda m: "[General]\n" + line, text, count=1, flags=re.M)
+            tmp = cfgp.with_name("instance.cfg.modhub-tmp")
+            tmp.write_text(text, "utf-8")
+            os.replace(tmp, cfgp)
+            note = " If Prism is open, restart it to see the new name."
+        else:
+            note = " Couldn't find it in Prism, so only ModHub shows the new name."
+    elif rec.get("export"):
+        note = " The next pack you build for it uses the new name."
+    with CFG_LOCK:
+        rec = next((r for r in CFG.get("installs", []) if r["id"] == iid), None)
+        if rec:
+            rec.setdefault("key_name", old if not rec.get("key_name") else rec["key_name"])
+            rec["name"] = name
+            if rec["key_name"] == name:
+                rec.pop("key_name")
+            for c in CFG.get("crashes", []) or []:
+                if isinstance(c, dict) and c.get("install_id") == iid:
+                    c["instance"] = name
+            save_config(CFG)
+    return {"message": f"Renamed {old} to {name}." + note, **state()}
+
+
 def install_request(rec):
     return {"version": rec["version"], "loader": rec["loader"], "launcher": rec["launcher"],
-            "name": rec["name"], "folder": rec.get("folder"), "loadout": rec.get("loadout"),
+            "name": rec.get("key_name") or rec["name"], "title": rec["name"], "folder": rec.get("folder"), "loadout": rec.get("loadout"),
             "skip": rec.get("disabled") or []}
 
 
@@ -5789,6 +5864,8 @@ def api(path, body):
         return turn_off_mod(body.get("id"), body.get("file") or "")
     if path == "/api/instances/update_all":
         return {"job": start_job(update_all_job)}
+    if path == "/api/instances/rename":
+        return rename_instance(body.get("id"), body.get("name"))
     if path == "/api/instances/remove":
         with CFG_LOCK:
             CFG["installs"] = [r for r in CFG.get("installs", []) if r["id"] != body.get("id")]
@@ -7409,7 +7486,13 @@ details.more > summary:hover{color:var(--text)}
 .inst-top{display:flex;gap:14px;align-items:flex-start}
 .inst-ico{width:44px;height:44px;border-radius:10px;background:var(--deep);display:grid;place-items:center;flex:none;font:800 13px var(--display);color:var(--accent-2);border:1px solid var(--stone-4)}
 .inst .body{flex:1;min-width:0}
-.inst .t{font-weight:700;font-size:16px}
+.inst .t{font-weight:700;font-size:16px;display:flex;align-items:center;gap:6px;min-height:30px}
+.inst .t .nm{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.inst .t .ren{flex:none;width:26px;height:26px;border-radius:7px;border:0;background:none;color:var(--muted);display:grid;place-items:center;cursor:pointer;opacity:.55;transition:opacity .15s,background .15s,color .15s}
+.inst:hover .t .ren,.inst .t .ren:focus-visible{opacity:1}
+.inst .t .ren:hover{background:var(--stone-3);color:var(--text)}
+.inst .t input{font:inherit;font-weight:700;font-size:16px;padding:3px 9px;height:30px;max-width:340px;flex:1}
+.inst .t .hint{font-size:12px;font-weight:500;color:var(--muted);white-space:nowrap}
 .inst .s{color:var(--muted);font-size:13.5px}
 .inst .meta{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
 .tag{font-size:12px;font-weight:650;color:var(--muted);background:var(--stone-3);border-radius:6px;padding:2px 8px}
@@ -9873,6 +9956,26 @@ function openLoadout(id) {
 }
 
 /* ---------- instances ---------- */
+function renameInstance(id) {
+  const r = (S.installs || []).find(x => x.id === id);
+  const row = $(`.inst[data-inst="${CSS.escape(id)}"] .t`);
+  if (!r || !row || row.querySelector("input")) return;
+  const keep = row.innerHTML;
+  row.innerHTML = `<input maxlength="40" aria-label="New name for ${esc(r.name)}" value="${esc(r.name)}"><span class="hint">Enter to save, Esc to cancel</span>`;
+  const inp = row.querySelector("input");
+  inp.focus(); inp.select();
+  let done = false;
+  const back = () => { if (!done) { done = true; row.innerHTML = keep; renderInstances(); } };
+  const save = async () => {
+    const name = inp.value.trim();
+    if (!name || name === r.name) return back();
+    done = true; inp.disabled = true;
+    try { const res = await api("/api/instances/rename", {id, name}); S = res; renderInstances(); renderCatchUp(); toast(res.message); }
+    catch (e) { done = false; inp.disabled = false; inp.focus(); toast(e.message); }
+  };
+  inp.onkeydown = e => { if (e.key === "Enter") { e.preventDefault(); save(); } else if (e.key === "Escape") { e.preventDefault(); back(); } };
+  inp.onblur = () => setTimeout(() => { if (!done && document.activeElement !== inp) save(); }, 120);
+}
 function renderInstances() {
   const list = [...(S.installs || [])].sort((a, b) => (b.updated || "").localeCompare(a.updated || ""));
   $("#navInst").textContent = list.length || "";
@@ -9886,7 +9989,7 @@ function renderInstances() {
     const what = [c.mod && `${c.mod} ${c.mod === 1 ? "mod" : "mods"}`, c.resourcepack && `${c.resourcepack} ${c.resourcepack === 1 ? "pack" : "packs"}`, c.shader && `${c.shader} ${c.shader === 1 ? "shader" : "shaders"}`].filter(Boolean).join(", ");
     return `<div class="inst" data-inst="${esc(r.id)}">
       <div class="inst-top"><div class="inst-ico">${esc(r.version)}</div>
-        <div class="body"><div class="t">${esc(r.name)}</div>
+        <div class="body"><div class="t"><span class="nm" title="${esc(r.name)}">${esc(r.name)}</span><button class="ren" data-iren="${esc(r.id)}" title="Rename" aria-label="Rename ${esc(r.name)}"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><path d="M4 20h4L19 9l-4-4L4 16v4z"/></svg></button></div>
           <div class="s">Minecraft ${esc(r.version)} with ${LOADER_NAMES[r.loader] || esc(r.loader)}, ${r.export ? "built for" : "in"} ${r.launcher === "folder" ? "a folder" : esc(r.launcher_name)}</div>
           <div class="meta">${(S.crashes || []).some(c => c.install_id === r.id) ? `<span class="tag" style="color:var(--missing);background:rgba(255,90,95,.12)">Crashed</span>` : ""}<span class="tag lo">${esc(r.loadout_name || "My mods")}</span>${what ? `<span class="tag">${esc(what)}</span>` : ""}<span class="tag">Updated ${esc(timeAgo(r.updated))}</span></div>
         </div></div>
@@ -9907,6 +10010,7 @@ function renderInstances() {
   $$("[data-ichg]").forEach(b => b.onclick = () => { const r = (S.installs || []).find(x => x.id === b.dataset.ichg); if (r) showChanges(r.last_changes, `What changed in ${r.name}` + (r.changes_at ? ` (${timeAgo(r.changes_at)})` : "")); });
   $$("[data-iopen]").forEach(b => b.onclick = () => api("/api/open", {path: b.dataset.iopen}).catch(e => toast(e.message)));
   $$("[data-itools]").forEach(b => b.onclick = () => openTools(b.dataset.itools));
+  $$("[data-iren]").forEach(b => b.onclick = () => renameInstance(b.dataset.iren));
   $$("[data-irm]").forEach(b => b.onclick = async () => {
     if (!confirm("Remove this from the list? Its files stay where they are.")) return;
     S = await api("/api/instances/remove", {id: b.dataset.irm}); renderInstances();
