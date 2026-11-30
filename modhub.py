@@ -53,7 +53,7 @@ from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-APP_VERSION = "4.3.98"
+APP_VERSION = "4.3.9"
 FROZEN = bool(getattr(sys, "frozen", False))  # running inside ModHub.exe
 # What's new in each version of ModHub, newest first. Shown after an update, before one, and in Settings.
 APP_CHANGES = [
@@ -62,7 +62,7 @@ APP_CHANGES = [
         "Tidier suggestion cards in Discover.",
         "Fixed Show folder on the Instances page not working after ModHub restarts.",
         "Hovering a mod in your Library shows a card with its icon and description, plus Open on Modrinth and Copy link. The Library's mod tiles have a fresher look too.",
-        "Small pixel-art mod icons now stay sharp instead of looking blurry.",
+        "Small pixel-art mod icons now stay sharp instead of looking blurry, and no longer flicker after you hover them.",
         "Mod pages show descriptions properly: pictures and GIFs, italics, lists and links, without stray badge links.",
     ]},
     {"version": "4.2.1", "notes": [
@@ -8056,9 +8056,10 @@ h1{font-size:36px;letter-spacing:-.8px;margin-bottom:6px}
 /* sharp icons */
 img.px{image-rendering:pixelated;image-rendering:crisp-edges}
 @supports (image-rendering:pixelated){img.px{image-rendering:pixelated}}
-.slot{will-change:auto}
-.slot img{filter:none;transform:translateZ(0)}
-.cell:not(.ghost):hover .slot img{transform:translateZ(22px) scale(1.06)}
+/* the tile tilts as one flat piece: a picture floating in 3D can flicker out for a frame as it settles back */
+.slot{will-change:auto;transform-style:flat}
+.slot img,.slot .letter{filter:none;transform:none}
+.cell:not(.ghost):hover .slot img,.cell:not(.ghost):hover .slot .letter{transform:scale(1.07)}
 </style>
 </head>
 <body>
