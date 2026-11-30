@@ -53,7 +53,7 @@ from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-APP_VERSION = "4.3.97"
+APP_VERSION = "4.3.8"
 FROZEN = bool(getattr(sys, "frozen", False))  # running inside ModHub.exe
 # What's new in each version of ModHub, newest first. Shown after an update, before one, and in Settings.
 APP_CHANGES = [
@@ -62,6 +62,7 @@ APP_CHANGES = [
         "Tidier suggestion cards in Discover.",
         "Fixed Show folder on the Instances page not working after ModHub restarts.",
         "Hovering a mod in your Library shows a card with its icon and description, plus Open on Modrinth and Copy link. The Library's mod tiles have a fresher look too.",
+        "Small pixel-art mod icons now stay sharp instead of looking blurry.",
         "Mod pages show descriptions properly: pictures and GIFs, italics, lists and links, without stray badge links.",
     ]},
     {"version": "4.2.1", "notes": [
@@ -8051,6 +8052,13 @@ h1{font-size:36px;letter-spacing:-.8px;margin-bottom:6px}
 .md-pics{display:flex;flex-wrap:wrap;gap:8px}.md-pics .md-img{margin:6px 0}
 .md-q{border-left:3px solid var(--accent);padding:2px 0 2px 12px;margin:0 0 10px;color:var(--muted)}
 .md-code{white-space:pre-wrap;background:rgb(var(--hi) / .05);border-radius:8px;padding:10px 12px;font:12.5px/1.5 ui-monospace,monospace;margin:0 0 10px;overflow:auto}
+
+/* sharp icons */
+img.px{image-rendering:pixelated;image-rendering:crisp-edges}
+@supports (image-rendering:pixelated){img.px{image-rendering:pixelated}}
+.slot{will-change:auto}
+.slot img{filter:none;transform:translateZ(0)}
+.cell:not(.ghost):hover .slot img{transform:translateZ(22px) scale(1.06)}
 </style>
 </head>
 <body>
@@ -9596,6 +9604,14 @@ $("#updAll").onclick = async () => {
 
 
 
+
+/* small pixel-art icons stay sharp when they're shown bigger than they really are */
+function crispIcon(img) {
+  if (!img || img.tagName !== "IMG" || !img.naturalWidth) return;
+  const shown = Math.max(img.clientWidth, img.clientHeight) * (devicePixelRatio || 1);
+  img.classList.toggle("px", img.naturalWidth <= 128 && shown > img.naturalWidth * 1.15);
+}
+document.addEventListener("load", e => crispIcon(e.target), true);
 /* ---------- 4.3 beta: instance tools (why is this here, time machine), storage, popular ---------- */
 const TOOLS = {id: null, tab: "mods", mods: null, modQ: "", open: null};
 function openTools(id, tab) {
