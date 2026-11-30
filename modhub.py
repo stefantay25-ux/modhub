@@ -53,10 +53,16 @@ from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-APP_VERSION = "4.6.2"
+APP_VERSION = "4.7"
 FROZEN = bool(getattr(sys, "frozen", False))  # running inside ModHub.exe
 # What's new in each version of ModHub, newest first. Shown after an update, before one, and in Settings.
 APP_CHANGES = [
+    {"version": "4.7", "notes": [
+        "Your packs are in the sidebar now. Each loadout gets its own little block picture, and one click switches to it.",
+        "ModHub opens faster: it remembers the list of Minecraft versions instead of waiting for Modrinth every time.",
+        "Fixed a window that said \"Open ModHub from its shortcut\" after a restart or an update. Old windows now just work.",
+        "The Library shows one setup suggestion at a time instead of a stack of them.",
+    ]},
     {"version": "4.6.2", "notes": [
         "Double-clicking the ModHub icon no longer opens two windows.",
     ]},
@@ -2615,7 +2621,7 @@ def mrpack_job(job, lid, gv, loader):
 # 4.3 beta: instance tools - why a mod is here, time machine; storage; popular mods
 # =========================================================================== #
 BETA_BUILD = False  # the beta channel's copy turns this on
-FEATURES = {"why", "tm", "storage", "popular"} if BETA_BUILD else set()
+FEATURES = {"why", "tm", "storage", "popular", "sounds"} if BETA_BUILD else set()
 
 
 def _feature(name):
@@ -5636,9 +5642,36 @@ def undo_update():
 # =========================================================================== #
 # Web server
 # =========================================================================== #
-TOKEN = secrets.token_urlsafe(24)
-VERSIONS_CACHE = {"list": None, "fetching": False}
+def _session_key():
+    """The window's key. It stays the same between runs, so a window Edge restores, or one left open across an
+    update, still works. It lives in ModHub's private folder, which only your account can read."""
+    f = DATA_DIR / "session-key"
+    try:
+        k = f.read_text("utf-8").strip()
+        if re.fullmatch(r"[A-Za-z0-9_-]{32}", k):
+            return k
+    except OSError:
+        pass
+    k = secrets.token_urlsafe(24)
+    try:
+        DATA_DIR.mkdir(parents=True, exist_ok=True)
+        f.write_text(k, "utf-8")
+        private(f)
+    except OSError:
+        pass
+    return k
+
+
+TOKEN = _session_key()
+VERSIONS_CACHE = {"list": None, "fetching": False, "tried": False}
 VERSIONS_READY = threading.Event()
+VERSIONS_FILE = DATA_DIR / "versions-cache.json"
+try:  # last time's list, so the window never waits for Modrinth when it opens
+    _vl = json.loads(VERSIONS_FILE.read_text("utf-8"))
+    if isinstance(_vl, list) and _vl and all(isinstance(x, dict) and "v" in x for x in _vl):
+        VERSIONS_CACHE["list"] = _vl
+except (OSError, ValueError):
+    pass
 
 
 def prefetch_versions():
@@ -5654,10 +5687,18 @@ def prefetch_versions():
             if tags:
                 VERSIONS_CACHE["list"] = [{"v": t["version"], "type": t.get("version_type", "release")} for t in tags]
                 VERSIONS_CACHE["at"] = time.time()
+                try:
+                    DATA_DIR.mkdir(parents=True, exist_ok=True)
+                    tmp = VERSIONS_FILE.with_suffix(".tmp")
+                    tmp.write_text(json.dumps(VERSIONS_CACHE["list"]), "utf-8")
+                    os.replace(tmp, VERSIONS_FILE)
+                except OSError:
+                    pass
         except Exception:
             pass  # keep the old list; try again later
         finally:
             VERSIONS_CACHE["fetching"] = False
+            VERSIONS_CACHE["tried"] = True
             VERSIONS_READY.set()
         notice_new_version()
     threading.Thread(target=work, daemon=True).start()
@@ -5737,9 +5778,10 @@ def versions_view(refresh=False):
 def state():
     with CFG_LOCK:
         cfg = json.loads(json.dumps(CFG))
-    if VERSIONS_CACHE["list"] is None:
+    if VERSIONS_CACHE["list"] is None and not VERSIONS_CACHE["tried"]:
+        # very first start with no saved list: give Modrinth a moment, then open anyway (the window fetches it later)
         prefetch_versions()
-        VERSIONS_READY.wait(4)
+        VERSIONS_READY.wait(1.5)
     defaults = {k: str(v) for k, v in default_paths().items()}
     launchers = []
     for lid, L in LAUNCHERS.items():
@@ -6367,9 +6409,21 @@ class Handler(BaseHTTPRequestHandler):
         u = urllib.parse.urlparse(self.path)
         if u.path == "/icon.png":
             return self._send(200, icon_png(192), "image/png")
+        m = re.fullmatch(r"/cover/([A-Za-z0-9_-]{1,64})\.png", u.path)
+        if m:
+            return self._send(200, cover_png(m.group(1)), "image/png")
         if u.path == "/":
             if not self._token_ok(urllib.parse.parse_qs(u.query).get("t", [""])[0]):
-                return self._send(403, b"Open ModHub from its shortcut, or start it again.", "text/plain")
+                # A ModHub window with an old key (say, one Edge restored). The browser marks navigations it starts
+                # itself with Sec-Fetch-Site: none, and websites can't fake that, so only those get the current key.
+                if self.headers.get("Sec-Fetch-Site") == "none" and self.headers.get("Sec-Fetch-Mode") == "navigate":
+                    self.send_response(302)
+                    self.send_header("Location", f"/?t={TOKEN}")
+                    self.send_header("Cache-Control", "no-store")
+                    self.send_header("Content-Length", "0")
+                    self.end_headers()
+                    return
+                return self._send(403, b"This ModHub window is out of date. Close it and open ModHub again.", "text/plain")
             return self._send(200, page_html().encode(), "text/html; charset=utf-8")
         self._send(404, {"error": "not found"})
 
@@ -6697,6 +6751,63 @@ def _png(w, h, rows):
 
 
 _ICON_CACHE = {}
+
+
+# ---- pack covers: a little block texture made from each loadout's id ----
+COVER_MATERIALS = [  # base, dark, light, ore
+    ((86, 125, 70), (60, 92, 50), (118, 160, 92), (196, 176, 96)),     # moss
+    ((176, 104, 74), (132, 74, 52), (212, 140, 102), (92, 168, 142)),   # copper
+    ((122, 92, 172), (92, 66, 136), (164, 132, 212), (232, 196, 248)),  # amethyst
+    ((80, 150, 150), (56, 112, 116), (116, 190, 182), (220, 240, 228)), # prismarine
+    ((92, 96, 108), (64, 68, 78), (124, 128, 140), (232, 92, 72)),      # deepslate and redstone
+    ((198, 178, 128), (164, 142, 96), (226, 208, 160), (110, 86, 60)),  # birch
+    ((56, 84, 160), (40, 60, 122), (88, 118, 196), (236, 204, 92)),     # lapis
+    ((148, 64, 60), (110, 44, 44), (184, 92, 80), (244, 196, 120)),     # nether
+    ((214, 182, 72), (176, 144, 48), (240, 214, 110), (255, 248, 196)), # gold
+    ((70, 118, 108), (50, 88, 82), (98, 150, 136), (180, 220, 120)),    # warped
+]
+_COVERS = {}
+
+
+def cover_png(seed, scale=4):
+    """A 16x16 block texture, the same for the same loadout every time."""
+    import struct
+    import zlib
+    key = (seed, scale)
+    if key in _COVERS:
+        return _COVERS[key]
+    h = hashlib.sha256(str(seed).encode()).digest()
+    rnd = int.from_bytes(h, "big")
+
+    def nxt(n):
+        nonlocal rnd
+        rnd = (rnd * 6364136223846793005 + 1442695040888963407) & ((1 << 64) - 1)
+        return (rnd >> 33) % n
+    base, dark, light, ore = COVER_MATERIALS[h[0] % len(COVER_MATERIALS)]
+    size = 16
+    px = []
+    for _y in range(size):
+        row = []
+        for _x in range(size):
+            r = nxt(10)
+            c = dark if r < 3 else light if r > 7 else base
+            j = nxt(13) - 6
+            row.append(tuple(max(0, min(255, v + j)) for v in c))
+        px.append(row)
+    for _ in range(2 + h[1] % 3):
+        cx, cy = nxt(size - 3) + 1, nxt(size - 3) + 1
+        for dx, dy in ((0, 0), (1, 0), (0, 1), (1, 1), (-1, 0), (0, -1)):
+            if nxt(3):
+                px[(cy + dy) % size][(cx + dx) % size] = ore
+    w = size * scale
+    rows = b"".join(b"\x00" + b"".join(bytes(px[y // scale][x // scale]) for x in range(w)) for y in range(w))
+
+    def chunk(t, d):
+        return struct.pack(">I", len(d)) + t + d + struct.pack(">I", zlib.crc32(t + d) & 0xFFFFFFFF)
+    out = (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", w, w, 8, 2, 0, 0, 0))
+           + chunk(b"IDAT", zlib.compress(rows, 9)) + chunk(b"IEND", b""))
+    _COVERS[key] = out
+    return out
 
 
 def icon_png(n):
@@ -7389,6 +7500,22 @@ button,input,select{font:inherit;color:inherit}
 .nav .dot-new{margin-left:auto;width:8px;height:8px;border-radius:50%;background:var(--accent-2);box-shadow:0 0 0 3px rgb(var(--acc) / .25)}
 .nav.on .n{color:var(--muted)}
 .side .foot{margin-top:auto;padding:10px 12px;font-size:12.5px;color:var(--faint)}
+/* your packs, under the main pages */
+.side-packs{margin-top:16px;padding-top:12px;border-top:1px solid var(--stone);min-height:0;display:flex;flex-direction:column;flex:0 1 auto}
+.sp-head{display:flex;align-items:center;justify-content:space-between;padding:0 8px 6px 12px;font-size:12px;font-weight:700;color:var(--faint)}
+.sp-head button{width:24px;height:24px;border-radius:7px;border:0;background:none;color:var(--muted);display:grid;place-items:center;cursor:pointer}
+.sp-head button:hover{background:var(--stone-3);color:var(--text)}
+.sp-list{overflow:auto;min-height:0;display:flex;flex-direction:column;gap:2px;max-height:34vh;scrollbar-width:thin}
+.sp{display:flex;align-items:center;gap:10px;width:100%;padding:6px 8px;border:0;border-radius:10px;background:none;color:var(--muted);text-align:left;cursor:pointer;font-weight:600;font-size:13.5px;transition:background .15s,color .15s}
+.sp:hover{background:var(--stone-2);color:var(--text)}
+.sp.on{background:var(--stone-2);color:var(--text);box-shadow:inset 0 0 0 1px var(--edge)}
+.sp img{width:26px;height:26px;border-radius:7px;flex:none;image-rendering:pixelated;box-shadow:inset 0 0 0 1px rgb(0 0 0 / .2);transition:transform .3s cubic-bezier(.3,1.5,.5,1)}
+.sp:hover img{transform:rotate(-6deg) scale(1.08)}
+.sp .nm{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.sp .ct{font-size:11.5px;color:var(--faint);font-weight:650}
+.lochip .cv{width:20px;height:20px;border-radius:6px;image-rendering:pixelated;margin-left:-6px;flex:none}
+/* one setup suggestion at a time, so the Library isn't a wall of banners */
+#nativeBanner:not(.hidden) ~ #shortcutBanner,#nativeBanner:not(.hidden) ~ #linksBanner,#shortcutBanner:not(.hidden) ~ #linksBanner{display:none}
 .side .foot button{background:none;border:0;color:var(--muted);cursor:pointer;padding:0;font-size:12.5px;text-decoration:underline;text-underline-offset:3px}
 
 main{padding:40px 48px 80px;max-width:1080px;width:100%}
@@ -7925,7 +8052,7 @@ select option{background:var(--stone-2)}
 .wn-v li{margin:3px 0}
 .wn-v li::marker{color:var(--faint)}
 .wn-v.fresh li{color:var(--text)}
-#splash{position:fixed;inset:0;z-index:90;background:var(--deep);display:grid;place-items:center;pointer-events:none;transition:opacity .4s ease}
+#splash{position:fixed;inset:0;z-index:90;background:var(--deep);display:grid;place-items:center;pointer-events:none;transition:opacity .24s ease}
 #splash.out{opacity:0}
 #splash .in{display:flex;align-items:center;gap:14px;font:800 26px/1 var(--display)}
 #splash .mark{width:36px;height:36px;gap:3px}
@@ -8662,6 +8789,10 @@ section.enter > :nth-child(n+6){animation-delay:.2s}
     <button class="nav" data-tab="settings">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>
       Settings</button>
+    <div class="side-packs" id="sidePacks" aria-label="Your packs">
+      <div class="sp-head"><span>Your packs</span><button id="spNew" title="New loadout" aria-label="New loadout"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6"><path d="M12 5v14M5 12h14"/></svg></button></div>
+      <div class="sp-list" id="spList"></div>
+    </div>
     <div class="foot">
       <button class="upd hidden" id="updPill"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M12 19V5m0 0l-6 6m6-6l6 6"/></svg><span>Update to <b id="updVer"></b></span></button>
       <button class="help-btn" id="helpBtn"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9.6 9.3a2.5 2.5 0 0 1 4.8.9c0 1.7-2.4 2.2-2.4 3.6M12 17h.01"/></svg>How to use</button>
@@ -8903,6 +9034,7 @@ section.enter > :nth-child(n+6){animation-delay:.2s}
                 <div class="opt"><span class="opt-l">Sidebar</span><div class="seg optseg" data-opt="side" role="radiogroup" aria-label="Sidebar"><button data-v="glass" role="radio">See-through</button><button data-v="solid" role="radio">Solid</button></div></div>
                 <div class="opt"><span class="opt-l">Size</span><div class="seg optseg" data-opt="size" role="radiogroup" aria-label="Size"><button data-v="90" role="radio" title="Small">S</button><button data-v="100" role="radio" title="Normal">M</button><button data-v="110" role="radio" title="Large">L</button><button data-v="120" role="radio" title="Larger">XL</button></div></div>
                 <div class="opt"><span class="opt-l">Animations</span><div class="seg optseg" data-opt="motion" role="radiogroup" aria-label="Animations"><button data-v="fluid" role="radio" title="Smooth, modern animations">Fluid</button><button data-v="full" role="radio" title="The original animations">Classic</button><button data-v="less" role="radio">Fewer</button><button data-v="off" role="radio">Off</button></div></div>
+                <div class="opt hidden" id="soundOpt"><span class="opt-l">Sounds <span class="beta-tag">Beta</span></span><div class="seg" id="soundSeg" role="radiogroup" aria-label="Sounds"><button data-snd="on" role="radio">On</button><button data-snd="quiet" role="radio">Quiet</button><button data-snd="off" role="radio">Off</button></div></div>
                 <div class="opt reset"><button class="btn quiet sm" id="themeReset">Reset to default</button></div>
               </div>
             </div>
@@ -9147,6 +9279,7 @@ async function api(path, body = {}) {
 let toastTimer;
 function toast(msg) {
   const t = $("#toast"); t.textContent = msg;
+  if (typeof SFX !== "undefined") { if (/^(Added|Installed|Updated|Renamed|Switched|Saved|Synced|Copied)/.test(msg)) SFX.play(/^(Installed|Updated)/.test(msg) ? "done" : "add"); }
   t.classList.add("hidden"); void t.offsetWidth; t.classList.remove("hidden");
   clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.add("hidden"), 3400);
 }
@@ -10047,18 +10180,26 @@ function renderLoadouts() {
   const los = S.loadouts || [];
   $("#loBar").innerHTML = los.map(l => `
     <span class="lochip ${l.id === S.active_loadout ? "on" : ""}" data-lo="${esc(l.id)}" role="button" tabindex="0" title="${l.id === S.active_loadout ? "Your current loadout" : "Switch to " + esc(l.name)}">
-      ${esc(l.name)} <span class="c">${l.count}</span>
+      <img class="cv" src="/cover/${encodeURIComponent(l.id)}.png" alt="">${esc(l.name)} <span class="c">${l.count}</span>
       <button class="ed" data-loedit="${esc(l.id)}" aria-label="Rename or delete ${esc(l.name)}"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><path d="M4 20h4L19 9l-4-4L4 16v4z"/></svg></button>
     </span>`).join("") + `<span class="lochip add" id="loNew" role="button" tabindex="0">+ New loadout</span>`;
   $$("#loBar [data-lo]").forEach(c => c.onclick = e => { if (!e.target.closest("[data-loedit]")) switchLoadout(c.dataset.lo); });
   $$("#loBar [data-loedit]").forEach(b => b.onclick = e => { e.stopPropagation(); openLoadout(b.dataset.loedit); });
   $("#loNew").onclick = () => openLoadout(null);
+  renderSidePacks();
   const sel = $("#loSel");
   if (sel) {
     sel.innerHTML = los.map(l => `<option value="${esc(l.id)}" ${l.id === S.active_loadout ? "selected" : ""}>${esc(l.name)} (${l.count})</option>`).join("");
     $("#loHelp").textContent = los.length > 1 ? "Switch to install a different set." : "Make more loadouts in Library, like PvP or Building.";
   }
 }
+function renderSidePacks() {
+  const los = S.loadouts || [];
+  $("#spList").innerHTML = los.map(l => `<button class="sp ${l.id === S.active_loadout ? "on" : ""}" data-sp="${esc(l.id)}" title="${l.id === S.active_loadout ? "Your current loadout" : "Switch to " + esc(l.name)}">
+    <img src="/cover/${encodeURIComponent(l.id)}.png" alt=""><span class="nm">${esc(l.name)}</span><span class="ct">${l.count}</span></button>`).join("");
+  $$("[data-sp]").forEach(b => b.onclick = async () => { await switchLoadout(b.dataset.sp); go("library"); });
+}
+$("#spNew").onclick = () => { go("library"); openLoadout(null); };
 async function switchLoadout(id) {
   if (id === S.active_loadout) return;
   S = await api("/api/loadouts/switch", {id});
@@ -11293,7 +11434,7 @@ const splashT0 = performance.now();
 function hideSplash() {
   const sp = $("#splash"); if (!sp) return;
   if (REDUCED) { sp.remove(); return; }
-  setTimeout(() => { sp.classList.add("out"); setTimeout(() => sp.remove(), 450); }, Math.max(0, 700 - (performance.now() - splashT0)));
+  setTimeout(() => { sp.classList.add("out"); setTimeout(() => sp.remove(), 260); }, Math.max(0, 260 - (performance.now() - splashT0)));
 }
 setTimeout(hideSplash, 4000);
 
@@ -11628,7 +11769,62 @@ function renderAll() { renderHome(); renderDev(); renderTheme(); renderCrashes()
   settle(); setTimeout(settle, 300);
   hideSplash();
   renderNotesDot();
+  if (!(S.versions || []).length) { setTimeout(refreshVersions, 1500); setTimeout(refreshVersions, 5000); }
+  renderSoundOpt();  // very first start: the list arrives a moment later
 })();
+
+/* ---------- sounds (beta): small clicks and ticks, made on the fly, no sound files ---------- */
+var SFX = (() => {
+  let ctx = null, last = 0, lastEl = null;
+  const level = () => { try { return localStorage.getItem("mh-sound") || "on"; } catch (e) { return "on"; } };
+  const on = () => (S && (S.features || []).includes("sounds")) && level() !== "off";
+  const vol = () => level() === "quiet" ? .45 : 1;
+  function ac() {
+    if (!ctx) { try { ctx = new (window.AudioContext || window.webkitAudioContext)(); } catch (e) { return null; } }
+    if (ctx.state === "suspended") ctx.resume().catch(() => {});
+    return ctx;
+  }
+  function tone(f1, f2, dur, gain, type = "sine", delay = 0) {
+    const c = ac(); if (!c || c.state !== "running") return;
+    const t = c.currentTime + delay, o = c.createOscillator(), g = c.createGain();
+    o.type = type; o.frequency.setValueAtTime(f1, t); o.frequency.exponentialRampToValueAtTime(f2, t + dur);
+    g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(gain * vol(), t + .004); g.gain.exponentialRampToValueAtTime(.0001, t + dur);
+    o.connect(g).connect(c.destination); o.start(t); o.stop(t + dur + .02);
+  }
+  const sounds = {
+    hover: () => tone(2100, 1500, .028, .022, "triangle"),
+    click: () => tone(720, 480, .055, .06),
+    pick: () => { tone(560, 520, .05, .05); tone(840, 800, .07, .04, "sine", .045); },
+    add: () => { tone(660, 660, .07, .045); tone(990, 990, .1, .04, "sine", .06); },
+    done: () => { tone(523, 523, .09, .04); tone(659, 659, .09, .04, "sine", .08); tone(784, 784, .16, .04, "sine", .16); },
+    open: () => tone(380, 620, .09, .035),
+    close: () => tone(620, 380, .08, .03),
+  };
+  function play(name, el) {
+    if (!on() || !sounds[name]) return;
+    const now = performance.now();
+    if (name === "hover") { if (el === lastEl || now - last < 45) return; lastEl = el; last = now; }
+    sounds[name]();
+  }
+  // browsers only allow sound after the first click or key press
+  ["pointerdown", "keydown"].forEach(ev => document.addEventListener(ev, () => { if (on()) ac(); }, {capture: true}));
+  const HOVER = ".nav, .sp, .lochip, .seg button, .tab, .dtab, .kpill";
+  document.addEventListener("pointerover", e => { const el = e.target.closest && e.target.closest(HOVER); if (el) play("hover", el); else lastEl = null; });
+  document.addEventListener("click", e => {
+    const el = e.target.closest && e.target.closest("button, [role=button], .nav, .sp, a");
+    if (!el || el.disabled) return;
+    if (el.matches(".nav, .sp, .lochip")) play("pick");
+    else if (el.matches(".btn.go")) play("click");
+    else play("click");
+  }, true);
+  return {play, level, set(v) { try { localStorage.setItem("mh-sound", v); } catch (e) {} if (v !== "off") { ac(); setTimeout(() => sounds.pick(), 30); } }};
+})();
+function renderSoundOpt() {
+  const has = (S.features || []).includes("sounds");
+  $("#soundOpt").classList.toggle("hidden", !has);
+  $$("#soundSeg [data-snd]").forEach(b => { const on = b.dataset.snd === SFX.level(); b.classList.toggle("on", on); b.setAttribute("aria-checked", on); });
+}
+$$("#soundSeg [data-snd]").forEach(b => b.onclick = () => { SFX.set(b.dataset.snd); renderSoundOpt(); });
 
 /* ---------- easter eggs ---------- */
 function fxLayer(cls, html, ms) {
