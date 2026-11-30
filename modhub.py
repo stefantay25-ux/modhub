@@ -53,10 +53,15 @@ from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-APP_VERSION = "4.5.1"
+APP_VERSION = "4.6"
 FROZEN = bool(getattr(sys, "frozen", False))  # running inside ModHub.exe
 # What's new in each version of ModHub, newest first. Shown after an update, before one, and in Settings.
 APP_CHANGES = [
+    {"version": "4.6", "notes": [
+        "A fresh look: rounder corners, softer shadows and neater spacing everywhere.",
+        "New animations: pages slide in piece by piece, cards follow your cursor with a soft glow, sidebar icons bounce when you pick them, and pop-ups spring into place.",
+        "Prefer things calmer? Settings, More options, Animations still lets you tone it down or turn it off.",
+    ]},
     {"version": "4.5.1", "notes": [
         "Rename your instances. On the Instances page, click the pencil next to a name, type a new one and press Enter. The Minecraft Launcher and Prism show the new name too, and updates keep it.",
     ]},
@@ -8482,6 +8487,95 @@ img.px{image-rendering:pixelated;image-rendering:crisp-edges}
 .sync-auto{margin-top:16px;padding-top:14px;border-top:1px solid var(--edge)}
 .sync-auto label{display:flex;gap:10px;align-items:flex-start}.sync-auto small{display:block;color:var(--muted);font-size:13px;margin-top:2px}
 @media (max-width:700px){.sync-cols{grid-template-columns:1fr}}
+
+/* ===================== 4.6 refresh: rounder, softer, neater ===================== */
+:root{--ease-spring:cubic-bezier(.34,1.45,.55,1);--ease-out:cubic-bezier(.2,.9,.25,1);
+  --lift:0 1px 0 rgb(var(--hi) / .05) inset,0 10px 30px -18px rgb(0 0 0 / calc(.9 * var(--shk)));
+  --lift-hi:0 1px 0 rgb(var(--hi) / .07) inset,0 22px 44px -22px rgb(0 0 0 / calc(1 * var(--shk))),0 0 0 1px rgb(var(--acc) / .14)}
+/* shapes: default corners get rounder; the Sharp and Round choices in Settings still win */
+.btn{border-radius:12px}
+.btn.sm{border-radius:10px}
+.btn.big{border-radius:15px}
+input[type=text],input[type=password],input:not([type]),select{border-radius:12px;height:42px}
+.seg{border-radius:13px;padding:4px}
+.seg button,.segpill{border-radius:9px}
+.results,.inv,.live,.dcard,.empty{border-radius:18px}
+.banner{border-radius:16px;border-left-width:1px;padding-left:22px;overflow:hidden}
+.banner::after{content:"";position:absolute;left:0;top:12px;bottom:12px;width:4px;border-radius:0 4px 4px 0;background:var(--ready)}
+.banner.err::after{background:var(--missing)} .banner.warn::after{background:var(--amber)} .banner.acc::after{background:var(--accent)}
+.banner,.banner.err,.banner.warn{border-left-color:var(--line)}
+.lopt{border-radius:15px}
+.inst{border-radius:20px;padding:20px 22px}
+.inst-ico{border-radius:13px}
+.card,.settings > .card,#tab-install > .block{border-radius:20px}
+.modal{border-radius:24px;padding:28px 30px}
+.toast{border-radius:999px;padding:11px 20px 11px 12px}
+.tag{border-radius:999px;padding:2px 10px}
+.slot{border-radius:14px}
+.slot img{border-radius:9px}
+.nav{border-radius:12px}
+#navPill{border-radius:12px}
+.nav .n{border-radius:999px}
+.lochip{border-radius:999px}
+.card-ico{border-radius:13px}
+::-webkit-scrollbar-thumb{border-radius:999px}
+
+/* depth: a faint top highlight and a soft shadow instead of flat boxes */
+.card,.inst,.results,.live,.dcard,.lopt,.banner,#tab-install > .block{box-shadow:var(--lift)}
+.inst,.dcard,.card.home-mini{transition:transform .35s var(--ease-spring),box-shadow .35s var(--ease-out),border-color .25s}
+.inst:hover,.dcard:hover{transform:translateY(-2px);box-shadow:var(--lift-hi)}
+.btn:not(.quiet){box-shadow:0 1px 0 rgb(var(--hi) / .05) inset}
+.btn.go{box-shadow:0 1px 0 rgb(255 255 255 / .22) inset,0 8px 22px -10px rgb(var(--acc) / .9)}
+.btn.go:hover:not(:disabled){box-shadow:0 1px 0 rgb(255 255 255 / .25) inset,0 12px 28px -10px rgb(var(--acc) / 1)}
+input:focus,select:focus{box-shadow:0 0 0 4px rgb(var(--acc) / .18)}
+
+/* cursor glow: a soft light follows the pointer over cards */
+.glow{position:relative;isolation:isolate}
+.glow::after{content:"";position:absolute;inset:0;border-radius:inherit;pointer-events:none;opacity:0;transition:opacity .35s;
+  background:radial-gradient(320px circle at var(--mx,50%) var(--my,50%),rgb(var(--acc2) / .10),transparent 65%);z-index:-1}
+.glow:hover::after{opacity:1}
+
+/* sidebar: icons nudge on hover and bounce when you pick a page */
+.nav svg{transition:transform .35s var(--ease-spring),opacity .2s}
+.nav:hover svg{transform:translateX(2px) scale(1.08);opacity:1}
+.nav.on svg{animation:navHop .5s var(--ease-spring);opacity:1;color:var(--accent-2)}
+@keyframes navHop{30%{transform:translateY(-3px) scale(1.15)}}
+.nav .n{transition:transform .3s var(--ease-spring)}
+.nav .n.bump{animation:bump .5s var(--ease-spring)}
+@keyframes bump{40%{transform:scale(1.35)}}
+
+/* pages: a smoother entrance, then the page's parts arrive one after another */
+section.enter{animation:pageIn2 .45s var(--ease-out)}
+@keyframes pageIn2{from{opacity:0;transform:translateY(10px);filter:blur(4px)}}
+section.enter > :is(.card,.block,.inst,.banner,.results,.live,.settings,.home-grid,.inv,#instList){animation:partIn .55s var(--ease-out) both}
+section.enter > :nth-child(2){animation-delay:.04s} section.enter > :nth-child(3){animation-delay:.08s}
+section.enter > :nth-child(4){animation-delay:.12s} section.enter > :nth-child(5){animation-delay:.16s}
+section.enter > :nth-child(n+6){animation-delay:.2s}
+@keyframes partIn{from{opacity:0;transform:translateY(14px) scale(.985)}}
+
+/* choices and switches feel springy */
+.lopt{transition:border-color .2s,background .25s,transform .35s var(--ease-spring),box-shadow .3s}
+.lopt.on{box-shadow:0 0 0 3px rgb(var(--acc) / .16),var(--lift)}
+.lochip{transition:border-color .2s,background .2s,color .2s,transform .35s var(--ease-spring)}
+.lochip:hover{transform:translateY(-1px)}
+.lochip:active{transform:scale(.96)}
+.slot{transition:transform .35s var(--ease-spring),box-shadow .3s}
+.tag{transition:transform .3s var(--ease-spring)}
+.inst:hover .inst-ico{transform:rotate(-6deg) scale(1.06)}
+.inst-ico{transition:transform .45s var(--ease-spring)}
+
+/* modals drop in from slightly above with a soft spring; toasts slide up */
+.modal{animation:modalIn2 .45s var(--ease-spring)}
+@keyframes modalIn2{from{opacity:0;transform:translateY(-14px) scale(.96)}}
+.toast{animation:toastIn2 .5s var(--ease-spring)}
+@keyframes toastIn2{from{opacity:0;transform:translate(-50%,24px) scale(.9)}}
+
+/* success: a little check pop when something finishes */
+.done-pop{animation:donePop .6s var(--ease-spring)}
+@keyframes donePop{30%{transform:scale(1.06)}}
+
+:root[data-motion="less"] :is(section.enter,section.enter > *,.nav.on svg,.modal,.toast){animation-duration:.01s !important}
+:root[data-motion="less"] .glow::after{display:none}
 </style>
 </head>
 <body>
@@ -8560,18 +8654,18 @@ img.px{image-rendering:pixelated;image-rendering:crisp-edges}
         <div class="actions"><button class="btn quiet" id="libShare">Share</button><button class="btn" onclick="openImport()">Import from a launcher</button></div>
       </div>
 
-      <div class="banner warn hidden" id="nativeBanner" style="margin:0 0 24px;border-left-color:var(--accent)">
+      <div class="banner warn acc hidden" id="nativeBanner" style="margin:0 0 24px">
         <div class="grow"><b>Run ModHub as its own app</b><p id="nativeText">Right now ModHub borrows a window from Edge or Chrome. A one-time setup gives it its own window, so no browser is involved.</p></div>
         <button class="btn sm go" data-native-setup>Set up</button>
         <button class="btn sm quiet" id="nativeLater">Not now</button>
       </div>
-      <div class="banner warn hidden" id="shortcutBanner" style="margin:0 0 24px;border-left-color:var(--accent)">
+      <div class="banner warn acc hidden" id="shortcutBanner" style="margin:0 0 24px">
         <div class="grow"><b>Open ModHub like any other app</b><p id="shortcutText"></p></div>
         <button class="btn sm go" data-shortcut>Add shortcut</button>
         <button class="btn sm quiet" id="shortcutLater">Not now</button>
       </div>
 
-      <div class="banner warn hidden" id="linksBanner" style="margin:0 0 24px;border-left-color:var(--accent)">
+      <div class="banner warn acc hidden" id="linksBanner" style="margin:0 0 24px">
         <div class="grow"><b>Open pack links with ModHub?</b><p>So shared pack links and .modhub files open straight in ModHub. This sets ModHub as their app, just for your account. You can change it in Settings.</p></div>
         <button class="btn sm go" id="linksYes">Yes</button>
         <button class="btn sm quiet" id="linksNo">No thanks</button>
@@ -11944,6 +12038,33 @@ async function loadDev() {
   } catch (e) { if ($("#devNote")) $("#devNote").textContent = e.message; }
 }
 $("#devLeave").onclick = async () => { await api("/api/dev/leave"); S.dev_mode = false; renderDev(); toast("Left developer mode. Your developer code brings it back, with the same options."); };
+
+/* 4.6 refresh: cursor glow on cards, badge bumps */
+(function () {
+  const SEL = ".card,.inst,.dcard,.lopt,.live,.results";
+  let raf = 0, last = null;
+  document.addEventListener("pointermove", e => {
+    last = e;
+    if (raf) return;
+    raf = requestAnimationFrame(() => {
+      raf = 0;
+      const el = last.target.closest && last.target.closest(SEL);
+      if (!el) return;
+      if (!el.classList.contains("glow")) el.classList.add("glow");
+      const r = el.getBoundingClientRect();
+      el.style.setProperty("--mx", (last.clientX - r.left) + "px");
+      el.style.setProperty("--my", (last.clientY - r.top) + "px");
+    });
+  }, {passive: true});
+  const seen = new WeakMap();
+  new MutationObserver(list => list.forEach(m => {
+    const el = m.target.nodeType === 1 ? m.target : m.target.parentElement;
+    if (!el || !el.classList || !el.classList.contains("n")) return;
+    const v = el.textContent;
+    if (seen.has(el) && seen.get(el) !== v && v) { el.classList.remove("bump"); void el.offsetWidth; el.classList.add("bump"); }
+    seen.set(el, v);
+  })).observe(document.querySelector(".side") || document.body, {subtree: true, childList: true, characterData: true});
+})();
 </script>
 </body>
 </html>
