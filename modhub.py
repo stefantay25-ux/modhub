@@ -53,10 +53,13 @@ from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-APP_VERSION = "4.7.90"
+APP_VERSION = "4.7.1"
 FROZEN = bool(getattr(sys, "frozen", False))  # running inside ModHub.exe
 # What's new in each version of ModHub, newest first. Shown after an update, before one, and in Settings.
 APP_CHANGES = [
+    {"version": "4.7.1", "notes": [
+        "Installs are named after your loadout, so you don't have to type the name twice. You can still type your own under More options.",
+    ]},
     {"version": "4.7", "notes": [
         "Your packs are in the sidebar now. Each loadout gets its own little block picture, and one click switches to it.",
         "ModHub opens faster: it remembers the list of Minecraft versions instead of waiting for Modrinth every time.",
@@ -9689,11 +9692,15 @@ function renderLaunchers() {
 }
 $("#moreLaunchers").onclick = () => { showAllLaunchers = true; renderLaunchers(); };
 
+let inameOwn = false;
+$("#iname").addEventListener("input", () => { inameOwn = $("#iname").value.trim() !== "" && $("#iname").value.trim() !== $("#iname").placeholder; });
 function updateSteps() {
   const gv = getVersion();
   const l = S.launchers.find(x => x.id === launcher);
   const lo = (S.loadouts || []).find(l => l.id === S.active_loadout);
-  $("#iname").placeholder = (lo && lo.name !== "My mods" ? lo.name : "ModHub") + " " + (gv || "");
+  const autoName = ((lo && lo.name !== "My mods" ? lo.name : "ModHub") + " " + (gv || "")).trim();
+  $("#iname").placeholder = autoName;
+  if (!inameOwn) $("#iname").value = autoName;  // named after the loadout, unless you typed your own
   const what = S.favorites.length ? `Install ${countText(S.favorites).replace("resource pack", "pack")}` : "Install mods";
   $("#installBtn").textContent = l ? `${what} to ${l.id === "folder" ? "a folder" : l.name}` : what;
   $("#folderRow").classList.toggle("hidden", !(l && l.folder));
@@ -10203,6 +10210,7 @@ $("#spNew").onclick = () => { go("library"); openLoadout(null); };
 async function switchLoadout(id) {
   if (id === S.active_loadout) return;
   S = await api("/api/loadouts/switch", {id});
+  inameOwn = false;
   lastResults = []; $("#results").innerHTML = "";
   renderAll(); renderVersions(getVersion()); updateSteps();
   const lo = S.loadouts.find(l => l.id === id);
