@@ -53,10 +53,16 @@ from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-APP_VERSION = "4.3.99"
+APP_VERSION = "4.4"
 FROZEN = bool(getattr(sys, "frozen", False))  # running inside ModHub.exe
 # What's new in each version of ModHub, newest first. Shown after an update, before one, and in Settings.
 APP_CHANGES = [
+    {"version": "4.4", "notes": [
+        "ModHub no longer counts its users. It doesn't send anything about you or your computer anywhere.",
+        "ModHub now asks before setting itself up to open shared pack links and .modhub files. You can change your answer in Settings, App.",
+        "You can remove ModHub completely from Settings, App. It removes its shortcuts, link setup, app and data folder, and leaves your Minecraft instances and mods alone.",
+        "ModHub is now open source under the MIT licence.",
+    ]},
     {"version": "4.3", "notes": [
         "When an update check fails, ModHub now says why, instead of always blaming your internet.",
         "Tidier suggestion cards in Discover.",
@@ -2998,6 +3004,58 @@ def pop_watch():
 
 
 # =========================================================================== #
+# Removing ModHub from this computer
+# =========================================================================== #
+def uninstall_plan():
+    """Everything ModHub itself put on this computer. Minecraft instances and mods stay: they belong to your launchers."""
+    home = Path.home()
+    files, folders = [], [DATA_DIR]
+    system = platform.system()
+    if system == "Windows":
+        appdata = Path(os.environ.get("APPDATA") or home / "AppData" / "Roaming")
+        local = Path(os.environ.get("LOCALAPPDATA") or home / "AppData" / "Local")
+        for d in (home / "Desktop", home / "OneDrive" / "Desktop", appdata / "Microsoft" / "Windows" / "Start Menu" / "Programs"):
+            files.append(d / "ModHub.lnk")
+        folders.append(local / "Programs" / "ModHub")
+    elif system == "Darwin":
+        app = home / "Applications" / "ModHub.app"
+        if app.exists():
+            folders.append(app)
+    else:
+        apps = home / ".local" / "share" / "applications"
+        files += [apps / "modhub.desktop", apps / "modhub-links.desktop", home / "Desktop" / "modhub.desktop"]
+        folders.append(home / ".local" / "share" / "ModHub")
+    return [f for f in files if f.exists()], [d for d in folders if d.exists()]
+
+
+def uninstall_preview():
+    files, folders = uninstall_plan()
+    return {"files": [str(f) for f in files], "folders": [str(d) for d in folders], "data": str(DATA_DIR),
+            "links": platform.system() in ("Windows", "Linux")}
+
+
+def uninstall_now():
+    """Remove shortcuts and link setup now, then the app and its data folder a moment after ModHub closes."""
+    files, folders = uninstall_plan()
+    unregister_links()
+    for f in files:
+        try:
+            f.unlink()
+        except OSError:
+            pass
+    targets = [str(d) for d in folders]
+    if platform.system() == "Windows":
+        rm = " & ".join(f'rmdir /s /q "{t}"' for t in targets)
+        cmd = f"ping 127.0.0.1 -n 5 >nul & {rm} & ping 127.0.0.1 -n 4 >nul & {rm}"
+        subprocess.Popen(["cmd", "/c", cmd], close_fds=True, creationflags=0x08000000 | 0x00000008, cwd=str(Path.home()))
+    else:
+        quoted = " ".join("'" + t.replace("'", "'\\''") + "'" for t in targets)
+        subprocess.Popen(["sh", "-c", f"sleep 4; rm -rf {quoted}"], close_fds=True, start_new_session=True, cwd=str(Path.home()))
+    threading.Timer(1.5, shutdown).start()
+    return {"ok": True}
+
+
+# =========================================================================== #
 # 4.2.1: opening a pack without pasting a code - links, .modhub files, copied codes
 # =========================================================================== #
 PACK_PAGE = "https://modhub-mc.github.io/pack/"
@@ -3038,8 +3096,62 @@ def launch_command():
     return f'"{pyw if pyw.exists() else py}" "{Path(__file__).resolve()}" "%1"'
 
 
-def register_links():
-    """Let modhub:// links and .modhub files open ModHub. Only for this user; nothing system-wide."""
+def links_state():
+    """None until you're asked, then True or False. Only Windows and Linux need setting up."""
+    if platform.system() not in ("Windows", "Linux"):
+        return {"ask": False, "on": None}
+    with CFG_LOCK:
+        v = CFG.get("links")
+    return {"ask": v is None, "on": v}
+
+
+def set_links(on):
+    with CFG_LOCK:
+        CFG["links"] = bool(on)
+        save_config(CFG)
+    if on:
+        register_links(force=True)
+    else:
+        unregister_links()
+    return state()
+
+
+def unregister_links():
+    try:
+        if platform.system() == "Windows":
+            import winreg
+
+            def drop(path):
+                try:
+                    with winreg.OpenKey(winreg.HKEY_CURRENT_USER, "Software\\Classes\\" + path, 0, winreg.KEY_ALL_ACCESS) as k:
+                        while True:
+                            try:
+                                drop(path + "\\" + winreg.EnumKey(k, 0))
+                            except OSError:
+                                break
+                    winreg.DeleteKey(winreg.HKEY_CURRENT_USER, "Software\\Classes\\" + path)
+                except OSError:
+                    pass
+            drop("modhub")
+            drop("ModHub.Pack")
+            try:
+                with winreg.OpenKey(winreg.HKEY_CURRENT_USER, "Software\\Classes\\.modhub") as k:
+                    mine = winreg.QueryValueEx(k, "")[0] == "ModHub.Pack"
+                if mine:
+                    drop(".modhub")
+            except OSError:
+                pass
+        elif platform.system() == "Linux":
+            (Path.home() / ".local" / "share" / "applications" / "modhub-links.desktop").unlink(missing_ok=True)
+    except Exception:
+        traceback.print_exc()
+
+
+def register_links(force=False):
+    """Let modhub:// links and .modhub files open ModHub. Only for this user; nothing system-wide. Only after you say yes."""
+    with CFG_LOCK:
+        if not force and CFG.get("links") is not True:
+            return
     try:
         if platform.system() == "Windows":
             import winreg
@@ -3406,69 +3518,28 @@ def live_watch():
 
 
 # =========================================================================== #
-# 4.0: the live count (only if you say yes) and the developer's stats
+# The developer's stats (download totals from GitHub; ModHub doesn't count its users)
 # =========================================================================== #
-LIVE_URL = "https://abacus.jasoncameron.dev"
+LIVE_URL = "https://abacus.jasoncameron.dev"  # only the beta's opt-in Popular tally uses this
 LIVE_NS = "modhub-mc"
 LIVE_BUCKET = 300
-
-
-def live_loop():
-    sent, sent_periods = None, set()
-    time.sleep(20)
-    while True:
-        try:
-            b = int(time.time() // LIVE_BUCKET)
-            with CFG_LOCK:
-                ok = CFG.get("live_ping") is not False  # a simple tally; anyone who said no earlier stays out
-            if ok and LIVE_URL and b != sent:
-                req = urllib.request.Request(f"{LIVE_URL}/hit/{LIVE_NS}/live-{b}", headers={"User-Agent": USER_AGENT})
-                urllib.request.urlopen(req, timeout=15).read(200)
-                sent = b
-                for key, period in (("hour", 3600), ("day", 86400)):
-                    k = f"{key}-{int(time.time() // period)}"
-                    if k not in sent_periods:
-                        req = urllib.request.Request(f"{LIVE_URL}/hit/{LIVE_NS}/{k}", headers={"User-Agent": USER_AGENT})
-                        urllib.request.urlopen(req, timeout=15).read(200)
-                        sent_periods.add(k)
-        except Exception:
-            pass
-        time.sleep(60)
 
 
 def dev_stats():
     with CFG_LOCK:
         if not dev_on("stats"):
             raise UserError("That developer option is off.")
-    from concurrent.futures import ThreadPoolExecutor
-    now = int(time.time() // LIVE_BUCKET)
-
-    def get(b):
-        try:
-            req = urllib.request.Request(f"{LIVE_URL}/get/{LIVE_NS}/live-{b}", headers={"User-Agent": USER_AGENT})
-            return json.loads(urllib.request.urlopen(req, timeout=10).read(500)).get("value", 0)
-        except urllib.error.HTTPError as e:
-            return 0 if e.code == 404 else None
-        except Exception:
-            return None
-    with ThreadPoolExecutor(max_workers=6) as pool:
-        hist = list(pool.map(get, [now - i for i in range(12, -1, -1)]))  # the last hour, 5 minutes at a time
     downloads, latest = None, None
-    try:
-        rels = _gh_read(f"repos/{REPO}/releases?per_page=100") or []
-        downloads = sum(a.get("download_count", 0) for r in rels for a in r.get("assets", []))
-        latest = {"tag": rels[0].get("tag_name"), "downloads": sum(a.get("download_count", 0) for a in rels[0].get("assets", []))} if rels else None
-    except Exception:
-        pass
-    live = max([h for h in hist[-2:] if h is not None] or [0])
-    return {"live": live, "history": hist, "downloads": downloads, "latest": latest, "reachable": any(h is not None for h in hist),
-            "at": now_iso()}
+    rels = _gh_read(f"repos/{REPO}/releases?per_page=100") or []
+    downloads = sum(a.get("download_count", 0) for r in rels for a in r.get("assets", []))
+    latest = {"tag": rels[0].get("tag_name"), "downloads": sum(a.get("download_count", 0) for a in rels[0].get("assets", []))} if rels else None
+    return {"downloads": downloads, "latest": latest, "releases": len(rels), "at": now_iso()}
 
 
 # =========================================================================== #
 # Developer options (only after the developer code, each one switchable)
 # =========================================================================== #
-DEV_FEATURES = {"stats": True, "downloads": True, "history": True, "beta": False, "versions": True,
+DEV_FEATURES = {"stats": True, "downloads": True, "beta": False, "versions": True,
                 "previews": True, "announce": True, "debug": True}
 REPO = "stefantay25-ux/modhub"
 NOTICE_URL = f"https://raw.githubusercontent.com/{REPO}/main/notice.json"
@@ -3532,24 +3603,6 @@ def _abacus(key):
         return 0 if e.code == 404 else None
     except Exception:
         return None
-
-
-def dev_history(view):
-    _need_dev("history")
-    from concurrent.futures import ThreadPoolExecutor
-    now = time.time()
-    if view == "week":
-        keys = [f"day-{int(now // 86400) - i}" for i in range(6, -1, -1)]
-        labels = [datetime.fromtimestamp((int(now // 86400) - i) * 86400, timezone.utc).strftime("%a") for i in range(6, -1, -1)]
-    elif view == "day":
-        keys = [f"hour-{int(now // 3600) - i}" for i in range(23, -1, -1)]
-        labels = [datetime.fromtimestamp((int(now // 3600) - i) * 3600).strftime("%H:00") for i in range(23, -1, -1)]
-    else:
-        keys = [f"live-{int(now // LIVE_BUCKET) - i}" for i in range(12, -1, -1)]
-        labels = [datetime.fromtimestamp((int(now // LIVE_BUCKET) - i) * LIVE_BUCKET).strftime("%H:%M") for i in range(12, -1, -1)]
-    with ThreadPoolExecutor(max_workers=4) as pool:
-        values = list(pool.map(_abacus, keys))
-    return {"view": view, "values": values, "labels": labels, "reachable": any(v is not None for v in values)}
 
 
 def dev_downloads():
@@ -5363,10 +5416,10 @@ def state():
             "installs": _openable_installs(cfg.get("installs", [])), "caught_up": cfg.get("caught_up", []),
             "watching": len(cfg.get("watch") or {}), "crashes": cfg.get("crashes", []),
             "watch_list": sorted([{**w, "wk": k} for k, w in (cfg.get("watch") or {}).items()], key=lambda w: w.get("since", ""), reverse=True),
-            "live_packs": live_view(cfg), "live_enabled": bool(live_url()), "clip_detect": cfg.get("clip_detect", True), "pop_share": cfg.get("pop_share", True), "features": sorted(FEATURES),
+            "live_packs": live_view(cfg), "live_enabled": bool(live_url()), "clip_detect": cfg.get("clip_detect", True), "pop_share": cfg.get("pop_share", True), "features": sorted(FEATURES), "links": links_state(),
             "update_source": current_update_source(cfg), "update_auto": cfg.get("update_auto", True),
             "update_last_check": cfg.get("update_last_check"), "just_updated": cfg.get("just_updated"),
-            "mod_updates": cfg.get("mod_updates"), "live_ping": cfg.get("live_ping"), "dev_mode": bool(cfg.get("dev_mode")), "dev_features": dev_features(cfg) if cfg.get("dev_mode") else {}, "notice": current_notice(cfg), "dev_has_token": bool(cfg.get("dev_github_token")), "pinned": PIN_FILE.exists(), "theme": theme_of(cfg), "secrets": [x for x in cfg.get("secrets", []) if x in SECRETS], "frozen": FROZEN, "os": platform.system(), "app_switch": app_switch_state(),
+            "mod_updates": cfg.get("mod_updates"), "dev_mode": bool(cfg.get("dev_mode")), "dev_features": dev_features(cfg) if cfg.get("dev_mode") else {}, "notice": current_notice(cfg), "dev_has_token": bool(cfg.get("dev_github_token")), "pinned": PIN_FILE.exists(), "theme": theme_of(cfg), "secrets": [x for x in cfg.get("secrets", []) if x in SECRETS], "frozen": FROZEN, "os": platform.system(), "app_switch": app_switch_state(),
             "native_prompt_dismissed": bool(cfg.get("native_prompt_dismissed")), **{k: v for k, v in versions_view().items() if k != "versions"}}
 
 
@@ -5607,6 +5660,14 @@ def api(path, body):
             CFG["pop_share"] = bool(body.get("on"))
             save_config(CFG)
         return state()
+    if path == "/api/links":
+        return set_links(bool(body.get("on")))
+    if path == "/api/uninstall/preview":
+        return uninstall_preview()
+    if path == "/api/uninstall":
+        if body.get("confirm") != "remove":
+            raise UserError("Confirm first.")
+        return uninstall_now()
     if path == "/api/share/pending":
         return pending_pack(bool(body.get("clipboard")))
     if path == "/api/share/incoming":
@@ -5643,11 +5704,6 @@ def api(path, body):
                 lo.pop("live", None)
                 save_config(CFG)
         return state()
-    if path == "/api/live":
-        with CFG_LOCK:
-            CFG["live_ping"] = bool(body.get("on"))
-            save_config(CFG)
-        return {"live_ping": CFG["live_ping"]}
     if path == "/api/dev/stats":
         return dev_stats()
     if path == "/api/dev/leave":
@@ -5670,8 +5726,6 @@ def api(path, body):
         if "beta" in (body.get("set") or {}):
             UPDATE_WAKE.set()  # look at the right channel straight away
         return {"dev_features": f}
-    if path == "/api/dev/history":
-        return dev_history(body.get("view") if body.get("view") in ("hour", "day", "week") else "hour")
     if path == "/api/dev/downloads":
         return dev_downloads()
     if path == "/api/dev/versions":
@@ -6803,7 +6857,6 @@ def main():
     threading.Thread(target=crash_watch, daemon=True).start()
     threading.Thread(target=precheck_watch, daemon=True).start()
     threading.Thread(target=mod_updates_watch, daemon=True).start()
-    threading.Thread(target=live_loop, daemon=True).start()
     threading.Thread(target=notice_watch, daemon=True).start()
     threading.Thread(target=live_watch, daemon=True).start()
     if "tm" in FEATURES:
@@ -8060,6 +8113,10 @@ img.px{image-rendering:pixelated;image-rendering:crisp-edges}
 .slot{will-change:auto;transform-style:flat}
 .slot img,.slot .letter{filter:none;transform:none}
 .cell:not(.ghost):hover .slot img,.cell:not(.ghost):hover .slot .letter{transform:scale(1.07)}
+
+.uninst{margin-top:6px}.uninst summary{cursor:pointer;color:var(--muted);font-size:13.5px}.uninst summary:hover{color:var(--text)}
+.uninst .btn.danger{background:var(--missing);color:#fff;border-color:transparent}
+.uninst-list ul{margin:4px 0 8px;padding-left:20px;font-size:12.5px}.uninst-list code{word-break:break-all}
 </style>
 </head>
 <body>
@@ -8147,6 +8204,12 @@ img.px{image-rendering:pixelated;image-rendering:crisp-edges}
         <div class="grow"><b>Open ModHub like any other app</b><p id="shortcutText"></p></div>
         <button class="btn sm go" data-shortcut>Add shortcut</button>
         <button class="btn sm quiet" id="shortcutLater">Not now</button>
+      </div>
+
+      <div class="banner warn hidden" id="linksBanner" style="margin:0 0 24px;border-left-color:var(--accent)">
+        <div class="grow"><b>Open pack links with ModHub?</b><p>So shared pack links and .modhub files open straight in ModHub. This sets ModHub as their app, just for your account. You can change it in Settings.</p></div>
+        <button class="btn sm go" id="linksYes">Yes</button>
+        <button class="btn sm quiet" id="linksNo">No thanks</button>
       </div>
 
       <div id="starter" class="hidden" style="margin-bottom:26px"></div>
@@ -8365,6 +8428,11 @@ img.px{image-rendering:pixelated;image-rendering:crisp-edges}
           <div id="windowActions"></div>
           <p class="help" style="margin:0" id="shortcutHelp"></p>
           <div><button class="btn" data-shortcut>Add shortcut</button></div>
+          <label class="check hidden" id="linksSet"><input type="checkbox" id="linksSetBox"> Open shared pack links and .modhub files with ModHub</label>
+          <details class="uninst"><summary>Remove ModHub from this computer</summary>
+            <div id="uninstBody"><p class="help">Removes ModHub's shortcuts, its link setup, the installed app and its data folder (your library, settings and backups). <b>Your Minecraft instances and mods stay</b>, because they belong to your launchers.</p>
+            <button class="btn danger" id="uninstGo">Remove ModHub</button></div>
+          </details>
         </section>
         <details class="card adv">
           <summary class="card-h"><span class="card-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg></span><div><h3>Launcher folders</h3><p>ModHub finds these on its own. Change them only if you moved a launcher.</p></div></summary>
@@ -9613,6 +9681,32 @@ function crispIcon(img) {
   img.classList.toggle("px", img.naturalWidth <= 128 && shown > img.naturalWidth * 1.15);
 }
 document.addEventListener("load", e => crispIcon(e.target), true);
+
+/* ---------- links: only with permission; removing ModHub ---------- */
+function renderLinks() {
+  const l = S.links || {};
+  $("#linksBanner").classList.toggle("hidden", !l.ask);
+  $("#linksSet").classList.toggle("hidden", l.on === null || l.on === undefined);
+  $("#linksSetBox").checked = !!l.on;
+}
+const setLinks = async on => { try { S = await api("/api/links", {on}); renderLinks(); toast(on ? "Pack links now open in ModHub" : "Pack links won't open ModHub"); } catch (e) { toast(e.message); } };
+$("#linksYes").onclick = () => setLinks(true);
+$("#linksNo").onclick = () => setLinks(false);
+$("#linksSetBox").onchange = e => setLinks(e.target.checked);
+$("#uninstGo").onclick = async () => {
+  const b = $("#uninstGo");
+  if (!b.dataset.sure) {
+    try {
+      const p = await api("/api/uninstall/preview");
+      const list = [...p.files, ...p.folders].map(x => `<li><code>${esc(x)}</code></li>`).join("");
+      $("#uninstBody").insertAdjacentHTML("beforeend", `<div class="uninst-list"><p class="help">This removes:</p><ul>${list}${p.links ? "<li>The link setup for modhub:// and .modhub</li>" : ""}</ul><p class="help">Then ModHub closes. If you downloaded ModHub.exe yourself, delete that file too.</p></div>`);
+    } catch (e) { return toast(e.message); }
+    b.dataset.sure = "1"; b.textContent = "Yes, remove ModHub"; return;
+  }
+  b.disabled = true; b.innerHTML = `<span class="spin"></span> Removing`;
+  try { await api("/api/uninstall", {confirm: "remove"}); api = () => new Promise(() => {}); const top = setTimeout(() => {}, 0); for (let i = 0; i <= top; i++) { clearInterval(i); clearTimeout(i); } document.body.innerHTML = `<div style="display:grid;place-items:center;height:100vh;font:600 18px var(--body);color:var(--text)">ModHub has been removed. You can close this window.</div>`; }
+  catch (e) { toast(e.message); b.disabled = false; b.textContent = "Yes, remove ModHub"; }
+};
 /* ---------- 4.3 beta: instance tools (why is this here, time machine), storage, popular ---------- */
 const TOOLS = {id: null, tab: "mods", mods: null, modQ: "", open: null};
 function openTools(id, tab) {
@@ -10322,6 +10416,7 @@ function shortcutWhere() {
   return {Windows: "your desktop and Start menu", Darwin: "your Applications folder, so it shows up in Launchpad and Spotlight"}[S.platform] || "your app menu and desktop";
 }
 function renderAppBits() {
+  renderLinks();
   $("#shortcutText").textContent = `Add ModHub to ${shortcutWhere()}, so it opens in its own window without running the script.`;
   $("#shortcutHelp").textContent = `Adds ModHub to ${shortcutWhere()}. If you move ${S.frozen ? (/Mac/.test(navigator.userAgent) ? "ModHub" : "ModHub.exe") : "modhub.py"}, add the shortcut again.`;
   $("#shortcutBanner").classList.toggle("hidden", !!S.shortcut_done || !S.favorites.length);
@@ -11302,7 +11397,6 @@ function renderNotice(n, preview) {
 /* ---------- developer options ---------- */
 const DEV_ICONS = {
   stats: '<path d="M4 19V10M10 19V5M16 19v-8M22 19H2"/>',
-  history: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
   downloads: '<path d="M12 3v12m0 0l-5-5m5 5l5-5M4 20h16"/>',
   beta: '<path d="M9 3h6M10 3v6L4.5 18a2 2 0 0 0 1.7 3h11.6a2 2 0 0 0 1.7-3L14 9V3"/><path d="M7 14h10"/>',
   versions: '<path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5M12 8v4l3 2"/>',
@@ -11310,8 +11404,7 @@ const DEV_ICONS = {
   announce: '<path d="M3 11v2a1 1 0 0 0 1 1h2l5 4V6L6 10H4a1 1 0 0 0-1 1z"/><path d="M15.5 8.5a5 5 0 0 1 0 7M18.5 6a9 9 0 0 1 0 12"/>',
   debug: '<path d="M8 9l-4 3 4 3M16 9l4 3-4 3M13.5 6l-3 12"/>'};
 const DEV_INFO = {
-  stats: ["Live stats", "Now and downloads", "See how many people are using ModHub right now, plus total downloads."],
-  history: ["Longer history", "Day and week views", "Adds Day and Week views to the live count, so you can spot busy times."],
+  stats: ["Download stats", "Totals from GitHub", "Total downloads across every release, and for the newest one."],
   downloads: ["Downloads", "By platform", "A table of Windows, Mac and Linux downloads for each version."],
   beta: ["Beta channel", "Test versions first", "Your copy gets test versions from the beta branch before everyone else."],
   versions: ["Version picker", "Any past version", "Install any earlier version of ModHub, then go back to normal updates when you're done."],
@@ -11320,7 +11413,7 @@ const DEV_INFO = {
   debug: ["Debug tools", "Log, settings, caches", "Show the log and settings file, clear caches and replay first-run screens."]};
 const DEV_LABELS = Object.fromEntries(Object.entries(DEV_INFO).map(([k, v]) => [k, v[0]]));
 const devSvg = k => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${DEV_ICONS[k]}</svg>`;
-let devTimer = null, devView = "hour";
+let devTimer = null;
 function renderDev() {
   const card = $("#devCard"); if (!card || !S) return;
   card.classList.toggle("hidden", !S.dev_mode);
@@ -11338,9 +11431,7 @@ function renderDev() {
   const sec = (k, title, inner) => f[k] ? `<div class="dev-sec" id="dev-${k}"><h4><span class="si">${devSvg(k)}</span>${title}</h4>${inner}</div>` : "";
   const versions = (S.changelog || []).map(e => e.version);
   $("#devBody").innerHTML =
-    sec("stats", `Live${f.history ? `<div class="seg" role="tablist"><button data-dv="hour" class="${devView === "hour" ? "on" : ""}">Hour</button><button data-dv="day" class="${devView === "day" ? "on" : ""}">Day</button><button data-dv="week" class="${devView === "week" ? "on" : ""}">Week</button></div>` : ""}`,
-      `<div class="dev-stats"><div><span class="dev-n" id="devLive">-</span><span class="dev-l">using ModHub right now</span></div><div><span class="dev-n" id="devDl">-</span><span class="dev-l">downloads, all versions</span></div><div><span class="dev-n" id="devLatest">-</span><span class="dev-l" id="devLatestL">downloads of the newest version</span></div></div>
-       <div class="dev-spark" id="devSpark"></div><div class="dev-labels" id="devLabels"></div><p class="help" id="devNote"></p>`)
+    sec("stats", "Downloads", `<div class="dev-stats"><div><span class="dev-n" id="devDl">-</span><span class="dev-l">downloads, all versions</span></div><div><span class="dev-n" id="devLatest">-</span><span class="dev-l" id="devLatestL">downloads of the newest version</span></div></div><p class="help" id="devNote"></p>`)
     + sec("downloads", "Downloads by platform", `<div id="devDls"><p class="help"><span class="spin"></span> Loading...</p></div>`)
     + sec("beta", "Beta channel", `<p class="help">Your copy checks the <b>beta</b> branch on GitHub for test versions, so you get them before anyone else. ${S.update_last_check ? `Last check: ${esc(S.update_last_check.status === "error" ? "didn't work (" + S.update_last_check.message + ")" : S.update_last_check.status === "downloaded" ? "downloaded " + S.update_last_check.version : "up to date")}.` : ""}</p><div class="dev-row"><button class="btn" id="devBetaCheck">Check the beta branch now</button></div>`)
     + sec("versions", "Version picker", `<p class="help">Install any version of ModHub. ModHub restarts on it.${S.pinned ? " <b>You're on a version you picked</b>, so the ModHub app won't swap it for its own." : ""}</p><div class="dev-row"><select id="devVerSel"><option>Loading...</option></select><button class="btn go" id="devVerGo">Install</button>${S.pinned ? `<button class="btn quiet" id="devUnpin">Back to normal updates</button>` : ""}</div><p class="help" id="devVerNote"></p>`)
@@ -11357,7 +11448,6 @@ function renderDev() {
 function wireDev() {
   const f = S.dev_features || {};
   if (f.stats) { loadDev(); devTimer = setInterval(() => { if (!$("#tab-settings").classList.contains("hidden")) loadDev(); }, 60000); }
-  $$("[data-dv]").forEach(b => b.onclick = () => { devView = b.dataset.dv; $$("[data-dv]").forEach(x => x.classList.toggle("on", x === b)); loadDev(); });
   if (f.downloads) api("/api/dev/downloads").then(d => {
     const n = x => Number(x).toLocaleString();
     $("#devDls").innerHTML = `<table class="dev-table"><tr><th>Version</th><th>Windows</th><th>Mac</th><th>Linux</th><th>Total</th></tr>`
@@ -11405,22 +11495,14 @@ function wireDev() {
 }
 function confirmDanger(msg) { return window.confirm(msg); }
 async function loadDev() {
-  const f = S.dev_features || {}, num = n => n == null ? "-" : Number(n).toLocaleString();
+  const num = n => n == null ? "-" : Number(n).toLocaleString();
+  if (!$("#devDl")) return;
   try {
     const d = await api("/api/dev/stats");
-    $("#devLive").textContent = d.reachable ? num(d.live) : "-";
     $("#devDl").textContent = num(d.downloads);
     $("#devLatest").textContent = d.latest ? num(d.latest.downloads) : "-";
     $("#devLatestL").textContent = d.latest ? `downloads of ${d.latest.tag}` : "downloads of the newest version";
-    let vals = d.history, labels = [], note = "The last hour, 5 minutes at a time.";
-    if (f.history && devView !== "hour") {
-      const h = await api("/api/dev/history", {view: devView}); vals = h.values; labels = h.labels;
-      note = devView === "day" ? "The last 24 hours. Each bar counts the copies open during that hour." : "The last 7 days. Each bar counts the copies open that day.";
-    }
-    const max = Math.max(1, ...vals.filter(x => x != null));
-    $("#devSpark").innerHTML = vals.map((x, i) => x == null ? `<i class="gap" style="height:4px"></i>` : `<i style="height:${Math.max(4, x / max * 64)}px" title="${labels[i] ? esc(labels[i]) + ": " : ""}${x}"></i>`).join("");
-    $("#devLabels").innerHTML = labels.length ? `<span>${esc(labels[0])}</span><span>${esc(labels[labels.length - 1])}</span>` : "";
-    $("#devNote").textContent = d.reachable ? `${note} Updated ${timeAgo(d.at)}.` : "Couldn't reach the live counter right now.";
+    $("#devNote").textContent = `From GitHub's download counts, across ${d.releases} releases. Updated ${timeAgo(d.at)}.`;
   } catch (e) { if ($("#devNote")) $("#devNote").textContent = e.message; }
 }
 $("#devLeave").onclick = async () => { await api("/api/dev/leave"); S.dev_mode = false; renderDev(); toast("Left developer mode. Your developer code brings it back, with the same options."); };

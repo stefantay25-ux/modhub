@@ -27,7 +27,9 @@ body = "\n".join(f"- {n}" for n in notes) or "- Improvements and fixes."
     "**System Settings > Privacy & Security**, scroll down and click **Open Anyway**.\n\n"
     "**Linux:** download **ModHub-linux.tar.gz**, extract it, and run **ModHub** (double-click it, or `./ModHub` in a terminal). "
     "It opens in a Chrome or Chromium window if you have one, otherwise in your browser. Choose **Add shortcut** in ModHub to put it in your app menu.\n\n"
-    "You only need to do that once. ModHub keeps itself up to date after that.\n",
+    "You only need to do that once. ModHub keeps itself up to date after that.\n\n"
+    "[Code signing policy](https://modhub-mc.github.io/code-signing/) · [Privacy](https://modhub-mc.github.io/privacy/) · "
+    "Open source under the [MIT licence](https://github.com/stefantay25-ux/modhub/blob/main/LICENSE).\n",
     "utf-8")
 
 # Windows file details (Properties > Details): name, description, publisher and version.
