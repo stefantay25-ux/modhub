@@ -53,10 +53,15 @@ from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-APP_VERSION = "4.4.2"
+APP_VERSION = "4.5"
 FROZEN = bool(getattr(sys, "frozen", False))  # running inside ModHub.exe
 # What's new in each version of ModHub, newest first. Shown after an update, before one, and in Settings.
 APP_CHANGES = [
+    {"version": "4.5", "notes": [
+        "Sync your keybinds and mod settings. On the Instances page, choose Sync settings, pick the instance that's set up the way you like, and copy its keys and mod settings to your other instances in one click.",
+        "Turn on Keep them in sync and, whenever you change a key or a mod setting in one instance, ModHub copies it to the others after you quit the game.",
+        "Only keybinds and mod settings are copied. Your video settings, worlds and everything else stay as they are, and ModHub keeps a copy of each original settings file.",
+    ]},
     {"version": "4.4", "notes": [
         "ModHub no longer counts its users. It doesn't send anything about you or your computer anywhere.",
         "ModHub now asks before setting itself up to open shared pack links and .modhub files. You can change your answer in Settings, App.",
@@ -3004,6 +3009,218 @@ def pop_watch():
 
 
 # =========================================================================== #
+# 4.5: keybinds and mod settings that follow you - copy them between instances, and keep them in sync
+# =========================================================================== #
+KEYSYNC_SECONDS = 30
+KEYSYNC_FIRST = 45
+KEYSYNC_LOCK = threading.Lock()
+
+
+def _key_lines(opts):
+    """{"key_key.jump": "key.keyboard.space", ...} from an options.txt. Only keybinds, nothing else."""
+    out = {}
+    try:
+        for line in opts.read_text("utf-8", "replace").splitlines():
+            if line.startswith("key_") and ":" in line:
+                name, _, val = line.partition(":")
+                out[name] = val
+    except OSError:
+        pass
+    return out
+
+
+CONFIG_MAX = 2_000_000  # bigger files in config/ are caches, not settings
+
+
+def _config_files(game):
+    """{"sodium-options.json": sha1, "iris.properties": sha1, ...} for the mod settings in config/."""
+    root = game / "config"
+    out = {}
+    if root.is_dir():
+        for f in root.rglob("*"):
+            try:
+                if f.is_file() and not f.is_symlink() and f.stat().st_size <= CONFIG_MAX and not f.name.endswith((".tmp", ".lock", ".bak")):
+                    out[f.relative_to(root).as_posix()] = _sha1_file(f)
+            except OSError:
+                pass
+    return out
+
+
+def _copy_configs(src_game, dst_game):
+    """Copy mod settings across, file by file. Adds and updates, never deletes."""
+    src, dst = src_game / "config", dst_game / "config"
+    have = _config_files(dst_game)
+    n = 0
+    for rel, sha in _config_files(src_game).items():
+        if have.get(rel) == sha:
+            continue
+        target = dst / rel
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(src / rel, target)
+        n += 1
+    return n
+
+
+def _keys_hash(keys):
+    return hashlib.sha1(json.dumps(keys, sort_keys=True).encode()).hexdigest()[:16] if keys else ""
+
+
+def keysync_places():
+    """Every game folder ModHub knows: your instances, plus the Minecraft Launcher's own .minecraft."""
+    with CFG_LOCK:
+        recs = [dict(r) for r in CFG.get("installs", []) if not r.get("export") and r.get("path")]
+        cfg = json.loads(json.dumps(CFG))
+    places, seen = [], set()
+    mc = launcher_path(cfg, "official")
+    if mc and Path(mc).is_dir():
+        places.append({"id": "official", "name": "Minecraft Launcher", "sub": "The game's own .minecraft folder", "dir": Path(mc)})
+        seen.add(str(Path(mc).resolve()))
+    for r in recs:
+        game = Path(r["path"]).parent
+        if not game.is_dir() or str(game.resolve()) in seen:
+            continue
+        seen.add(str(game.resolve()))
+        places.append({"id": r["id"], "name": r["name"], "sub": f"Minecraft {r['version']}, {(LAUNCHERS.get(r.get('launcher')) or {}).get('name', '')}".rstrip(", "), "dir": game})
+    return places
+
+
+def keysync_view():
+    with CFG_LOCK:
+        ks = dict(CFG.get("keysync") or {})
+    out = []
+    for pl in keysync_places():
+        opts = pl["dir"] / "options.txt"
+        keys = _key_lines(opts)
+        cfg_dir = pl["dir"] / "config"
+        out.append({"id": pl["id"], "name": pl["name"], "sub": pl["sub"], "keys": len(keys), "played": opts.exists(),
+                    "configs": sum(1 for f in cfg_dir.rglob("*") if f.is_file()) if cfg_dir.is_dir() else 0,
+                    "member": pl["id"] in (ks.get("members") or [])})
+    what = ks.get("what") or {"keys": True, "configs": True}
+    return {"places": out, "auto": bool(ks.get("auto")), "what": what, "running": minecraft_running(), "last": ks.get("last")}
+
+
+def _sync_state(pl, what):
+    """A fingerprint of what's being synced in one place, to spot changes."""
+    parts = []
+    if what.get("keys"):
+        parts.append(_keys_hash(_key_lines(pl["dir"] / "options.txt")))
+    if what.get("configs"):
+        parts.append(_keys_hash(_config_files(pl["dir"])))
+    return "|".join(parts) if any(parts) else ""
+
+
+def _write_keys(opts, keys):
+    """Put these keybinds into an options.txt, leaving every other setting alone."""
+    lines = opts.read_text("utf-8", "replace").splitlines() if opts.exists() else []
+    backup = opts.with_name("options.txt.before-modhub")
+    if opts.exists() and not backup.exists():
+        shutil.copy2(opts, backup)
+    done, out = set(), []
+    for line in lines:
+        if line.startswith("key_") and ":" in line:
+            name = line.split(":", 1)[0]
+            if name in keys:
+                line = f"{name}:{keys[name]}"
+                done.add(name)
+        out.append(line)
+    out += [f"{n}:{v}" for n, v in keys.items() if n not in done]
+    opts.parent.mkdir(parents=True, exist_ok=True)
+    tmp = opts.with_name("options.txt.modhub-tmp")
+    tmp.write_text("\n".join(out) + "\n", "utf-8")
+    os.replace(tmp, opts)
+
+
+def keysync_copy(source, targets, reason="manual", what=None):
+    if minecraft_running():
+        raise UserError("Close Minecraft first: it rewrites its settings when it quits, which would undo this.")
+    with CFG_LOCK:
+        what = what or (CFG.get("keysync") or {}).get("what") or {"keys": True, "configs": True}
+    if not what.get("keys") and not what.get("configs"):
+        raise UserError("Choose keybinds, mod settings, or both.")
+    places = {pl["id"]: pl for pl in keysync_places()}
+    if source not in places:
+        raise UserError("Pick where your keybinds and settings are set up.")
+    src = places[source]
+    keys = _key_lines(src["dir"] / "options.txt") if what.get("keys") else {}
+    has_cfg = what.get("configs") and bool(_config_files(src["dir"]))
+    if not keys and not has_cfg:
+        raise UserError(f"{src['name']} has nothing to copy yet. Play it once, then try again.")
+    copied, files = [], 0
+    with KEYSYNC_LOCK:
+        for t in targets:
+            if t == source or t not in places:
+                continue
+            if keys:
+                _write_keys(places[t]["dir"] / "options.txt", keys)
+            if has_cfg:
+                files += _copy_configs(src["dir"], places[t]["dir"])
+            copied.append(places[t]["name"])
+        with CFG_LOCK:
+            ks = CFG.setdefault("keysync", {})
+            ks["hashes"] = {pid: _sync_state(pl, what) for pid, pl in places.items()}
+            ks["last"] = {"from": src["name"], "to": copied, "at": now_iso(), "reason": reason, "keys": bool(keys), "files": files}
+            save_config(CFG)
+    return {"copied": copied, "from": src["name"], "keys": len(keys), "files": files, **keysync_view()}
+
+
+def keysync_set(auto, members, what=None):
+    places = {pl["id"]: pl for pl in keysync_places()}
+    with CFG_LOCK:
+        ks = CFG.setdefault("keysync", {})
+        ks["auto"] = bool(auto)
+        ks["members"] = [m for m in members if m in places]
+        if isinstance(what, dict):
+            ks["what"] = {"keys": bool(what.get("keys")), "configs": bool(what.get("configs"))}
+        w = ks.get("what") or {"keys": True, "configs": True}
+        ks["hashes"] = {pid: _sync_state(pl, w) for pid, pl in places.items()}  # start from how things are now
+        save_config(CFG)
+    return keysync_view()
+
+
+def keysync_once():
+    """If you changed keys or mod settings in one synced place since last time, copy them to the others. Newest change wins."""
+    with CFG_LOCK:
+        ks = dict(CFG.get("keysync") or {})
+    members = ks.get("members") or []
+    if not ks.get("auto") or len(members) < 2 or minecraft_running():
+        return None
+    what = ks.get("what") or {"keys": True, "configs": True}
+    places = {pl["id"]: pl for pl in keysync_places() if pl["id"] in members}
+    old = ks.get("hashes") or {}
+    changed = []
+    for pid, pl in places.items():
+        h = _sync_state(pl, what)
+        if h and h != old.get(pid):
+            opts, cfg = pl["dir"] / "options.txt", pl["dir"] / "config"
+            stamps = [opts.stat().st_mtime if opts.exists() else 0]
+            if cfg.is_dir():
+                stamps += [f.stat().st_mtime for f in cfg.rglob("*") if f.is_file()]
+            newest = max(stamps)
+            changed.append((newest, pid))
+    if not changed:
+        return None
+    if not old:  # first look: remember how things are, change nothing
+        with CFG_LOCK:
+            CFG.setdefault("keysync", {})["hashes"] = {pid: _sync_state(pl, what) for pid, pl in places.items()}
+            save_config(CFG)
+        return None
+    src = max(changed)[1]
+    r = keysync_copy(src, [p for p in places if p != src], reason="auto", what=what)
+    print(f"Settings from {r['from']} copied to {', '.join(r['copied'])}")
+    return r
+
+
+def keysync_watch():
+    time.sleep(KEYSYNC_FIRST)
+    while True:
+        try:
+            keysync_once()
+        except Exception:
+            traceback.print_exc()
+        time.sleep(KEYSYNC_SECONDS)
+
+
+# =========================================================================== #
 # Removing ModHub from this computer
 # =========================================================================== #
 def _app_copy_here():
@@ -5702,6 +5919,13 @@ def api(path, body):
             CFG["pop_share"] = bool(body.get("on"))
             save_config(CFG)
         return state()
+    if path == "/api/keysync":
+        return keysync_view()
+    if path == "/api/keysync/copy":
+        w = body.get("what") if isinstance(body.get("what"), dict) else None
+        return keysync_copy(str(body.get("source") or ""), [str(x) for x in body.get("targets") or []], what=w and {"keys": bool(w.get("keys")), "configs": bool(w.get("configs"))})
+    if path == "/api/keysync/set":
+        return keysync_set(body.get("auto"), [str(x) for x in body.get("members") or []], body.get("what"))
     if path == "/api/links":
         return set_links(bool(body.get("on")))
     if path == "/api/uninstall/preview":
@@ -6902,6 +7126,7 @@ def main():
     threading.Thread(target=mod_updates_watch, daemon=True).start()
     threading.Thread(target=notice_watch, daemon=True).start()
     threading.Thread(target=live_watch, daemon=True).start()
+    threading.Thread(target=keysync_watch, daemon=True).start()
     if "tm" in FEATURES:
         threading.Thread(target=tm_watch, daemon=True).start()
     if "popular" in FEATURES:
@@ -8161,6 +8386,19 @@ img.px{image-rendering:pixelated;image-rendering:crisp-edges}
 .uninst-card .btn.danger{background:var(--missing);color:#fff;border-color:transparent}.uninst-card .btn.danger:hover{filter:brightness(1.1)}
 .uninst-card{border-color:rgba(255,90,95,.25)}.uninst-card .card-ico{color:var(--missing)}
 .uninst-list ul{margin:4px 0 8px;padding-left:20px;font-size:12.5px}.uninst-list code{word-break:break-all}
+
+/* sync settings */
+.sync-modal{width:min(780px,100%)}
+.sync-what{display:flex;gap:22px;margin:14px 0 6px}
+.sync-cols{display:grid;grid-template-columns:1fr 1fr;gap:18px;margin:10px 0 14px}
+.sync-cols h4{margin:0 0 8px;font-size:13px;color:var(--muted)}
+.sync-row{display:flex;align-items:center;gap:10px;padding:9px 11px;border-radius:10px;border:1px solid var(--edge);margin-bottom:6px;cursor:pointer;background:var(--deep)}
+.sync-row:hover{border-color:rgb(var(--acc) / .5)}.sync-row.on{border-color:rgb(var(--acc))}
+.sync-row b{display:block;font-weight:600;color:var(--text)}.sync-row small{display:block;color:var(--faint);font-size:12.5px}
+.sync-row .grow{flex:1;min-width:0}
+.sync-auto{margin-top:16px;padding-top:14px;border-top:1px solid var(--edge)}
+.sync-auto label{display:flex;gap:10px;align-items:flex-start}.sync-auto small{display:block;color:var(--muted);font-size:13px;margin-top:2px}
+@media (max-width:700px){.sync-cols{grid-template-columns:1fr}}
 </style>
 </head>
 <body>
@@ -8387,7 +8625,7 @@ img.px{image-rendering:pixelated;image-rendering:crisp-edges}
           <h1>Instances</h1>
           <p class="lede">Everything ModHub has installed, ready to update.</p>
         </div>
-        <div class="actions"><button class="btn go" id="updAll">Update all</button></div>
+        <div class="actions"><button class="btn quiet" id="syncOpen">Sync settings</button><button class="btn go" id="updAll">Update all</button></div>
       </div>
       <div id="instAllOut"></div>
       <div id="instList"></div>
@@ -8574,6 +8812,14 @@ img.px{image-rendering:pixelated;image-rendering:crisp-edges}
     </div>
     <div class="tools-body" id="toolsBody"></div>
     <div class="foot"><span class="grow help" id="toolsFoot"></span><button class="btn quiet" data-close>Close</button></div>
+  </div>
+</div>
+<div class="scrim hidden" id="syncModal" role="dialog" aria-modal="true" aria-labelledby="syncTitle">
+  <div class="modal sync-modal">
+    <h2 id="syncTitle">Sync settings</h2>
+    <p class="help">Set up your keys and mod settings once, then use them everywhere.</p>
+    <div id="syncBody"><p class="help"><span class="spin"></span> Looking at your instances...</p></div>
+    <div class="foot"><span class="grow help" id="syncFoot"></span><button class="btn quiet" data-close>Close</button></div>
   </div>
 </div>
 <div class="scrim hidden" id="shareModal" role="dialog" aria-modal="true" aria-labelledby="shareTitle">
@@ -9727,6 +9973,49 @@ function crispIcon(img) {
 }
 document.addEventListener("load", e => crispIcon(e.target), true);
 
+
+/* ---------- 4.5: sync keybinds and mod settings ---------- */
+const SYNC = {data: null, src: null, to: new Set()};
+$("#syncOpen").onclick = async () => {
+  openModal("#syncModal"); $("#syncBody").innerHTML = `<p class="help"><span class="spin"></span> Looking at your instances...</p>`;
+  try { SYNC.data = await api("/api/keysync"); SYNC.src = null; SYNC.to = new Set(); drawSync(); } catch (e) { $("#syncBody").innerHTML = `<p class="help" style="color:var(--missing)">${esc(e.message)}</p>`; }
+};
+function drawSync() {
+  const d = SYNC.data, places = d.places || [], w = d.what || {keys: true, configs: true};
+  if (places.length < 2) { $("#syncBody").innerHTML = `<div class="tools-empty"><b>You need two places to sync</b><p>Install your mods into at least two instances, or one instance plus the Minecraft Launcher, then come back.</p></div>`; return; }
+  const ready = places.filter(p => p.keys || p.configs);
+  if (!SYNC.src) SYNC.src = (ready.slice().sort((a, b) => (b.keys + b.configs) - (a.keys + a.configs))[0] || places[0]).id;
+  if (!SYNC.to.size) places.forEach(p => { if (p.id !== SYNC.src) SYNC.to.add(p.id); });
+  SYNC.to.delete(SYNC.src);
+  const cnt = p => [p.keys ? `${p.keys} keys` : "", p.configs ? `${p.configs} mod settings files` : ""].filter(Boolean).join(", ") || "Not played yet";
+  const members = new Set(places.filter(p => p.member).map(p => p.id));
+  $("#syncBody").innerHTML = `
+    ${d.running ? `<div class="tools-note warn">Minecraft is open. Close it before syncing, or it puts the old settings back when it quits.</div>` : ""}
+    <div class="sync-what"><label class="check"><input type="checkbox" id="swKeys" ${w.keys ? "checked" : ""}> Keybinds</label><label class="check"><input type="checkbox" id="swCfg" ${w.configs ? "checked" : ""}> Mod settings</label></div>
+    <div class="sync-cols">
+      <div><h4>Copy from</h4>${places.map(p => `<label class="sync-row ${SYNC.src === p.id ? "on" : ""}"><input type="radio" name="syncSrc" value="${esc(p.id)}" ${SYNC.src === p.id ? "checked" : ""} ${p.keys || p.configs ? "" : "disabled"}><span class="grow"><b>${esc(p.name)}</b><small>${esc(p.sub)}. ${esc(cnt(p))}</small></span></label>`).join("")}</div>
+      <div><h4>Copy to</h4>${places.filter(p => p.id !== SYNC.src).map(p => `<label class="sync-row"><input type="checkbox" data-to="${esc(p.id)}" ${SYNC.to.has(p.id) ? "checked" : ""}><span class="grow"><b>${esc(p.name)}</b><small>${esc(p.sub)}</small></span></label>`).join("")}</div>
+    </div>
+    <div class="actions"><button class="btn go" id="syncGo">Copy now</button></div>
+    <div class="sync-auto"><label class="check"><input type="checkbox" id="syncAuto" ${d.auto ? "checked" : ""}> <span><b>Keep them in sync</b><small>When you change a key or mod setting in ${d.auto && members.size ? "any of these" : "the instances above"}, ModHub copies it to the others after you quit the game.</small></span></label></div>`;
+  $("#syncFoot").textContent = d.last ? `Last synced ${timeAgo(d.last.at)}: ${d.last.from} to ${d.last.to.length ? d.last.to.join(", ") : "nowhere"}.` : "ModHub keeps a copy of each original settings file.";
+  const what = () => ({keys: $("#swKeys").checked, configs: $("#swCfg").checked});
+  $$("[name=syncSrc]").forEach(r => r.onchange = () => { SYNC.src = r.value; SYNC.to = new Set(); drawSync(); });
+  $$("[data-to]").forEach(c => c.onchange = () => { c.checked ? SYNC.to.add(c.dataset.to) : SYNC.to.delete(c.dataset.to); });
+  const saveSet = async () => { try { SYNC.data = await api("/api/keysync/set", {auto: $("#syncAuto").checked, members: [SYNC.src, ...SYNC.to], what: what()}); } catch (e) { toast(e.message); } };
+  $("#swKeys").onchange = $("#swCfg").onchange = saveSet;
+  $("#syncAuto").onchange = async () => { await saveSet(); drawSync(); toast($("#syncAuto") && SYNC.data.auto ? "Keybinds and mod settings will stay in sync" : "Syncing turned off"); };
+  $("#syncGo").onclick = async () => {
+    const b = $("#syncGo"), to = [...SYNC.to];
+    if (!to.length) return toast("Tick at least one place to copy to");
+    b.disabled = true; b.innerHTML = `<span class="spin"></span> Copying`;
+    try {
+      const r = await api("/api/keysync/copy", {source: SYNC.src, targets: to, what: what()});
+      SYNC.data = r; if (SYNC.data.auto) await saveSet(); drawSync();
+      toast(`Copied ${[r.keys ? "keybinds" : "", r.files ? plural(r.files, "settings file", "settings files") : ""].filter(Boolean).join(" and ") || "settings"} to ${r.copied.join(", ")}`);
+    } catch (e) { toast(e.message); b.disabled = false; b.textContent = "Copy now"; }
+  };
+}
 /* ---------- links: only with permission; removing ModHub ---------- */
 function renderLinks() {
   const l = S.links || {};
