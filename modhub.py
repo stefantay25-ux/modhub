@@ -53,14 +53,14 @@ from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-APP_VERSION = "4.4"
+APP_VERSION = "4.4.1"
 FROZEN = bool(getattr(sys, "frozen", False))  # running inside ModHub.exe
 # What's new in each version of ModHub, newest first. Shown after an update, before one, and in Settings.
 APP_CHANGES = [
     {"version": "4.4", "notes": [
         "ModHub no longer counts its users. It doesn't send anything about you or your computer anywhere.",
         "ModHub now asks before setting itself up to open shared pack links and .modhub files. You can change your answer in Settings, App.",
-        "You can remove ModHub completely from Settings, App. It removes its shortcuts, link setup, app and data folder, and leaves your Minecraft instances and mods alone.",
+        "You can remove ModHub completely from Settings, App, with one button. It removes its shortcuts, link setup, data folder and every ModHub file you downloaded, and leaves your Minecraft instances and mods alone.",
         "ModHub is now open source under the MIT licence.",
     ]},
     {"version": "4.3", "notes": [
@@ -3006,6 +3006,38 @@ def pop_watch():
 # =========================================================================== #
 # Removing ModHub from this computer
 # =========================================================================== #
+def _app_copy_here():
+    """The ModHub file this copy was started from: ModHub.exe, ModHub.app, the Linux app or modhub.py."""
+    try:
+        if FROZEN:
+            exe = Path(sys.executable).resolve()
+            if platform.system() == "Darwin":
+                app = exe.parents[2]
+                return app if app.suffix == ".app" else None
+            return exe
+        f = Path(__file__).resolve()
+        return None if DATA_DIR.resolve() in f.parents else f
+    except Exception:
+        return None
+
+
+def _looks_like_modhub(p):
+    n = p.name.lower()
+    return "modhub" in n and (n.endswith((".exe", ".app", ".py")) or "." not in n)
+
+
+def remember_app_copy():
+    """So removing ModHub can also delete the copies you downloaded, not just the installed one."""
+    here = _app_copy_here()
+    if not here or not _looks_like_modhub(here):
+        return
+    with CFG_LOCK:
+        seen = [x for x in CFG.get("app_copies", []) if isinstance(x, str)]
+        if str(here) not in seen:
+            CFG["app_copies"] = (seen + [str(here)])[-12:]
+            save_config(CFG)
+
+
 def uninstall_plan():
     """Everything ModHub itself put on this computer. Minecraft instances and mods stay: they belong to your launchers."""
     home = Path.home()
@@ -3025,7 +3057,17 @@ def uninstall_plan():
         apps = home / ".local" / "share" / "applications"
         files += [apps / "modhub.desktop", apps / "modhub-links.desktop", home / "Desktop" / "modhub.desktop"]
         folders.append(home / ".local" / "share" / "ModHub")
-    return [f for f in files if f.exists()], [d for d in folders if d.exists()]
+    with CFG_LOCK:
+        copies = [Path(x) for x in CFG.get("app_copies", []) if isinstance(x, str)]
+    here = _app_copy_here()
+    if here:
+        copies.append(here)
+    for c in copies:  # the ModHub files you downloaded or ran
+        if c.exists() and _looks_like_modhub(c) and not any(c == d or d in c.parents for d in folders):
+            (folders if c.is_dir() else files).append(c)
+    files = list(dict.fromkeys(f for f in files if f.exists()))
+    folders = list(dict.fromkeys(d for d in folders if d.exists()))
+    return files, folders
 
 
 def uninstall_preview():
@@ -3038,18 +3080,18 @@ def uninstall_now():
     """Remove shortcuts and link setup now, then the app and its data folder a moment after ModHub closes."""
     files, folders = uninstall_plan()
     unregister_links()
+    later = []  # files in use right now (the running app itself) go once ModHub has closed
     for f in files:
         try:
             f.unlink()
         except OSError:
-            pass
-    targets = [str(d) for d in folders]
+            later.append(f)
     if platform.system() == "Windows":
-        rm = " & ".join(f'rmdir /s /q "{t}"' for t in targets)
-        cmd = f"ping 127.0.0.1 -n 5 >nul & {rm} & ping 127.0.0.1 -n 4 >nul & {rm}"
+        rm = " & ".join([f'del /f /q "{f}"' for f in later] + [f'rmdir /s /q "{d}"' for d in folders]) or "rem"
+        cmd = f"ping 127.0.0.1 -n 5 >nul & {rm} & ping 127.0.0.1 -n 5 >nul & {rm}"
         subprocess.Popen(["cmd", "/c", cmd], close_fds=True, creationflags=0x08000000 | 0x00000008, cwd=str(Path.home()))
     else:
-        quoted = " ".join("'" + t.replace("'", "'\\''") + "'" for t in targets)
+        quoted = " ".join("'" + str(t).replace("'", "'\\''") + "'" for t in [*later, *folders])
         subprocess.Popen(["sh", "-c", f"sleep 4; rm -rf {quoted}"], close_fds=True, start_new_session=True, cwd=str(Path.home()))
     threading.Timer(1.5, shutdown).start()
     return {"ok": True}
@@ -6849,6 +6891,7 @@ def main():
         return
 
     INCOMING["code"] = incoming
+    remember_app_copy()
     threading.Thread(target=register_links, daemon=True).start()
     prefetch_versions()
     threading.Thread(target=version_watch, daemon=True).start()
@@ -8430,7 +8473,7 @@ img.px{image-rendering:pixelated;image-rendering:crisp-edges}
           <div><button class="btn" data-shortcut>Add shortcut</button></div>
           <label class="check hidden" id="linksSet"><input type="checkbox" id="linksSetBox"> Open shared pack links and .modhub files with ModHub</label>
           <details class="uninst"><summary>Remove ModHub from this computer</summary>
-            <div id="uninstBody"><p class="help">Removes ModHub's shortcuts, its link setup, the installed app and its data folder (your library, settings and backups). <b>Your Minecraft instances and mods stay</b>, because they belong to your launchers.</p>
+            <div id="uninstBody"><p class="help">Removes everything ModHub put on this computer: its shortcuts, its link setup, its data folder (your library, settings and backups) and the ModHub app itself, including the file you downloaded. <b>Your Minecraft instances and mods stay</b>, because they belong to your launchers.</p>
             <button class="btn danger" id="uninstGo">Remove ModHub</button></div>
           </details>
         </section>
@@ -9699,7 +9742,7 @@ $("#uninstGo").onclick = async () => {
     try {
       const p = await api("/api/uninstall/preview");
       const list = [...p.files, ...p.folders].map(x => `<li><code>${esc(x)}</code></li>`).join("");
-      $("#uninstBody").insertAdjacentHTML("beforeend", `<div class="uninst-list"><p class="help">This removes:</p><ul>${list}${p.links ? "<li>The link setup for modhub:// and .modhub</li>" : ""}</ul><p class="help">Then ModHub closes. If you downloaded ModHub.exe yourself, delete that file too.</p></div>`);
+      $("#uninstBody").insertAdjacentHTML("beforeend", `<div class="uninst-list"><p class="help">This removes:</p><ul>${list}${p.links ? "<li>The link setup for modhub:// and .modhub</li>" : ""}</ul><p class="help">Then ModHub closes, and the last files go a few seconds later. There's nothing else to delete.</p></div>`);
     } catch (e) { return toast(e.message); }
     b.dataset.sure = "1"; b.textContent = "Yes, remove ModHub"; return;
   }

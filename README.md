@@ -32,7 +32,7 @@ ModHub doesn't collect anything about you. It connects to Modrinth for mods, Git
 
 ## Uninstall
 
-In ModHub, open **Settings → App → Remove ModHub from this computer**. Your Minecraft instances and mods are left alone.
+In ModHub, open **Settings → App → Remove ModHub from this computer**. One button removes everything ModHub added, including the file you downloaded. Your Minecraft instances and mods are left alone.
 
 ## Licence
 
