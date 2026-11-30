@@ -53,10 +53,13 @@ from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-APP_VERSION = "4.6.91"
+APP_VERSION = "4.6.2"
 FROZEN = bool(getattr(sys, "frozen", False))  # running inside ModHub.exe
 # What's new in each version of ModHub, newest first. Shown after an update, before one, and in Settings.
 APP_CHANGES = [
+    {"version": "4.6.2", "notes": [
+        "Double-clicking the ModHub icon no longer opens two windows.",
+    ]},
     {"version": "4.6.1", "notes": [
         "Fixed a stripe across cards in the Nether and Redstone themes. Cards there also slide in smoothly again.",
     ]},
@@ -6623,6 +6626,50 @@ def shutdown():
     os._exit(0)
 
 
+START_LOCK = DATA_DIR / "running.lock"
+
+
+def take_start_lock():
+    """Only one ModHub runs at a time. The system lets go of this lock by itself when the process ends."""
+    try:
+        DATA_DIR.mkdir(parents=True, exist_ok=True)
+        f = open(START_LOCK, "a+b")
+    except OSError:
+        return "none"  # can't make the lock file: start anyway, as before
+    try:
+        if os.name == "nt":
+            import msvcrt
+            f.seek(0)
+            msvcrt.locking(f.fileno(), msvcrt.LK_NBLCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(f.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        return f
+    except (OSError, ImportError):
+        f.close()
+        return None
+
+
+def wait_for_start_lock():
+    """Double-clicking the icon starts ModHub twice. The second copy waits here instead of opening a window.
+    Returns True if another copy is (or is becoming) the running one."""
+    if "--port" in sys.argv:
+        return False
+    restarting = "--after-restart" in sys.argv
+    end = time.time() + (20 if restarting else 40)
+    while True:
+        lock = take_start_lock()
+        if lock:
+            APP["lock"] = lock  # keep it open for as long as ModHub runs
+            return False
+        if not restarting and running_instance():
+            return True
+        if time.time() > end:
+            print("Another ModHub seems stuck starting. Starting anyway.")
+            return False
+        time.sleep(0.25)
+
+
 def running_instance():
     """If ModHub is already running, return its address so we can just show its window."""
     try:
@@ -7175,6 +7222,7 @@ def main():
     if apply_staged_update_on_start():
         return  # the updated ModHub is starting
 
+    other_starting = wait_for_start_lock()
     incoming = incoming_from_args(sys.argv[1:])
     existing = running_instance()
     if existing and "--port" not in sys.argv:
@@ -7195,6 +7243,12 @@ def main():
                     return
         except Exception:
             pass
+        try:
+            fresh = time.time() - RUNNING_FILE.stat().st_mtime < 60
+        except OSError:
+            fresh = False
+        if other_starting and fresh:
+            return  # it only just started and is opening its own window, so don't open a second one
         open_window(existing)
         brand_app_window(seconds=8)
         return
