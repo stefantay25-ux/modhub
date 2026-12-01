@@ -53,7 +53,7 @@ from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-APP_VERSION = "4.8.96"
+APP_VERSION = "4.8.97"
 FROZEN = bool(getattr(sys, "frozen", False))  # running inside ModHub.exe
 # What's new in each version of ModHub, newest first. Shown after an update, before one, and in Settings.
 APP_CHANGES = [
@@ -911,7 +911,7 @@ def resolve(job, favorites, gv, loader, ports=None):
                 jar = Path(pt["jar"])
                 it.update(status="ready", ported=True, version="your port",
                           file={"local": str(jar), "filename": jar.name, "sha1": None})
-                it["notes"].append("built by Claude for you. Personal use only")
+                it["notes"].append(("ported by ModHub for you" if pt.get("engine") == "builtin" else "built by Claude for you") + ". Personal use only")
 
     by_name = {it["name"]: it for it in order}
     for it in order:
@@ -2644,7 +2644,7 @@ def mrpack_job(job, lid, gv, loader):
 # 4.3 beta: instance tools - why a mod is here, time machine; storage; popular mods
 # =========================================================================== #
 BETA_BUILD = True  # the beta channel's copy turns this on
-FEATURES = ({"why", "tm", "storage", "popular"} if BETA_BUILD else set()) | {"sounds", "packmotion", "covers"}
+FEATURES = ({"why", "tm", "storage", "popular", "modport"} if BETA_BUILD else set()) | {"sounds", "packmotion", "covers"}
 
 
 def _feature(name):
@@ -5313,11 +5313,827 @@ def ports_view():
                 changed = True
             notes = folder / "PORT_NOTES.md"
             status = "built" if jar else ("missing" if not folder.exists() else "working")
+            if p.get("engine") == "builtin" and status == "working":
+                status = "working" if p["id"] in PORT_RUNS else {"working": "stopped", "done": "stopped"}.get(p.get("state"), p.get("state") or "stopped")
             out.append({**p, "status": status, "notes": notes.read_text("utf-8", "replace")[:4000] if notes.exists() else ""})
         if changed:
             save_config(CFG)
     out.sort(key=lambda p: p.get("created", ""), reverse=True)
-    return {"ports": out, "tools": tool_status(), "command_prompt": CLAUDE_PROMPT}
+    return {"ports": out, "tools": tool_status(), "command_prompt": CLAUDE_PROMPT,
+            "ai": port_settings() if "modport" in FEATURES else None}
+
+
+# =========================================================================== #
+# Port with ModHub (beta): ModHub ports the mod itself, using the person's own
+# free Gemini key. No Claude Code, Git or Java to install.
+# =========================================================================== #
+GEMINI_API = os.environ.get("MODHUB_GEMINI_API", "https://generativelanguage.googleapis.com").rstrip("/")
+PORT_TURNS = 150
+PORT_RUNS = {}  # port id -> {"thread", "stop", "tools"}
+PORT_GAP = 4.5  # seconds between requests, to stay inside the free per-minute limit
+_GEMINI_LAST = [0.0]
+_GEMINI_LOCK = threading.Lock()
+JAVA_DIR = DATA_DIR / "java"
+PORT_FETCH_HOSTS = ("meta.fabricmc.net", "maven.fabricmc.net", "fabricmc.net", "docs.fabricmc.net", "maven.neoforged.net",
+                    "projects.neoforged.net", "docs.neoforged.net", "files.minecraftforge.net", "maven.minecraftforge.net",
+                    "meta.quiltmc.org", "maven.quiltmc.org", "quiltmc.org", "api.modrinth.com", "maven.parchmentmc.org",
+                    "parchmentmc.org", "piston-meta.mojang.com", "launchermeta.mojang.com", "raw.githubusercontent.com",
+                    "github.com", "api.github.com", "docs.gradle.org", "services.gradle.org", "maven.terraformersmc.com",
+                    "maven.shedaniel.me", "maven.architectury.dev", "linkie.shedaniel.dev")
+
+
+class GeminiLimit(UserError):
+    """Today's free Gemini requests are used up."""
+
+
+def port_settings():
+    with CFG_LOCK:
+        g = dict(CFG.get("gemini") or {})
+        engine = CFG.get("port_engine") or "modhub"
+    key = g.get("key", "")
+    return {"engine": engine if engine in ("modhub", "claude_code") else "modhub",
+            "has_key": bool(key), "key_end": key[-4:] if key else "", "model": _model_label(g.get("model", ""))}
+
+
+def _model_label(mid):
+    m = re.match(r"gemini-([\d.]+)-(flash(?:-lite)?)", mid or "")
+    return f"Gemini {m.group(1)} {m.group(2).replace('-lite', ' Lite').title()}" if m else ("Gemini" if not mid else mid)
+
+
+def _gemini_req(method, path, key, body=None, timeout=300):
+    req = urllib.request.Request(f"{GEMINI_API}{path}", data=json.dumps(body).encode() if body is not None else None, method=method,
+                                 headers={"x-goog-api-key": key, "content-type": "application/json", "User-Agent": USER_AGENT})
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        return json.loads(r.read())
+
+
+def _gemini_error(e):
+    """(status, message, details) from a Gemini HTTP error."""
+    try:
+        err = json.loads(e.read()[:20000].decode("utf-8", "replace")).get("error") or {}
+    except Exception:
+        err = {}
+    return err.get("status", ""), err.get("message", "") or str(e), err.get("details") or []
+
+
+def _key_problem(code, status, msg):
+    low = msg.lower()
+    if "location is not supported" in low or "not available in your country" in low:
+        return "Gemini's free tier isn't available where you are, so this key can't be used. If you have Claude Code, you can port with that instead."
+    if code in (400, 401, 403) and ("api key" in low or "api_key" in low or status in ("PERMISSION_DENIED", "UNAUTHENTICATED")):
+        return "Gemini didn't accept that key. Check you copied all of it, or make a new one in Google AI Studio."
+    return ""
+
+
+def _rank_models(models):
+    """Free-tier friendly models, best first: the newest Flash, then the newest Flash-Lite as a fallback."""
+    out = []
+    for m in models:
+        mid = (m.get("name") or "").split("/")[-1]
+        if "generateContent" not in (m.get("supportedGenerationMethods") or []):
+            continue
+        v = re.fullmatch(r"gemini-(\d+(?:\.\d+)?)-flash(-lite)?(-preview(?:-[\w-]+)?|-\d{3}|-latest)?", mid)
+        if not v:
+            continue
+        out.append(((1 if v.group(2) else 0), -float(v.group(1)), 1 if v.group(3) and "preview" in v.group(3) else 0,
+                    1 if v.group(3) else 0, mid))
+    out.sort()
+    return [o[-1] for o in out][:6] or ["gemini-flash-latest", "gemini-2.5-flash", "gemini-flash-lite-latest"]
+
+
+def set_port_settings(body):
+    _feature("modport")
+    if body.get("engine") in ("modhub", "claude_code"):
+        with CFG_LOCK:
+            CFG["port_engine"] = body["engine"]
+            save_config(CFG)
+    if "key" in body:
+        k = str(body.get("key") or "").strip()
+        if not k:
+            with CFG_LOCK:
+                (CFG.get("gemini") or {}).pop("key", None)
+                save_config(CFG)
+        else:
+            if k.startswith("sk-ant-"):
+                raise UserError("That's a Claude key. ModHub's porting uses a free Gemini key from Google AI Studio.")
+            if not re.fullmatch(r"[A-Za-z0-9_\-.]{30,200}", k):
+                raise UserError("That doesn't look like a Gemini API key. Copy the whole key from Google AI Studio.")
+            try:
+                models = _gemini_req("GET", "/v1beta/models?pageSize=200", k, timeout=20).get("models") or []
+            except urllib.error.HTTPError as e:
+                status, msg, _ = _gemini_error(e)
+                raise UserError(_key_problem(e.code, status, msg) or f"Gemini answered with an error ({e.code}). {msg[:200]}")
+            except Exception:
+                models = []  # offline: keep it and find out later
+            with CFG_LOCK:
+                g = CFG.setdefault("gemini", {})
+                g["key"] = k
+                g["models"] = _rank_models(models) if models else g.get("models") or _rank_models([])
+                g["model"] = g["models"][0]
+                g.pop("spent", None)
+                save_config(CFG)
+    return port_settings()
+
+
+def _reset_time():
+    """When today's free requests come back (midnight Pacific), in this computer's time."""
+    try:
+        from zoneinfo import ZoneInfo
+        pt = datetime.now(ZoneInfo("America/Los_Angeles"))
+        nxt = (pt + timedelta(days=1)).replace(hour=0, minute=0, second=5, microsecond=0)
+        local = nxt.astimezone()
+        return f"{local.hour % 12 or 12}:{local.minute:02d} {'AM' if local.hour < 12 else 'PM'}"
+    except Exception:
+        return "midnight Pacific time"
+
+
+def _gemini_call(body, say=lambda m: None, stop=None):
+    """One request to Gemini with the person's key. Waits through per-minute limits and moves to
+    another free model when one runs out for the day."""
+    with CFG_LOCK:
+        g = CFG.get("gemini") or {}
+        key = g.get("key", "")
+        models = list(g.get("models") or _rank_models([]))
+        spent = dict(g.get("spent") or {})
+    if not key:
+        raise UserError("Add your free Gemini key to port mods.")
+    today = _pt_today()
+    models = [m for m in models if spent.get(m) != today] or []
+    if not models:
+        raise GeminiLimit(f"Today's free Gemini requests are used up. They come back at {_reset_time()}; choose Continue then.")
+    data_waits = 0
+    while models:
+        mid = models[0]
+        with _GEMINI_LOCK:
+            gap = PORT_GAP - (time.time() - _GEMINI_LAST[0])
+            if gap > 0:
+                time.sleep(gap)
+            _GEMINI_LAST[0] = time.time()
+        try:
+            resp = _gemini_req("POST", f"/v1beta/models/{mid}:generateContent", key, body)
+            with CFG_LOCK:
+                CFG.setdefault("gemini", {})["model"] = mid
+            return resp, mid
+        except urllib.error.HTTPError as e:
+            status, msg, details = _gemini_error(e)
+            problem = _key_problem(e.code, status, msg)
+            if problem:
+                raise UserError(problem)
+            text = json.dumps(details) + " " + msg
+            if e.code == 404 or (e.code == 429 and ("limit: 0" in text or "PerDay" in text)):
+                if e.code == 429 and "PerDay" in text:  # this model is done for today; the next one has its own allowance
+                    with CFG_LOCK:
+                        CFG.setdefault("gemini", {}).setdefault("spent", {})[mid] = today
+                        save_config(CFG)
+                models.pop(0)
+                if models:
+                    say(f"Switching to {_model_label(models[0])}")
+                continue
+            if e.code in (429, 500, 502, 503, 504) and data_waits < 12:
+                data_waits += 1
+                m = re.search(r'"retryDelay":\s*"(\d+(?:\.\d+)?)s"', text)
+                wait = min(90.0, float(m.group(1)) + 1) if m else min(60, 10 * data_waits)
+                say("Waiting a moment for Gemini" if e.code != 429 else "Pacing itself to stay free")
+                end = time.time() + wait
+                while time.time() < end:
+                    if stop is not None and stop.is_set():
+                        raise UserError("Stopped")
+                    time.sleep(0.5)
+                continue
+            raise UserError(f"Gemini answered with an error ({e.code}). {msg[:200]}")
+        except (urllib.error.URLError, TimeoutError, ConnectionError) as e:
+            if data_waits < 5:
+                data_waits += 1
+                time.sleep(5 * data_waits)
+                continue
+            raise UserError(f"Couldn't reach Gemini: {e}")
+    raise GeminiLimit(f"Today's free Gemini requests are used up. They come back at {_reset_time()}; choose Continue then.")
+
+
+def _gemini_schema(s):
+    """JSON schema (as the tool specs use) to Gemini's schema format."""
+    out = {}
+    t = s.get("type")
+    if t:
+        out["type"] = t.upper()
+    if s.get("description"):
+        out["description"] = s["description"]
+    if "enum" in s:
+        if t == "string":
+            out["enum"] = s["enum"]
+        else:
+            out["description"] = (out.get("description", "") + f" One of: {', '.join(map(str, s['enum']))}.").strip()
+    if s.get("properties"):
+        out["properties"] = {k: _gemini_schema(v) for k, v in s["properties"].items()}
+    if s.get("required"):
+        out["required"] = s["required"]
+    return out
+
+
+def _safe_extract_zip(blob, dest, strip_top=True):
+    import io
+    import zipfile
+    dest.mkdir(parents=True, exist_ok=True)
+    root = dest.resolve()
+    total = 0
+    with zipfile.ZipFile(io.BytesIO(blob)) as z:
+        names = z.namelist()
+        top = names[0].split("/")[0] + "/" if strip_top and names and all(n.startswith(names[0].split("/")[0] + "/") for n in names) else ""
+        for info in z.infolist():
+            name = info.filename[len(top):] if top else info.filename
+            if not name or name.endswith("/"):
+                continue
+            target = (root / name).resolve()
+            if root not in target.parents:
+                continue
+            total += info.file_size
+            if total > 1_500_000_000:
+                raise UserError("That download is too big.")
+            target.parent.mkdir(parents=True, exist_ok=True)
+            with z.open(info) as src, open(target, "wb") as out:
+                shutil.copyfileobj(src, out)
+            mode = (info.external_attr >> 16) & 0o777
+            if mode & 0o100:
+                os.chmod(target, 0o755)
+
+
+def _download(url, limit=400_000_000, what="file"):
+    req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
+    with urllib.request.urlopen(req, timeout=120) as r:
+        out = r.read(limit + 1)
+    if len(out) > limit:
+        raise UserError(f"The {what} is too big to download.")
+    return out
+
+
+def fetch_source(repo, folder, branch=None):
+    """Download a repo's code as a zip, so Git isn't needed. Returns the branch used."""
+    u = urllib.parse.urlparse(repo)
+    host, parts = u.netloc.lower(), [p for p in u.path.split("/") if p]
+    if host == "github.com":
+        owner, name = parts[0], parts[1]
+        if not branch:
+            try:
+                branch = http_json("GET", f"https://api.github.com/repos/{owner}/{name}").get("default_branch") or "HEAD"
+            except Exception:
+                branch = "HEAD"
+        url = f"https://codeload.github.com/{owner}/{name}/zip/{urllib.parse.quote(branch, safe='')}"
+    elif "gitlab" in host:
+        branch = branch or "HEAD"
+        url = f"{repo}/-/archive/{urllib.parse.quote(branch, safe='')}/{parts[-1]}-{branch}.zip"
+    elif host in ("codeberg.org", "gitea.com"):
+        if not branch:
+            try:
+                branch = http_json("GET", f"https://{host}/api/v1/repos/{parts[0]}/{parts[1]}").get("default_branch") or "main"
+            except Exception:
+                branch = "main"
+        url = f"https://{host}/{parts[0]}/{parts[1]}/archive/{urllib.parse.quote(branch, safe='')}.zip"
+    else:
+        raise UserError("ModHub can download source code from GitHub, GitLab and Codeberg.")
+    blob = _download(url, 300_000_000, "source code")
+    keep = {}
+    for k in (PORT_OUTPUT, ".modhub-port"):  # keep finished jars and the conversation when switching branches
+        if (folder / k).exists():
+            keep[k] = folder / k
+    if folder.exists():
+        for child in folder.iterdir():
+            if child.name in keep:
+                continue
+            shutil.rmtree(child, ignore_errors=True) if child.is_dir() else child.unlink(missing_ok=True)
+    _safe_extract_zip(blob, folder)
+    return branch
+
+
+def _java_os_arch():
+    sysname = platform.system()
+    os_name = {"Windows": "windows", "Darwin": "mac"}.get(sysname, "linux")
+    m = platform.machine().lower()
+    arch = "aarch64" if m in ("arm64", "aarch64") else "x64"
+    return os_name, arch
+
+
+def ensure_java(major, job_log=lambda m: None):
+    """A private copy of Java just for building ports (Eclipse Temurin from Adoptium)."""
+    major = int(major)
+    if major not in (17, 21, 25):
+        raise UserError("ModHub can set up Java 17, 21 or 25.")
+    home = JAVA_DIR / str(major)
+    exe = "java.exe" if os.name == "nt" else "java"
+    for cand in (home, home / "Contents" / "Home"):
+        if (cand / "bin" / exe).exists():
+            return cand
+    os_name, arch = _java_os_arch()
+    job_log(f"Downloading Java {major} (one time only, about 200 MB)...")
+    url = f"https://api.adoptium.net/v3/binary/latest/{major}/ga/{os_name}/{arch}/jdk/hotspot/normal/eclipse"
+    blob = _download(url, 450_000_000, "Java download")
+    tmp = JAVA_DIR / f"{major}.tmp"
+    shutil.rmtree(tmp, ignore_errors=True)
+    if blob[:2] == b"PK":
+        _safe_extract_zip(blob, tmp)
+    else:
+        import io
+        import tarfile
+        tmp.mkdir(parents=True, exist_ok=True)
+        root = tmp.resolve()
+        with tarfile.open(fileobj=io.BytesIO(blob), mode="r:gz") as tf:
+            members = tf.getmembers()
+            top = members[0].name.split("/")[0] + "/" if members else ""
+            for m in members:
+                name = m.name[len(top):] if m.name.startswith(top) else m.name
+                if not name:
+                    continue
+                target = (root / name).resolve()
+                if root not in target.parents:
+                    continue
+                if m.issym():
+                    link = (target.parent / m.linkname).resolve()
+                    if root in link.parents or link == root:
+                        target.parent.mkdir(parents=True, exist_ok=True)
+                        try:
+                            os.symlink(m.linkname, target)
+                        except OSError:
+                            pass
+                    continue
+                if m.isdir():
+                    target.mkdir(parents=True, exist_ok=True)
+                elif m.isfile():
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    with tf.extractfile(m) as src, open(target, "wb") as out:
+                        shutil.copyfileobj(src, out)
+                    os.chmod(target, 0o755 if m.mode & 0o100 else 0o644)
+    shutil.rmtree(home, ignore_errors=True)
+    os.replace(tmp, home)
+    for cand in (home, home / "Contents" / "Home"):
+        if (cand / "bin" / exe).exists():
+            job_log(f"Java {major} is ready.")
+            return cand
+    raise UserError(f"Java {major} downloaded, but it doesn't look complete. Try again.")
+
+
+def _port_rec(pid):
+    with CFG_LOCK:
+        return (CFG.get("ports") or {}).get(pid)
+
+
+def _port_update(pid, **kw):
+    with CFG_LOCK:
+        p = (CFG.get("ports") or {}).get(pid)
+        if not p:
+            return
+        if "log" in kw:
+            p.setdefault("log", []).append({"t": now_iso(), "m": kw.pop("log")[:300]})
+            p["log"] = p["log"][-60:]
+        p.update(kw)
+        save_config(CFG)
+
+
+class PortTools:
+    """What the porting AI may do. Everything stays inside the port's folder."""
+    SKIP = {".git", ".gradle", "build", "out", ".idea", "run", "node_modules", ".modhub-port"}
+
+    def __init__(self, pid, folder, info, java_home):
+        self.pid, self.folder, self.info, self.java = pid, folder.resolve(), info, java_home
+        self.proc = None
+
+    def _path(self, rel):
+        p = (self.folder / str(rel or ".").lstrip("/\\")).resolve()
+        if p != self.folder and self.folder not in p.parents:
+            raise ValueError("That path is outside the mod's folder.")
+        return p
+
+    def list_files(self, path=".", depth=3):
+        root = self._path(path)
+        out = []
+        def walk(d, lvl):
+            for c in sorted(d.iterdir(), key=lambda x: (x.is_file(), x.name.lower())):
+                if c.name in self.SKIP:
+                    continue
+                rel = c.relative_to(self.folder).as_posix()
+                out.append(rel + ("/" if c.is_dir() else ""))
+                if len(out) > 700:
+                    return
+                if c.is_dir() and lvl < depth:
+                    walk(c, lvl + 1)
+        walk(root, 1)
+        return "\n".join(out[:700]) + ("\n(more files not shown)" if len(out) > 700 else "")
+
+    def read_file(self, path, start_line=1, end_line=None):
+        p = self._path(path)
+        lines = p.read_text("utf-8", "replace").splitlines()
+        a = max(1, int(start_line or 1))
+        b = min(len(lines), int(end_line or (a + 599)))
+        body = "\n".join(f"{i}: {lines[i - 1]}" for i in range(a, b + 1))
+        more = f"\n(file has {len(lines)} lines; showed {a}-{b})" if b < len(lines) or a > 1 else ""
+        return body[:60000] + more
+
+    def search(self, pattern, path=".", glob="*"):
+        import fnmatch
+        try:
+            rx = re.compile(pattern)
+        except re.error:
+            rx = re.compile(re.escape(pattern))
+        hits = []
+        for dp, dns, fns in os.walk(self._path(path)):
+            dns[:] = [d for d in dns if d not in self.SKIP]
+            for fn in fns:
+                if not fnmatch.fnmatch(fn, glob or "*"):
+                    continue
+                fp = Path(dp) / fn
+                if fp.stat().st_size > 1_000_000 or fp.suffix.lower() in (".jar", ".png", ".class", ".zip", ".ogg", ".nbt"):
+                    continue
+                try:
+                    for i, line in enumerate(fp.read_text("utf-8", "replace").splitlines(), 1):
+                        if rx.search(line):
+                            hits.append(f"{fp.relative_to(self.folder).as_posix()}:{i}: {line.strip()[:200]}")
+                            if len(hits) >= 200:
+                                return "\n".join(hits) + "\n(stopped at 200 matches)"
+                except OSError:
+                    pass
+        return "\n".join(hits) or "No matches."
+
+    def write_file(self, path, content):
+        p = self._path(path)
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(content, "utf-8")
+        return f"Wrote {path} ({len(content.splitlines())} lines)."
+
+    def edit_file(self, path, old, new):
+        p = self._path(path)
+        text = p.read_text("utf-8", "replace")
+        n = text.count(old)
+        if n != 1:
+            return f"Not changed: the text to replace appears {n} times in {path}. Give a longer, unique piece."
+        p.write_text(text.replace(old, new, 1), "utf-8")
+        return f"Edited {path}."
+
+    def use_java(self, version):
+        self.java = ensure_java(version, lambda m: _port_update(self.pid, log=m, step=m))
+        return f"Builds now use Java {version}."
+
+    def run_build(self, task="build"):
+        if task not in ("build", "clean build", "assemble", "clean assemble", "dependencies", "tasks"):
+            return "Use one of: build, clean build, assemble, clean assemble, dependencies, tasks."
+        win = os.name == "nt"
+        wrapper = self.folder / ("gradlew.bat" if win else "gradlew")
+        if not wrapper.exists():
+            return "This repo has no Gradle wrapper (gradlew), so ModHub can't build it."
+        if not win:
+            os.chmod(wrapper, 0o755)
+        if not self.java:
+            self.java = ensure_java(21, lambda m: _port_update(self.pid, log=m, step=m))
+        env = {**os.environ, "JAVA_HOME": str(self.java), "PATH": str(Path(self.java) / "bin") + os.pathsep + os.environ.get("PATH", ""),
+               "GRADLE_OPTS": "-Dorg.gradle.daemon=false"}
+        cmd = (["cmd", "/c", str(wrapper)] if win else [str(wrapper)]) + task.split() + ["--console=plain", "--no-daemon", "--stacktrace"]
+        _port_update(self.pid, step=f"Building ({task})")
+        try:
+            self.proc = subprocess.Popen(cmd, cwd=str(self.folder), env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                         text=True, encoding="utf-8", errors="replace",
+                                         creationflags=0x08000000 if win else 0, start_new_session=not win)
+            out, _ = self.proc.communicate(timeout=1800)
+            code = self.proc.returncode
+        except subprocess.TimeoutExpired:
+            self.kill()
+            return "The build took longer than 30 minutes and was stopped."
+        finally:
+            self.proc = None
+        lines = out.splitlines()
+        important = [l for l in lines if re.search(r"(error:|warning: \[removal\]|FAILURE|What went wrong|BUILD |Could not|cannot find symbol|> Task .*FAILED)", l)]
+        tail = "\n".join(lines[-150:])
+        summary = "\n".join(important[:80])
+        jars = [j.relative_to(self.folder).as_posix() for j in self.folder.glob("**/build/libs/*.jar")
+                if not re.search(r"-(sources|dev|javadoc|shadow-dev)\.jar$", j.name)]
+        return (f"Exit code {code} ({'success' if code == 0 else 'failed'}).\n"
+                + (f"Jars in build/libs: {', '.join(jars[:10])}\n" if jars else "")
+                + (f"\nKey lines:\n{summary[:6000]}\n" if summary else "")
+                + f"\nLast lines of output:\n{tail[-9000:]}")
+
+    def fetch_url(self, url):
+        u = urllib.parse.urlparse(url)
+        if u.scheme != "https" or (u.hostname or "").lower() not in PORT_FETCH_HOSTS:
+            return "ModHub only reads pages from known modding sites (Fabric, NeoForge, Forge, Quilt, Mojang, Modrinth, GitHub, Gradle)."
+        raw = _download(url, 3_000_000, "page").decode("utf-8", "replace")
+        if "<html" in raw[:500].lower():
+            raw = re.sub(r"(?s)<(script|style)[^>]*>.*?</\1>", " ", raw)
+            raw = re.sub(r"<[^>]+>", " ", raw)
+            raw = re.sub(r"[ \t]+", " ", raw)
+            raw = re.sub(r"\n\s*\n+", "\n", raw)
+        return raw[:30000]
+
+    def list_branches(self):
+        u = urllib.parse.urlparse(self.info["repo"])
+        parts = [p for p in u.path.split("/") if p]
+        if u.netloc.lower() != "github.com":
+            return "Branch list only works for GitHub repos."
+        names = [b["name"] for b in http_json("GET", f"https://api.github.com/repos/{parts[0]}/{parts[1]}/branches?per_page=100") or []]
+        return "\n".join(names) or "No branches found."
+
+    def use_branch(self, name):
+        if not re.fullmatch(r"[A-Za-z0-9._/\-]{1,100}", name or ""):
+            return "That isn't a branch name."
+        b = fetch_source(self.info["repo"], self.folder, name)
+        return f"Replaced the files with branch {b}. Your earlier edits are gone, so start again from this branch."
+
+    def kill(self):
+        p = self.proc
+        if not p:
+            return
+        try:
+            if os.name == "nt":
+                subprocess.run(["taskkill", "/T", "/F", "/PID", str(p.pid)], capture_output=True, creationflags=0x08000000)
+            else:
+                os.killpg(p.pid, 9)
+        except Exception:
+            try:
+                p.kill()
+            except Exception:
+                pass
+
+
+PORT_TOOL_SPECS = [
+    {"name": "list_files", "description": "List files and folders in the mod's source (build output and .git are skipped).",
+     "input_schema": {"type": "object", "properties": {"path": {"type": "string"}, "depth": {"type": "integer", "description": "1 to 6"}}}},
+    {"name": "read_file", "description": "Read a text file with line numbers. Up to 600 lines at a time.",
+     "input_schema": {"type": "object", "properties": {"path": {"type": "string"}, "start_line": {"type": "integer"}, "end_line": {"type": "integer"}}, "required": ["path"]}},
+    {"name": "search", "description": "Search file contents with a regular expression. Optional path and filename glob like *.java.",
+     "input_schema": {"type": "object", "properties": {"pattern": {"type": "string"}, "path": {"type": "string"}, "glob": {"type": "string"}}, "required": ["pattern"]}},
+    {"name": "write_file", "description": "Create or overwrite a file with new content.",
+     "input_schema": {"type": "object", "properties": {"path": {"type": "string"}, "content": {"type": "string"}}, "required": ["path", "content"]}},
+    {"name": "edit_file", "description": "Replace one exact, unique piece of text in a file.",
+     "input_schema": {"type": "object", "properties": {"path": {"type": "string"}, "old": {"type": "string"}, "new": {"type": "string"}}, "required": ["path", "old", "new"]}},
+    {"name": "run_build", "description": "Run the Gradle wrapper. task is one of: build, clean build, assemble, clean assemble, dependencies, tasks. Returns the key error lines and the end of the output.",
+     "input_schema": {"type": "object", "properties": {"task": {"type": "string"}}}},
+    {"name": "use_java", "description": "Switch the Java version used for builds: 17, 21 or 25. ModHub downloads it if needed. Builds start on Java 21.",
+     "input_schema": {"type": "object", "properties": {"version": {"type": "integer"}}, "required": ["version"]}},
+    {"name": "fetch_url", "description": "Read a page or file from a known modding site (Fabric/Quilt/NeoForge/Forge meta and maven, Mojang version manifests, Modrinth API, GitHub, Gradle docs) to look up versions.",
+     "input_schema": {"type": "object", "properties": {"url": {"type": "string"}}, "required": ["url"]}},
+    {"name": "list_branches", "description": "List the repo's branches (GitHub only).", "input_schema": {"type": "object", "properties": {}}},
+    {"name": "use_branch", "description": "Replace the files with another branch of the repo. Earlier edits are lost.",
+     "input_schema": {"type": "object", "properties": {"name": {"type": "string"}}, "required": ["name"]}},
+    {"name": "finish", "description": "Call when the build succeeded. jar is the path of the finished mod jar (not -sources or -dev). notes: what you changed, what you couldn't test, anything you disabled.",
+     "input_schema": {"type": "object", "properties": {"jar": {"type": "string"}, "notes": {"type": "string"}}, "required": ["jar", "notes"]}},
+    {"name": "give_up", "description": "Call when the port isn't possible or would need a rewrite. Explain why in plain words.",
+     "input_schema": {"type": "object", "properties": {"reason": {"type": "string"}}, "required": ["reason"]}},
+]
+
+
+
+
+def _pt_today():
+    try:
+        from zoneinfo import ZoneInfo
+        return datetime.now(ZoneInfo("America/Los_Angeles")).strftime("%Y-%m-%d")
+    except Exception:
+        return datetime.now(timezone(timedelta(hours=-8))).strftime("%Y-%m-%d")
+
+
+def _port_system(info):
+    return (port_task_text(info).split("## Steps")[0] + f"""
+You're running inside ModHub, a desktop mod manager, with no terminal. You work only through the tools you have:
+read, search and edit files in the mod's folder, run the Gradle build, switch Java versions, and read pages from
+known modding sites to look up versions. There is no git; the folder holds the default branch's files
+(use list_branches and use_branch if another branch is a better starting point, before you edit anything).
+
+How to work:
+1. Look at the build files (build.gradle(.kts), settings.gradle, gradle.properties, gradle/wrapper/gradle-wrapper.properties)
+   and the mod metadata (fabric.mod.json, quilt.mod.json, META-INF/mods.toml or META-INF/neoforge.mods.toml).
+2. Look up the right versions for Minecraft {info['version']} with fetch_url (for Fabric: https://meta.fabricmc.net/v2/versions/loader/{info['version']}
+   and https://meta.fabricmc.net/v2/versions/yarn/{info['version']}; Fabric API on https://api.modrinth.com/v2/project/fabric-api/version).
+   Never guess a version number: check it. Update the build files, the Gradle wrapper version if the loom/plugin needs it,
+   and the version range in the metadata.
+3. Build. Read the error lines carefully and fix them one at a time with the smallest change that works, keeping the code style.
+   Before editing a file, read the lines you're changing, and copy the old text exactly in edit_file.
+   When an API changed, port to the new API instead of deleting the feature. Use use_java if the build asks for another Java version.
+4. If one feature truly can't be ported, disable just that part and say so in your notes.
+5. When the build succeeds, call finish with the jar path and short notes. If the port needs a rewrite, call give_up.
+
+Always act through a tool call; don't stop to ask questions, nobody can answer them.
+Rules: personal use only. Don't change the license, credits or mod id. Keep your messages short; the person sees
+each step as a one-line status. Read only what you need.""")
+
+
+def _say(tool, args):
+    """What a tool call looks like as a one-line status for people."""
+    return {"list_files": lambda: f"Looking around {args.get('path') if args.get('path') not in (None, '', '.', './') else 'the project'}",
+            "read_file": lambda: f"Reading {args.get('path', '')}",
+            "search": lambda: f"Searching for {str(args.get('pattern', ''))[:50]}",
+            "write_file": lambda: f"Writing {args.get('path', '')}",
+            "edit_file": lambda: f"Editing {args.get('path', '')}",
+            "run_build": lambda: "Building the mod",
+            "use_java": lambda: f"Switching to Java {int(args.get('version') or 21)}",
+            "fetch_url": lambda: f"Looking up {urllib.parse.urlparse(str(args.get('url', ''))).netloc}",
+            "list_branches": lambda: "Checking the repo's branches",
+            "use_branch": lambda: f"Switching to branch {args.get('name', '')}",
+            "finish": lambda: "Finishing up", "give_up": lambda: "Stopping"}.get(tool, lambda: str(tool))()
+
+
+def _trim_history(contents):
+    """Keep each request small enough for the free limits: old tool output is shortened once it gets long."""
+    if sum(len(json.dumps(c)) for c in contents) < 280_000:
+        return
+    for c in contents[1:-6]:
+        for p in c.get("parts") or []:
+            r = (p.get("functionResponse") or {}).get("response") or {}
+            for k in ("result", "error"):
+                if isinstance(r.get(k), str) and len(r[k]) > 600:
+                    r[k] = r[k][:300] + "\n[older output shortened]"
+            if isinstance((p.get("functionCall") or {}).get("args", {}).get("content"), str) and len(p["functionCall"]["args"]["content"]) > 600:
+                p["functionCall"]["args"]["content"] = p["functionCall"]["args"]["content"][:200] + "\n[written in full earlier]"
+
+
+def _answer_dangling(contents, why):
+    """Gemini needs an answer for every tool call. A port stopped mid-step left some without one."""
+    if contents and contents[-1].get("role") == "model":
+        calls = [p["functionCall"] for p in contents[-1].get("parts") or [] if "functionCall" in p]
+        if calls:
+            contents.append({"role": "user", "parts": [{"functionResponse": {**({"id": c["id"]} if c.get("id") else {}),
+                             "name": c.get("name", ""), "response": {"error": why}}} for c in calls]})
+        else:
+            contents.append({"role": "user", "parts": [{"text": "Keep going."}]})
+
+
+def run_port_agent(pid):
+    rec = _port_rec(pid)
+    folder = Path(rec["dir"])
+    info = {k: rec.get(k) for k in ("name", "url", "repo", "license", "version", "loader", "key")}
+    info["latest"] = rec.get("latest", "")
+    chat_file = folder / ".modhub-port" / "chat.json"
+    chat_file.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        saved = json.loads(chat_file.read_text("utf-8"))
+    except (OSError, ValueError):
+        saved = {}
+    contents = saved.get("contents") or [{"role": "user", "parts": [{"text": f"Port {info['name']} to Minecraft {info['version']} ({info['loader']}). Start by looking at the build files."}]}]
+    _answer_dangling(contents, "Not run: the port was paused here. Carry on.")
+    steps = int(rec.get("turns") or 0)
+    java_v = rec.get("java")
+    tools = PortTools(pid, folder, info, ensure_java(java_v) if java_v and (JAVA_DIR / str(java_v)).exists() else None)
+    run = PORT_RUNS[pid]
+    run["tools"] = tools
+    _port_update(pid, state="working", error="", step="Starting")
+    body_base = {"systemInstruction": {"parts": [{"text": _port_system(info)}]},
+                 "tools": [{"functionDeclarations": [{"name": t["name"], "description": t["description"],
+                                                      **({"parameters": _gemini_schema(t["input_schema"])} if t["input_schema"].get("properties") else {})}
+                                                     for t in PORT_TOOL_SPECS]}],
+                 "toolConfig": {"functionCallingConfig": {"mode": "AUTO"}},
+                 "generationConfig": {"maxOutputTokens": 16000, "temperature": 1.0}}
+    say = lambda m: _port_update(pid, step=m)
+    save = lambda: chat_file.write_text(json.dumps({"contents": contents, "engine": "gemini"}), "utf-8")
+    nudges = 0
+    try:
+        for _ in range(PORT_TURNS):
+            if run["stop"].is_set():
+                _port_update(pid, state="stopped", step="Stopped", log="You stopped the port.")
+                return
+            _trim_history(contents)
+            resp, model = _gemini_call({**body_base, "contents": contents}, say, run["stop"])
+            cand = (resp.get("candidates") or [{}])[0]
+            parts = [p for p in ((cand.get("content") or {}).get("parts") or []) if p]
+            steps += 1
+            _port_update(pid, turns=steps, model=_model_label(model))
+            if not parts:
+                nudges += 1
+                if nudges > 4:
+                    raise UserError(f"Gemini stopped answering ({cand.get('finishReason') or (resp.get('promptFeedback') or {}).get('blockReason') or 'no reply'}). Try again later.")
+                contents.append({"role": "user", "parts": [{"text": "Your last reply came through empty. Carry on with a tool call."}]})
+                continue
+            contents.append({"role": "model", "parts": parts})
+            text = " ".join(p.get("text", "") for p in parts if p.get("text") and not p.get("thought")).strip()
+            if text:
+                _port_update(pid, log=text.splitlines()[0][:300])
+            calls = [p["functionCall"] for p in parts if "functionCall" in p]
+            save()
+            if not calls:
+                nudges += 1
+                if nudges > 6:
+                    raise UserError("Gemini kept talking instead of working. Try again.")
+                contents.append({"role": "user", "parts": [{"text": "Nobody can answer questions here. Keep going with the tools: call finish when the build works, or give_up if it can't be done."}]})
+                continue
+            nudges = 0
+            results = []
+            for c in calls:
+                name, args = c.get("name"), dict(c.get("args") or {})
+                ans = lambda out, err=False: results.append({"functionResponse": {**({"id": c["id"]} if c.get("id") else {}), "name": name,
+                                                                                  "response": {"error" if err else "result": str(out)[:60000]}}})
+                if run["stop"].is_set():
+                    break
+                say_ = _say(name, args)
+                _port_update(pid, step=say_, log=say_)
+                if name == "finish":
+                    jar = tools._path(args.get("jar", ""))
+                    if not jar.is_file() or jar.suffix != ".jar":
+                        ans("That jar doesn't exist. Check the path from the build output.", True)
+                        continue
+                    out = folder / PORT_OUTPUT
+                    out.mkdir(exist_ok=True)
+                    for old in out.glob("*.jar"):
+                        old.unlink()
+                    shutil.copy2(jar, out / jar.name)
+                    (folder / "PORT_NOTES.md").write_text(str(args.get("notes", "")), "utf-8")
+                    _port_update(pid, state="done", step="Ready. Added on your next install", jar=str(out / jar.name), log=f"Built {jar.name}.")
+                    ans("Done.")
+                    contents.append({"role": "user", "parts": results})
+                    save()
+                    return
+                if name == "give_up":
+                    (folder / "PORT_NOTES.md").write_text(str(args.get("reason", "")), "utf-8")
+                    _port_update(pid, state="failed", step="This one can't be ported", error=str(args.get("reason", ""))[:1500],
+                                 log="Gave up: " + str(args.get("reason", ""))[:200])
+                    return
+                try:
+                    for k in ("depth", "start_line", "end_line", "version"):
+                        if isinstance(args.get(k), float):
+                            args[k] = int(args[k])
+                    fn = getattr(tools, name, None) if name in {t["name"] for t in PORT_TOOL_SPECS} else None
+                    out = fn(**args) if fn else f"Unknown tool {name}."
+                    if name == "use_java":
+                        _port_update(pid, java=int(args.get("version")))
+                    ans(out)
+                except UserError as e:
+                    ans(e, True)
+                except Exception as e:
+                    ans(f"{type(e).__name__}: {e}", True)
+            if run["stop"].is_set():
+                save()
+                _port_update(pid, state="stopped", step="Stopped", log="You stopped the port.")
+                return
+            contents.append({"role": "user", "parts": results})
+            save()
+        _port_update(pid, state="paused", step="Paused after many steps", log="Took a lot of steps. Continue to keep going.")
+    except GeminiLimit as e:
+        _port_update(pid, state="paused", step=str(e), error="", log="Paused until the free limit resets.")
+    except UserError as e:
+        if run["stop"].is_set():
+            _port_update(pid, state="stopped", step="Stopped", log="You stopped the port.")
+        else:
+            _port_update(pid, state="paused" if "busy" in str(e) or "reach" in str(e) else "failed", step=str(e), error=str(e), log=str(e))
+    except Exception as e:
+        traceback.print_exc()
+        _port_update(pid, state="failed", step="Something went wrong", error=str(e), log=f"Error: {e}")
+    finally:
+        try:
+            save()
+        except Exception:
+            pass
+        PORT_RUNS.pop(pid, None)
+
+
+def _start_port_thread(pid):
+    if pid in PORT_RUNS:
+        raise UserError("That port is already running.")
+    PORT_RUNS[pid] = {"stop": threading.Event()}
+    t = threading.Thread(target=run_port_agent, args=(pid,), daemon=True, name=f"port-{pid}")
+    PORT_RUNS[pid]["thread"] = t
+    t.start()
+
+
+def port_builtin_start_job(job, key, gv, loader):
+    _feature("modport")
+    if not port_settings()["has_key"]:
+        raise UserError("Add your free Gemini key first.")
+    info = port_info(key, gv, loader)
+    if not info["repo"]:
+        raise UserError(f"{info['name']} doesn't link to public source code, so there's nothing to port from.")
+    pid = f"{safe_name(info['slug'] or key.replace(':', '-'))}-{gv}-{loader}".replace(" ", "-")
+    if pid in PORT_RUNS:
+        raise UserError("That port is already running.")
+    folder = PORTS_DIR / pid
+    PORTS_DIR.mkdir(parents=True, exist_ok=True)
+    job.progress = 0.2
+    job.log(f"Downloading the source of {info['name']}...")
+    branch = fetch_source(info["repo"], folder)
+    shutil.rmtree(folder / ".modhub-port", ignore_errors=True)
+    (folder / PORT_TASK_FILE).write_text(port_task_text(info), "utf-8")
+    with CFG_LOCK:
+        CFG.setdefault("ports", {})[pid] = {
+            "id": pid, "key": key, "name": info["name"], "icon": info.get("icon", ""), "url": info["url"],
+            "version": gv, "loader": loader, "dir": str(folder), "repo": info["repo"], "branch": branch,
+            "license": info["license"], "latest": info.get("latest", ""), "created": now_iso(), "jar": None,
+            "engine": "builtin", "state": "working", "step": "Starting", "log": [], "turns": 0}
+        save_config(CFG)
+    OPENABLE.add(str(folder))
+    _start_port_thread(pid)
+    return {"id": pid, "builtin": True}
+
+
+def port_stop(pid):
+    run = PORT_RUNS.get(pid)
+    if run:
+        run["stop"].set()
+        t = run.get("tools")
+        if t:
+            t.kill()
+    return ports_view()
+
+
+def port_continue(pid):
+    _feature("modport")
+    rec = _port_rec(pid)
+    if not rec or rec.get("engine") != "builtin":
+        raise UserError("That port can't be continued here.")
+    if not Path(rec["dir"]).exists():
+        raise UserError("That port's folder is gone.")
+    _start_port_thread(pid)
+    return ports_view()
 
 
 def port_add_jar(body):
@@ -5344,6 +6160,12 @@ def port_add_jar(body):
 
 
 def port_remove(pid):
+    run = PORT_RUNS.get(pid)
+    if run:
+        run["stop"].set()
+        if run.get("tools"):
+            run["tools"].kill()
+        run["thread"].join(timeout=10)
     with CFG_LOCK:
         p = (CFG.get("ports") or {}).pop(pid, None)
         save_config(CFG)
@@ -6243,6 +7065,17 @@ def api(path, body):
                                  body.get("loader") or "fabric")}
     if path == "/api/ports":
         return ports_view()
+    if path == "/api/port/start_builtin":
+        _feature("modport")
+        return {"job": start_job(port_builtin_start_job, body.get("key") or "", (body.get("version") or "").strip(),
+                                 body.get("loader") or "fabric")}
+    if path == "/api/port/stop":
+        return port_stop(body.get("id"))
+    if path == "/api/port/continue":
+        return port_continue(body.get("id"))
+    if path == "/api/port/settings":
+        _feature("modport")
+        return set_port_settings(body) if body else port_settings()
     if path == "/api/port/relaunch":
         with CFG_LOCK:
             p = (CFG.get("ports") or {}).get(body.get("id"))
@@ -7888,6 +8721,36 @@ h3{font:700 18px/1.3 var(--display);margin:0}
 input[type=text],input[type=password],input:not([type]),select{height:40px;width:100%;padding:0 12px;border-radius:8px;border:1px solid var(--edge);background:var(--deep);outline:none}
 input:focus,select:focus{border-color:var(--accent)}
 input::placeholder{color:var(--faint)}
+.port-step{margin:16px 0 10px}
+.ai-intro{margin:0 0 18px}
+.ai-intro .ai-top{display:flex;gap:14px;align-items:flex-start;margin-bottom:12px}
+.ai-intro h3{margin:2px 0 4px}
+.ai-intro .help{margin:0}
+.ckey-in{display:flex;gap:8px}
+.ckey-in input{flex:1;font-family:ui-monospace,Consolas,monospace;font-size:13px}
+.ckey-on{display:flex;align-items:center;gap:10px;padding:10px 14px;background:var(--deep);border-radius:10px;font-size:14px;flex-wrap:wrap}
+.ckey-on .y{color:var(--ready);font-weight:800}
+.ckey-on span:nth-child(2){flex:1;min-width:180px}
+details.howto{margin:12px 0 0;border:1px solid var(--edge);border-radius:12px;padding:0 14px;background:rgb(var(--hi) / .02)}
+details.howto summary{cursor:pointer;padding:11px 0;font-weight:650;font-size:14px;color:var(--text)}
+details.howto ol{margin:0 0 6px;padding-left:20px;display:grid;gap:9px;font-size:14px;color:var(--muted);line-height:1.5}
+details.howto ol b{color:var(--text)}
+details.howto ol a{color:var(--accent-2)}
+details.howto code{font-size:12.5px;background:var(--deep);padding:1px 6px;border-radius:5px}
+details.howto .help{margin:6px 0 12px}
+.port.porting{box-shadow:inset 0 0 0 1px rgb(var(--acc) / .35)}
+.pnow{display:flex;align-items:center;gap:10px;margin-top:12px;font-weight:600;font-size:14px;line-height:1.45}
+.plog{list-style:none;margin:10px 0 0;padding:10px 12px;background:var(--deep);border-radius:10px;display:grid;gap:4px;max-height:180px;overflow:auto}
+.plog li{font-size:13px;color:var(--faint);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.plog li.now{color:var(--muted)}
+.pmeta{font-size:12.5px;color:var(--faint);margin-top:8px;min-height:2px}
+.eng-sw{font-size:12.5px;color:var(--faint);margin:12px 0 0}
+.foot .eng-sw{margin:0;align-self:center}
+.linkish{background:none;border:0;padding:0;font:inherit;color:var(--muted);text-decoration:underline;text-underline-offset:2px;text-decoration-color:rgb(var(--hi) / .25);cursor:pointer}
+.linkish:hover{color:var(--text);text-decoration-color:currentColor}
+.cc-back{margin:8px 0 0}
+.ai-intro.ai-quiet{background:none;border:0;box-shadow:none;padding:0;margin:0 0 14px}
+.ai-intro.ai-quiet .eng-sw{margin:0}
 .field-label{display:block;font-weight:650;font-size:13.5px;margin-bottom:7px}
 .help{color:var(--faint);font-size:13px;margin-top:7px}
 .seg{display:inline-flex;background:var(--deep);border:1px solid var(--edge);border-radius:9px;padding:3px;gap:2px}
@@ -9391,7 +10254,7 @@ section.enter > :nth-child(n+6){animation-delay:.2s}
     <section id="tab-ports" class="hidden">
       <div class="page-h"><div>
         <h1>Ports</h1>
-        <p class="lede">Mods Claude is updating for you. Finished ones are added the next time you install.</p>
+        <p class="lede" id="portsLede">Mods Claude is updating for you. Finished ones are added the next time you install.</p>
       </div></div>
       <div id="toolsWarn"></div>
       <div id="ports"></div>
@@ -9447,6 +10310,10 @@ section.enter > :nth-child(n+6){animation-delay:.2s}
         <section class="card hidden" id="storageCard">
           <div class="card-h"><span class="card-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v6c0 1.7 3.6 3 8 3s8-1.3 8-3V5"/><path d="M4 11v6c0 1.7 3.6 3 8 3s8-1.3 8-3v-6"/></svg></span><div><h3>Storage <span class="beta-tag">Beta</span></h3><p>See what takes up space, and clear out what you don't need.</p></div></div>
           <div id="storageBody"><button class="btn" id="storageGo">See what's using space</button></div>
+        </section>
+        <section class="card hidden" id="portCard">
+          <div class="card-h"><span class="card-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14.7 6.3a4 4 0 0 0-5.4 5.4L3 18l3 3 6.3-6.3a4 4 0 0 0 5.4-5.4l-2.5 2.5-2.4-.6-.6-2.4z"/></svg></span><div><h3>Porting <span class="beta-tag">Beta</span></h3><p id="portCardSub"></p></div></div>
+          <div id="portSet"></div>
         </section>
         <section class="card hidden" id="devCard">
           <div class="card-h"><span class="card-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 9l-4 3 4 3M16 9l4 3-4 3M13.5 6l-3 12"/></svg></span><div><h3>Developer <span class="dev-badge">Only you</span></h3><p>Switch on the tools you want. Point at one to see what it does.</p></div></div>
@@ -9692,6 +10559,7 @@ function go(tab) {
   if (tab === "instances" && S) renderInstances();
   if (tab === "discover" && S && (!discData || discStale)) loadDiscover();
   if (tab === "home" && S) renderHome();
+  if (tab === "settings" && S) renderPortCard();
   window.scrollTo(0, 0);
 }
 $$(".nav").forEach(b => b.onclick = () => go(b.dataset.tab));
@@ -10136,8 +11004,8 @@ function renderOutcome(res, gv, kind, l) {
   }
   if (missing.length) {
     h += `<div class="group"><div class="group-h"><h3>Not out for ${esc(gv)} yet</h3><span class="count">${missing.length}</span></div>
-      <p class="lede" style="font-size:14px;margin:-4px 0 12px">${kind === "install" ? "ModHub keeps an eye on these and tells you when they come out, so you can add them with one click." : "Choose Install again later to pick up updates."} Or have Claude port a mod for you now.</p>
-      <div class="list">${missing.map(i => resultRow(i, gv, i.kind === "mod" && i.source === "modrinth" ? ` <button class="btn sm" data-port="${esc(i.key)}">Port with Claude</button>` : "")).join("")}</div></div>`;
+      <p class="lede" style="font-size:14px;margin:-4px 0 12px">${kind === "install" ? "ModHub keeps an eye on these and tells you when they come out, so you can add them with one click." : "Choose Install again later to pick up updates."} Or have ${feat("modport") ? "ModHub" : "Claude"} port a mod for you now.</p>
+      <div class="list">${missing.map(i => resultRow(i, gv, i.kind === "mod" && i.source === "modrinth" ? ` <button class="btn sm" data-port="${esc(i.key)}">${feat("modport") ? "Port with ModHub" : "Port with Claude"}</button>` : "")).join("")}</div></div>`;
   }
   if (attn.length) {
     h += `<div class="group"><div class="group-h"><h3>Needs you</h3><span class="count">${attn.length}</span></div>
@@ -10255,8 +11123,147 @@ function wireCcGuide(root, onCheck) {
   const c = root.querySelector("[data-cccheck]"); if (c) c.onclick = onCheck;
 }
 
+
+/* ---------- Port with ModHub (beta): a free Gemini key, or Claude Code if you have it ---------- */
+const GEMINI_GUIDE = `<details class="howto"><summary>How do I get a free Gemini key?</summary>
+  <ol>
+    <li><b>Open Google AI Studio.</b> Go to <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">aistudio.google.com/apikey</a> and sign in with any Google account. It's free, and there's no card to add.</li>
+    <li><b>Make a key.</b> Choose <b>Create API key</b>. If it asks for a project, pick the one it suggests or make a new one.</li>
+    <li><b>Copy the key</b> and paste it in here, then choose Save. ModHub checks it works and keeps it on this computer only.</li>
+  </ol>
+  <p class="help">The free tier has a daily limit. If a big port uses it up, ModHub pauses and you can continue once it resets. To do the port, the mod's public source code is sent to Gemini, and Google may use free-tier requests to improve its products.</p>
+</details>`;
+function aiKeyBox(st, onSaved) {
+  const box = document.createElement("div");
+  box.className = "ckey";
+  const draw = () => {
+    box.innerHTML = st.has_key
+      ? `<div class="ckey-on"><span class="y">✓</span><span>Using your Gemini key ending in <b>${esc(st.key_end)}</b></span><button class="btn sm quiet" data-ck="change">Change</button><button class="btn sm quiet" data-ck="remove">Remove</button></div>`
+      : `<div class="ckey-in"><input type="password" id="ckIn" placeholder="Paste your free Gemini key" autocomplete="off" spellcheck="false"><button class="btn go" data-ck="save">Save</button></div>${GEMINI_GUIDE}`;
+    const q = s => box.querySelector(s);
+    if (q('[data-ck="change"]')) q('[data-ck="change"]').onclick = () => { st = {...st, has_key: false}; draw(); setTimeout(() => q("#ckIn") && q("#ckIn").focus(), 30); };
+    if (q('[data-ck="remove"]')) q('[data-ck="remove"]').onclick = async () => { st = await api("/api/port/settings", {key: ""}); draw(); onSaved && onSaved(st); };
+    if (q('[data-ck="save"]')) {
+      const save = async () => {
+        const v = q("#ckIn").value.trim(); if (!v) { q("#ckIn").focus(); return; }
+        const b = q('[data-ck="save"]'); b.disabled = true; b.innerHTML = '<span class="spin"></span>';
+        try { st = await api("/api/port/settings", {key: v}); toast("Saved your Gemini key"); draw(); onSaved && onSaved(st); }
+        catch (e) { toast(e.message); b.disabled = false; b.textContent = "Save"; }
+      };
+      q('[data-ck="save"]').onclick = save;
+      q("#ckIn").onkeydown = e => { if (e.key === "Enter") save(); };
+    }
+  };
+  draw();
+  return box;
+}
+async function setEngine(engine) {
+  const st = await api("/api/port/settings", {engine});
+  if (portsData) portsData.ai = st;
+  return st;
+}
+// a quiet, one-line way to switch engines; the default stays front and centre
+const engineSwitch = (st, id) => st.engine === "claude_code"
+  ? `<p class="eng-sw" id="${id}">Using Claude Code. <button class="linkish" data-engine="modhub">Use ModHub's free porting instead</button></p>`
+  : `<p class="eng-sw" id="${id}">Already pay for Claude? <button class="linkish" data-engine="claude_code">Use Claude Code instead</button></p>`;
+async function renderPortCard() {
+  const card = $("#portCard");
+  card.classList.toggle("hidden", !feat("modport"));
+  if (!feat("modport")) return;
+  let st; try { st = await api("/api/port/settings", {}); } catch (e) { return; }
+  const wrap = $("#portSet"); wrap.innerHTML = "";
+  $("#portCardSub").textContent = st.engine === "claude_code"
+    ? "Ports run in Claude Code, using your Claude plan."
+    : "ModHub can port mods that aren't out for your version yet. It uses your own free Gemini key, which stays on this computer.";
+  if (st.engine !== "claude_code") wrap.appendChild(aiKeyBox(st));
+  wrap.insertAdjacentHTML("beforeend", engineSwitch(st, "portEngSw"));
+  wrap.querySelectorAll("[data-engine]").forEach(b => b.onclick = async () => { await setEngine(b.dataset.engine); renderPortCard(); });
+}
+
+async function openPortModhub(item, gv, ldr) {
+  const body = $("#portBody");
+  body.innerHTML = `<h2>Port ${esc(item.name)} to ${esc(gv)}</h2><p class="now"><span class="spin"></span>&nbsp; Looking up its source code</p>`;
+  openModal("#portModal");
+  let info, st;
+  try { [info, st] = await Promise.all([api("/api/port/info", {key: item.key, version: gv, loader: ldr}), api("/api/port/settings", {})]); }
+  catch (e) { body.innerHTML = `<h2>Port ${esc(item.name)}</h2><div class="banner err"><div class="grow"><b>Couldn't look this mod up</b><p>${esc(e.message)}</p></div></div><div class="foot"><button class="btn" data-close>Close</button></div>`; return; }
+  body.innerHTML = `
+    <h2>Port ${esc(info.name)} to ${esc(gv)} <span class="beta-tag">Beta</span></h2>
+    <p class="lede">ModHub updates the mod's code for Minecraft ${esc(gv)} (${LOADER_NAMES[ldr]}) and builds it, right here. Nothing else to install: ModHub downloads the code, and Java if the build needs it.</p>
+    <dl class="facts">
+      <dt>Source code</dt><dd>${info.repo ? `<a href="${esc(info.repo)}" target="_blank" rel="noopener">${esc(info.repo.replace("https://", ""))}</a>` : `<span style="color:var(--missing)">Not public, so it can't be ported</span>`}</dd>
+      <dt>License</dt><dd>${esc(info.license)}</dd>
+      <dt>Supports up to</dt><dd>Minecraft ${esc(info.latest || "unknown")}</dd>
+    </dl>
+    ${info.all_rights_reserved ? `<div class="banner warn" style="margin:0 0 14px"><div class="grow"><b>All rights reserved</b><p>The author keeps every right to this mod. Use your port only on your own computer, and never share it.</p></div></div>` : ""}
+    <div class="port-step"><span class="field-label">Your free Gemini key</span><div id="portKey"></div></div>
+    <details class="howto"><summary>How does porting work?</summary>
+      <ol>
+        <li><b>ModHub downloads the mod's source code</b> from ${info.repo ? esc(new URL(info.repo).hostname) : "its public repo"} into its own folder.</li>
+        <li><b>Gemini reads the build files</b>, looks up the right versions for Minecraft ${esc(gv)}, and updates them.</li>
+        <li><b>ModHub builds the mod</b>, and Gemini fixes whatever breaks, one error at a time. You can watch each step on the Ports page.</li>
+        <li><b>When it builds, the new jar is added</b> the next time you install, with notes on what changed.</li>
+      </ol>
+      <p class="help">Small updates usually take a few minutes. Mods built on parts of the game that changed a lot take longer, and some can't be ported; ModHub stops and says why. Ports are for your own use only.</p>
+    </details>
+    <div id="portOut"></div>
+    <details class="notes" style="margin-top:14px"><summary>Already have an updated jar? Add it instead</summary>
+      <div class="picker" style="margin-top:10px"><input id="jarPath" placeholder="Choose the .jar file"><button class="btn" data-browse="#jarPath" data-kind="file" data-title="Choose the updated mod jar">Browse</button><button class="btn go" id="addJar">Add</button></div>
+    </details>
+    <div class="foot">
+      <span class="eng-sw grow">Already pay for Claude? <button class="linkish" id="useCC">Use Claude Code instead</button></span>
+      <button class="btn quiet" data-close>Cancel</button>
+      <button class="btn go" id="portGo" ${info.repo && st.has_key ? "" : "disabled"}>Start porting</button>
+    </div>`;
+  $("#portKey").appendChild(aiKeyBox(st, ns => { st = ns; $("#portGo").disabled = !(info.repo && st.has_key); }));
+  $("#useCC").onclick = async () => { await setEngine("claude_code"); openPort(item, gv, ldr); };
+  $("#addJar").onclick = async () => {
+    try {
+      await api("/api/port/add_jar", {key: item.key, version: gv, loader: ldr, path: $("#jarPath").value, name: info.name, icon: info.icon, url: info.url});
+      closeModals(); toast(`Added your jar for ${info.name}. Choose Install to use it.`); refreshPortCount();
+    } catch (e) { $("#portOut").innerHTML = `<div class="banner err"><div class="grow"><p>${esc(e.message)}</p></div></div>`; }
+  };
+  $("#portGo").onclick = async () => {
+    const b = $("#portGo"); b.disabled = true; b.innerHTML = `<span class="spin"></span> Downloading the source`;
+    try {
+      const {job} = await api("/api/port/start_builtin", {key: item.key, version: gv, loader: ldr});
+      await follow(job);
+      closeModals(); toast(`ModHub is porting ${info.name}. Follow along here.`); go("ports");
+    } catch (e) {
+      $("#portOut").innerHTML = `<div class="banner err"><div class="grow"><b>Couldn't start the port</b><p>${esc(e.message)}</p></div></div>`;
+      b.disabled = false; b.textContent = "Start porting";
+    }
+  };
+}
+
+function builtinPortCard(p, st, openNotes) {
+  const log = (p.log || []).slice(-7).reverse();
+  const working = p.status === "working";
+  return `<div class="port ${working ? "porting" : ""}">
+    <div class="port-top">${ico(p)}
+      <div class="body"><div class="t">${link(p, esc(p.name))}</div><div class="s">For Minecraft ${esc(p.version)} with ${LOADER_NAMES[p.loader] || esc(p.loader)}</div></div>
+      <span class="status ${st[0]}">${st[1]}</span>
+    </div>
+    ${working || p.status === "paused" ? `<div class="pnow">${working ? '<span class="spin"></span>' : ""}<span>${esc(p.step || "")}</span></div>` : ""}
+    ${p.status === "failed" && p.error ? `<div class="banner err" style="margin:12px 0 0"><div class="grow"><p>${esc(p.error)}</p></div></div>` : ""}
+    ${log.length && p.status !== "built" ? `<ul class="plog">${log.map((l, i) => `<li class="${i ? "" : "now"}">${esc(l.m)}</li>`).join("")}</ul>` : ""}
+    <div class="pmeta">${p.turns ? `${p.turns} steps${p.model ? ` with ${esc(p.model)}` : ""}` : ""}</div>
+    ${p.notes && p.status === "built" ? `<details class="notes" data-id="${esc(p.id)}" ${openNotes.has(p.id) ? "open" : ""}><summary>What changed</summary><pre>${esc(p.notes.replace(/^#+\s*/gm, ""))}</pre></details>` : ""}
+    <div class="actions">
+      ${working ? `<button class="btn sm" data-pstop="${esc(p.id)}">Stop</button>` : ""}
+      ${["paused", "stopped", "failed"].includes(p.status) ? `<button class="btn sm go" data-pgo="${esc(p.id)}">${p.status === "failed" ? "Try again" : "Continue"}</button>` : ""}
+      ${p.status !== "missing" ? `<button class="btn sm quiet" data-openp="${esc(p.dir)}">Show folder</button>` : ""}
+      <button class="btn sm quiet" data-rmport="${esc(p.id)}">Delete port</button>
+    </div></div>`;
+}
+
 /* ---------- porting ---------- */
 async function openPort(item, gv, ldr) {
+  let eng = null;
+  if (feat("modport")) {
+    try { eng = await api("/api/port/settings", {}); } catch (e) {}
+    if (!eng || eng.engine !== "claude_code") return openPortModhub(item, gv, ldr);
+  }
   const body = $("#portBody");
   body.innerHTML = `<h2>Port ${esc(item.name)} to ${esc(gv)}</h2><p class="now"><span class="spin"></span>&nbsp; Looking up its source code</p>`;
   openModal("#portModal");
@@ -10269,6 +11276,7 @@ async function openPort(item, gv, ldr) {
   body.innerHTML = `
     <h2>Port ${esc(info.name)} to ${esc(gv)}</h2>
     <p class="lede">Claude downloads the mod's source code, updates it for Minecraft ${esc(gv)} (${LOADER_NAMES[ldr]}), and builds it. You'll follow along in a terminal window and approve its steps.</p>
+    ${eng ? `<p class="eng-sw cc-back">Porting with Claude Code. <button class="linkish" id="useMH">Use ModHub's free porting instead</button></p>` : ""}
     <dl class="facts">
       <dt>Source code</dt><dd>${info.repo ? `<a href="${esc(info.repo)}" target="_blank" rel="noopener">${esc(info.repo.replace("https://", ""))}</a>` : `<span style="color:var(--missing)">Not public, so it can't be ported</span>`}</dd>
       <dt>License</dt><dd>${esc(info.license)}</dd>
@@ -10291,6 +11299,7 @@ async function openPort(item, gv, ldr) {
       <button class="btn go" id="portGo" ${canStart ? "" : "disabled"}>Start port</button>
     </div>`;
   wireCcGuide(body, () => openPort(item, gv, ldr));
+  if ($("#useMH")) $("#useMH").onclick = async () => { await setEngine("modhub"); openPortModhub(item, gv, ldr); };
   $("#addJar").onclick = async () => {
     try {
       await api("/api/port/add_jar", {key: item.key, version: gv, loader: ldr, path: $("#jarPath").value, name: info.name, icon: info.icon, url: info.url});
@@ -10325,7 +11334,9 @@ async function loadPorts() {
   await refreshPortCount();
   if (!portsData) return;
   const t = portsData.tools;
-  const missing = [!t.claude && `<a href="https://claude.com/claude-code" target="_blank" rel="noopener">Claude Code</a>`, !t.git && `<a href="https://git-scm.com/downloads" target="_blank" rel="noopener">Git</a>`].filter(Boolean);
+  const ai = portsData.ai, modhubEng = ai && ai.engine !== "claude_code";
+  if (ai) $("#portsLede").textContent = (modhubEng ? "Mods ModHub is updating for you." : "Mods Claude is updating for you.") + " Finished ones are added the next time you install.";
+  const missing = modhubEng ? [] : [!t.claude && `<a href="https://claude.com/claude-code" target="_blank" rel="noopener">Claude Code</a>`, !t.git && `<a href="https://git-scm.com/downloads" target="_blank" rel="noopener">Git</a>`].filter(Boolean);
   const keepOpen = $("#toolsWarn .ccguide") ? $("#toolsWarn .ccguide").open : true;
   const sig = missing.length + ":" + t.claude + t.git + t.java;
   if ($("#toolsWarn").dataset.sig !== sig) {  // don't redraw (and close the guide) on every refresh
@@ -10334,13 +11345,30 @@ async function loadPorts() {
       <div class="card cc-card">${ccGuide(t, keepOpen)}</div>` : "";
     wireCcGuide($("#toolsWarn"), () => { $("#toolsWarn").dataset.sig = ""; loadPorts(); });
   }
+  if (ai) {  // beta: Port with ModHub, set up right here
+    if (!$("#aiIntro")) $("#toolsWarn").insertAdjacentHTML("afterend", `<section class="card ai-intro" id="aiIntro"></section>`);
+    const intro = $("#aiIntro"), k = ai.engine + ":" + ai.has_key + ":" + ai.key_end;
+    if (intro.dataset.k !== k) {
+      intro.dataset.k = k;
+      intro.innerHTML = ai.engine === "claude_code" ? engineSwitch(ai, "aiSw") : `<div class="ai-top"><div class="card-ico"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14.7 6.3a4 4 0 0 0-5.4 5.4L3 18l3 3 6.3-6.3a4 4 0 0 0 5.4-5.4l-2.5 2.5-2.4-.6-.6-2.4z"/></svg></div>
+        <div><h3>Port with ModHub <span class="beta-tag">Beta</span></h3>
+        <p class="help">${ai.has_key ? "You're set up. On the Install page, choose <b>Port with ModHub</b> next to any mod that isn't out for your version yet, and follow along here." : "Free, with nothing to install. Add a free Gemini key once, then choose <b>Port with ModHub</b> next to any mod that isn't out for your version yet."}</p></div></div>
+        <div id="aiKey"></div>${engineSwitch(ai, "aiSw")}`;
+      intro.classList.toggle("ai-quiet", ai.engine === "claude_code");
+      intro.classList.toggle("card", ai.engine !== "claude_code");
+      if ($("#aiKey")) $("#aiKey").appendChild(aiKeyBox(ai, ns => { portsData.ai = ns; intro.dataset.k = ""; loadPorts(); }));
+      intro.querySelectorAll("[data-engine]").forEach(b => b.onclick = async () => { await setEngine(b.dataset.engine); intro.dataset.k = ""; $("#toolsWarn").dataset.sig = ""; loadPorts(); });
+    }
+  } else if ($("#aiIntro")) $("#aiIntro").remove();
   if (!portsData.ports.length) {
-    $("#ports").innerHTML = `<div class="empty">${emptyArt("anvil")}<h3>No ports yet</h3><p>When a mod isn't out for your version, choose <b>Port with Claude</b> in the Install results.</p></div>`;
+    $("#ports").innerHTML = `<div class="empty">${emptyArt("anvil")}<h3>No ports yet</h3><p>When a mod isn't out for your version, choose <b>${ai ? "Port with ModHub" : "Port with Claude"}</b> in the Install results.</p></div>`;
     return;
   }
   const openNotes = new Set($$("details.notes[open]").map(d => d.dataset.id));
   $("#ports").innerHTML = portsData.ports.map(p => {
-    const st = {working: ["working", `<span class="pulse"></span>Claude is working on it`], built: ["built", "Ready. Added on your next install"], missing: ["missing", "Folder was deleted"]}[p.status];
+    const st = {working: ["working", `<span class="pulse"></span>${p.engine === "builtin" ? "ModHub" : "Claude"} is working on it`], built: ["built", "Ready. Added on your next install"], missing: ["missing", "Folder was deleted"],
+      paused: ["working", "Paused"], stopped: ["missing", "Stopped"], failed: ["missing", "Couldn't port this one"]}[p.status] || ["working", esc(p.status)];
+    if (p.engine === "builtin") return builtinPortCard(p, st, openNotes);
     return `<div class="port">
       <div class="port-top">${ico(p)}
         <div class="body"><div class="t">${link(p, esc(p.name))}</div><div class="s">For Minecraft ${esc(p.version)} with ${LOADER_NAMES[p.loader] || esc(p.loader)}</div></div>
@@ -10353,6 +11381,8 @@ async function loadPorts() {
         <button class="btn sm quiet" data-rmport="${esc(p.id)}">Delete port</button>
       </div></div>`;
   }).join("");
+  $$("[data-pstop]").forEach(b => b.onclick = async () => { b.disabled = true; portsData = await api("/api/port/stop", {id: b.dataset.pstop}); setTimeout(loadPorts, 600); });
+  $$("[data-pgo]").forEach(b => b.onclick = async () => { b.disabled = true; try { portsData = await api("/api/port/continue", {id: b.dataset.pgo}); loadPorts(); } catch (e) { toast(e.message); b.disabled = false; } });
   $$("[data-relaunch]").forEach(b => b.onclick = async () => {
     try { const r = await api("/api/port/relaunch", {id: b.dataset.relaunch}); toast(r.launched ? "Opened Claude Code" : "Run: " + r.command); } catch (e) { toast(e.message); }
   });
