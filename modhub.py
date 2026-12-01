@@ -53,7 +53,7 @@ from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-APP_VERSION = "4.7.92"
+APP_VERSION = "4.7.93"
 FROZEN = bool(getattr(sys, "frozen", False))  # running inside ModHub.exe
 # What's new in each version of ModHub, newest first. Shown after an update, before one, and in Settings.
 APP_CHANGES = [
@@ -7517,17 +7517,19 @@ button,input,select{font:inherit;color:inherit}
 .sp-list{position:relative}
 .sp{position:relative;z-index:1}
 #spPill{position:absolute;left:0;right:0;top:0;border-radius:10px;background:var(--stone-2);box-shadow:inset 0 0 0 1px var(--edge),0 6px 16px -10px rgb(0 0 0 / .6);
-  z-index:0;pointer-events:none;transition:transform .45s cubic-bezier(.3,1.3,.4,1),height .3s ease,opacity .2s}
+  z-index:0;pointer-events:none;transition:transform .32s cubic-bezier(.3,1.2,.4,1),height .25s ease,opacity .2s}
 #spPill::before{content:"";position:absolute;left:0;top:8px;bottom:8px;width:3px;border-radius:0 3px 3px 0;background:var(--accent)}
 .sp.hop img{animation:spHop .55s cubic-bezier(.3,1.6,.5,1)}
 @keyframes spHop{35%{transform:translateY(-4px) rotate(-9deg) scale(1.14)}}
-#inv{transition:opacity .16s ease,transform .16s ease,filter .16s ease}
-#inv.swap-out{opacity:.25;transform:translateY(6px) scale(.995);filter:blur(1.5px)}
-#inv.swap-in > *{animation:slotIn .46s cubic-bezier(.2,.9,.3,1) both;animation-delay:calc(var(--i,0) * 22ms)}
+#inv{transition:opacity .1s ease,transform .1s ease}
+#inv.swap-out{opacity:.4;transform:translateY(4px)}
+#inv.swap-in > *{animation:slotIn .36s cubic-bezier(.2,.9,.3,1) both;animation-delay:calc(var(--i,0) * 16ms)}
 @keyframes slotIn{from{opacity:0;transform:translateY(12px) scale(.96)}}
 .lochip{transition:background .25s,border-color .25s,color .25s,box-shadow .25s,transform .35s cubic-bezier(.34,1.45,.55,1)}
 .sp img{width:26px;height:26px;border-radius:7px;flex:none;image-rendering:pixelated;box-shadow:inset 0 0 0 1px rgb(0 0 0 / .2);transition:transform .3s cubic-bezier(.3,1.5,.5,1)}
 .sp:hover img{transform:rotate(-6deg) scale(1.08)}
+.sp:active{transform:scale(.97)}
+.sp{transition:background .15s,color .15s,transform .12s}
 .sp .nm{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .sp .ct{font-size:11.5px;color:var(--faint);font-weight:650}
 .lochip .cv{width:20px;height:20px;border-radius:6px;image-rendering:pixelated;margin-left:-6px;flex:none}
@@ -10250,7 +10252,7 @@ async function pickPack(id) {
   switchLoadout(id, {go: true});
 }
 $("#spNew").onclick = () => { go("library"); openLoadout(null); };
-let switching = null;
+let switching = null, queued = null;
 async function switchLoadout(id, opts = {}) {
   if (!feat("packmotion")) {  // public version: as before
     if (id === S.active_loadout) return;
@@ -10262,8 +10264,15 @@ async function switchLoadout(id, opts = {}) {
     toast(`Switched to ${lo ? lo.name : "loadout"}`);
     return;
   }
-  if (id === S.active_loadout || switching) return;
-  switching = id;
+  if (switching) {  // a click while another switch finishes: remember it instead of ignoring it
+    queued = {id, opts};
+    $$(".sp").forEach(b => b.classList.toggle("on", b.dataset.sp === id)); placePill(true);
+    $$("#loBar [data-lo]").forEach(c => c.classList.toggle("on", c.dataset.lo === id));
+    return;
+  }
+  if (id === S.active_loadout) return;
+  const me = {};
+  switching = me;
   // show the choice straight away: the highlight glides, the cover hops, the chip lights up
   $$(".sp").forEach(b => b.classList.toggle("on", b.dataset.sp === id));
   placePill(true);
@@ -10279,22 +10288,28 @@ async function switchLoadout(id, opts = {}) {
   const t0 = performance.now();
   try {
     const st = await api("/api/loadouts/switch", {id});
-    const wait = 150 - (performance.now() - t0);  // let the old slots finish fading
+    const wait = 90 - (performance.now() - t0);  // let the old slots fade a touch
     if (wait > 0) await new Promise(r => setTimeout(r, wait));
     S = st;
     inameOwn = false;
     lastResults = []; $("#results").innerHTML = "";
-    renderAll(); renderVersions(getVersion()); updateSteps();
+    if (queued && queued.id !== id) { S = st; switching = null; const q = queued; queued = null; renderSidePacks(); return switchLoadout(q.id, q.opts); }
+    queued = null;
+    // what you're looking at first, the other pages a moment later
+    renderLoadouts(); renderInventory();
+    setTimeout(() => { if (switching) return; renderHome(); renderDev(); renderCrashes(); renderCatchUp(); renderInstances(); renderNewVersion();
+      renderUpdateBits(); renderAppBits(); renderSettings(); renderLaunchers(); renderVersions(getVersion()); updateSteps(); }, 320);
     const inv = $("#inv");
     [...inv.children].forEach((c, i) => c.style.setProperty("--i", Math.min(i, 16)));
     inv.classList.remove("swap-out", "swap-in"); void inv.offsetWidth; inv.classList.add("swap-in");
     setTimeout(() => inv.classList.remove("swap-in"), 900);
   } catch (e) {
     $("#inv").classList.remove("swap-out");
+    queued = null;
     renderLoadouts();
     toast(e.message);
   } finally {
-    switching = null;
+    if (switching === me) switching = null;
   }
 }
 $("#loSel").onchange = e => switchLoadout(e.target.value);
@@ -11870,7 +11885,7 @@ var SFX = (() => {
   ["wheel", "scroll"].forEach(ev => addEventListener(ev, () => { scrolled = performance.now(); }, {passive: true, capture: true}));
   const level = () => { try { return localStorage.getItem("mh-sound") || "on"; } catch (e) { return "on"; } };
   const on = () => (S && (S.features || []).includes("sounds")) && level() !== "off";
-  const vol = () => level() === "quiet" ? .45 : 1;
+  const vol = () => level() === "quiet" ? .5 : 1;
   function ac() {
     if (!ctx) { try { ctx = new (window.AudioContext || window.webkitAudioContext)(); } catch (e) { return null; } }
     if (ctx.state === "suspended") ctx.resume().catch(() => {});
@@ -11880,18 +11895,18 @@ var SFX = (() => {
     const c = ac(); if (!c || c.state !== "running") return;
     const t = c.currentTime + delay, o = c.createOscillator(), g = c.createGain();
     o.type = type; o.frequency.setValueAtTime(f1, t); o.frequency.exponentialRampToValueAtTime(f2, t + dur);
-    g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(gain * vol(), t + .004); g.gain.exponentialRampToValueAtTime(.0001, t + dur);
+    g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(gain * vol(), t + .009); g.gain.exponentialRampToValueAtTime(.0001, t + dur);
     o.connect(g).connect(c.destination); o.start(t); o.stop(t + dur + .02);
   }
   const sounds = {
-    hover: () => tone(1500, 1150, .024, .011),
-    soft: () => tone(1200, 980, .02, .006),
-    click: () => tone(620, 440, .05, .03),
-    pick: () => { tone(540, 510, .045, .028); tone(810, 780, .06, .022, "sine", .04); },
-    add: () => { tone(660, 660, .06, .026); tone(990, 990, .09, .022, "sine", .055); },
-    done: () => { tone(523, 523, .08, .024); tone(659, 659, .08, .024, "sine", .075); tone(784, 784, .14, .024, "sine", .15); },
-    open: () => tone(380, 620, .08, .02),
-    close: () => tone(620, 380, .07, .018),
+    hover: () => tone(1100, 900, .03, .005),
+    soft: () => tone(950, 800, .026, .0028),
+    click: () => tone(520, 400, .05, .014),
+    pick: () => { tone(500, 480, .045, .013); tone(750, 730, .06, .01, "sine", .04); },
+    add: () => { tone(660, 660, .07, .012); tone(990, 990, .1, .01, "sine", .055); },
+    done: () => { tone(523, 523, .08, .011); tone(659, 659, .08, .011, "sine", .075); tone(784, 784, .14, .011, "sine", .15); },
+    open: () => tone(380, 620, .08, .01),
+    close: () => tone(620, 380, .07, .009),
   };
   function play(name, el) {
     if (!on() || !sounds[name]) return;
