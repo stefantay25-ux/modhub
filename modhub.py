@@ -53,13 +53,10 @@ from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-APP_VERSION = "4.8.4"
+APP_VERSION = "4.8.3"
 FROZEN = bool(getattr(sys, "frozen", False))  # running inside ModHub.exe
 # What's new in each version of ModHub, newest first. Shown after an update, before one, and in Settings.
 APP_CHANGES = [
-    {"version": "4.8.4", "notes": [
-        "Port with Claude has a step-by-step guide to installing Claude Code, Git and Java on Windows, Mac and Linux, with commands you can copy.",
-    ]},
     {"version": "4.8.3", "notes": [
         "Dropdown lists open in ModHub's own style, with a tick on your current choice. Long lists get a search box, and the arrow keys work.",
         "\"Bring my settings along from\" groups your instances by launcher, so it's easier to find the right one.",
@@ -8163,24 +8160,6 @@ details.notes pre{white-space:pre-wrap;font:13px/1.55 var(--body);background:var
 .facts{display:grid;grid-template-columns:auto 1fr;gap:8px 18px;margin:18px 0;font-size:14px}
 .facts dt{color:var(--faint)} .facts dd{margin:0;min-width:0;overflow-wrap:anywhere}
 .reqs{display:grid;gap:8px;margin:16px 0;padding:14px 16px;background:var(--deep);border-radius:10px;font-size:14px}
-details.ccguide{margin:0 0 14px;border:1px solid var(--edge);border-radius:12px;padding:0 16px;background:rgb(var(--hi) / .02)}
-.cc-card{margin:0 0 18px;padding:6px 8px}
-.cc-card details.ccguide{margin:0;border:0;background:none}
-details.ccguide summary{cursor:pointer;padding:12px 0;font-weight:650;font-size:14.5px;color:var(--text)}
-.cc-tabs{display:flex;gap:4px;margin:2px 0 12px}
-.cc-tabs button{border:1px solid var(--edge);background:none;color:var(--muted);border-radius:8px;padding:5px 12px;font-size:13px;font-weight:650;cursor:pointer}
-.cc-tabs button.on{background:var(--stone-2);color:var(--text);border-color:var(--accent)}
-.cc-steps{margin:0;padding-left:22px;display:grid;gap:12px;font-size:14px;color:var(--muted);line-height:1.5}
-.cc-steps b{color:var(--text)}
-.cc-steps p{margin:2px 0 0}
-.cc-steps li.done b{color:var(--muted)}
-.cc-steps li::marker{color:var(--faint);font-weight:700}
-.cc-ok{font-size:11.5px;font-weight:700;color:var(--ready);margin-left:6px}
-.cc-steps a{color:var(--accent-2)}
-.cc-steps code,.ccguide .help code{font-size:12.5px;background:var(--deep);padding:1px 6px;border-radius:5px}
-.cc-steps .cmd{margin-top:6px}
-.cc-foot{display:flex;align-items:center;justify-content:space-between;gap:10px;margin:14px 0 14px;padding-top:12px;border-top:1px solid var(--edge)}
-.cc-foot .help{margin:0}
 .req{display:flex;gap:10px;align-items:center}
 .req .y{color:var(--ready);font-weight:800;width:16px} .req .x{color:var(--missing);font-weight:800;width:16px}
 .cmd{display:flex;gap:8px;margin-top:10px}
@@ -10205,56 +10184,6 @@ async function runJob(kind) {
 $("#checkBtn").onclick = () => runJob("check");
 $("#installBtn").onclick = () => runJob("install");
 
-/* ---------- how to get Claude Code (and Git and Java) ---------- */
-const CC_STEPS = {
-  Windows: {name: "Windows", steps: [
-    ["Check your Claude plan", `Claude Code comes with a paid Claude plan (Pro, Max or higher) or a Claude Console account. The free plan doesn't include it.`],
-    ["Open PowerShell", `Press the Start button, type <b>PowerShell</b> and open it.`],
-    ["Install Claude Code", `Paste this and press Enter. It shows no progress while it downloads, so give it a minute.`, "irm https://claude.ai/install.ps1 | iex"],
-    ["Check it worked", `Close PowerShell, open a new one, and run this. It should print a version number.`, "claude --version"],
-    ["Sign in", `Run <code>claude</code> once and follow the sign-in page that opens in your browser. Then close it.`],
-    ["Install Git", `Download <a href="https://git-scm.com/downloads/win" target="_blank" rel="noopener">Git for Windows</a> and install it with the default options. ModHub uses it to download the mod's code.`],
-    ["Install Java", `Get Java 21 from <a href="https://adoptium.net/" target="_blank" rel="noopener">Adoptium</a> and install it. Claude will say if a mod needs a different version.`]],
-    alt: `Rather not use a terminal? Claude Code also has a <a href="https://claude.ai/claude-code/desktop-download?platform=win" target="_blank" rel="noopener">desktop app</a>, but ModHub needs the command version above.`},
-  Darwin: {name: "Mac", steps: [
-    ["Check your Claude plan", `Claude Code comes with a paid Claude plan (Pro, Max or higher) or a Claude Console account. The free plan doesn't include it.`],
-    ["Open Terminal", `Press Command and Space, type <b>Terminal</b> and open it.`],
-    ["Install Claude Code", `Paste this and press Enter. It shows no progress while it downloads, so give it a minute.`, "curl -fsSL https://claude.ai/install.sh | bash"],
-    ["Check it worked", `Open a new Terminal window and run this. It should print a version number.`, "claude --version"],
-    ["Sign in", `Run <code>claude</code> once and follow the sign-in page that opens in your browser. Then close it.`],
-    ["Install Git", `Run this. If your Mac offers to install the developer tools, choose Install.`, "git --version"],
-    ["Install Java", `Get Java 21 from <a href="https://adoptium.net/" target="_blank" rel="noopener">Adoptium</a> and install it. Claude will say if a mod needs a different version.`]],
-    alt: `Use Homebrew? <code>brew install --cask claude-code</code> works too.`},
-  Linux: {name: "Linux", steps: [
-    ["Check your Claude plan", `Claude Code comes with a paid Claude plan (Pro, Max or higher) or a Claude Console account. The free plan doesn't include it.`],
-    ["Open a terminal", `Open your terminal app.`],
-    ["Install Claude Code", `Paste this and press Enter. It shows no progress while it downloads, so give it a minute.`, "curl -fsSL https://claude.ai/install.sh | bash"],
-    ["Check it worked", `Open a new terminal and run this. It should print a version number.`, "claude --version"],
-    ["Sign in", `Run <code>claude</code> once and follow the sign-in page that opens in your browser. Then close it.`],
-    ["Install Git and Java", `On Ubuntu or Debian, run this. On other systems, use your package manager.`, "sudo apt install git openjdk-21-jdk"]],
-    alt: ""},
-};
-function ccGuide(t, open) {
-  const mine = CC_STEPS[S.platform] ? S.platform : "Windows";
-  const tab = os => `<ol class="cc-steps">${CC_STEPS[os].steps.map(([h, p, cmd]) => {
-      const done = (h === "Install Claude Code" || h === "Check it worked") ? t.claude : h.startsWith("Install Git") ? t.git : h === "Install Java" ? t.java : false;
-      return `<li class="${done ? "done" : ""}"><b>${h}</b>${done ? ' <span class="cc-ok">Done</span>' : ""}<p>${p}</p>${cmd ? `<div class="cmd"><code>${esc(cmd)}</code><button class="btn sm" data-copy="${esc(cmd)}">Copy</button></div>` : ""}</li>`;
-    }).join("")}</ol>${CC_STEPS[os].alt ? `<p class="help">${CC_STEPS[os].alt}</p>` : ""}`;
-  return `<details class="ccguide" ${open ? "open" : ""}><summary>How do I get Claude Code?</summary>
-    <div class="cc-tabs" role="tablist">${Object.entries(CC_STEPS).map(([k, v]) => `<button role="tab" data-cctab="${k}" class="${k === mine ? "on" : ""}">${v.name}</button>`).join("")}</div>
-    ${Object.keys(CC_STEPS).map(k => `<div class="cc-pane ${k === mine ? "" : "hidden"}" data-ccpane="${k}">${tab(k)}</div>`).join("")}
-    <div class="cc-foot"><span class="help">Done? Check again, no restart needed.</span><button class="btn sm" data-cccheck>Check again</button></div>
-  </details>`;
-}
-function wireCcGuide(root, onCheck) {
-  root.querySelectorAll("[data-cctab]").forEach(b => b.onclick = () => {
-    root.querySelectorAll("[data-cctab]").forEach(x => x.classList.toggle("on", x === b));
-    root.querySelectorAll("[data-ccpane]").forEach(x => x.classList.toggle("hidden", x.dataset.ccpane !== b.dataset.cctab));
-  });
-  root.querySelectorAll(".ccguide [data-copy]").forEach(b => b.onclick = () => navigator.clipboard.writeText(b.dataset.copy).then(() => { b.textContent = "Copied"; setTimeout(() => b.textContent = "Copy", 1500); }));
-  const c = root.querySelector("[data-cccheck]"); if (c) c.onclick = onCheck;
-}
-
 /* ---------- porting ---------- */
 async function openPort(item, gv, ldr) {
   const body = $("#portBody");
@@ -10280,7 +10209,6 @@ async function openPort(item, gv, ldr) {
       ${req(t.git, "Git", "https://git-scm.com/downloads")}
       ${req(t.java, "Java (Claude will tell you if the build needs a newer version)", "https://adoptium.net/")}
     </div>
-    ${ccGuide(t, !t.claude || !t.git)}
     <p class="help">Small updates usually take a few minutes. Mods built on parts of the game that changed a lot can take much longer, and some can't be ported. Ports are for your own use only.</p>
     <div id="portOut"></div>
     <details class="notes" style="margin-top:14px"><summary>Already have an updated jar? Add it instead</summary>
@@ -10290,7 +10218,6 @@ async function openPort(item, gv, ldr) {
       <button class="btn quiet" data-close>Cancel</button>
       <button class="btn go" id="portGo" ${canStart ? "" : "disabled"}>Start port</button>
     </div>`;
-  wireCcGuide(body, () => openPort(item, gv, ldr));
   $("#addJar").onclick = async () => {
     try {
       await api("/api/port/add_jar", {key: item.key, version: gv, loader: ldr, path: $("#jarPath").value, name: info.name, icon: info.icon, url: info.url});
@@ -10326,14 +10253,7 @@ async function loadPorts() {
   if (!portsData) return;
   const t = portsData.tools;
   const missing = [!t.claude && `<a href="https://claude.com/claude-code" target="_blank" rel="noopener">Claude Code</a>`, !t.git && `<a href="https://git-scm.com/downloads" target="_blank" rel="noopener">Git</a>`].filter(Boolean);
-  const keepOpen = $("#toolsWarn .ccguide") ? $("#toolsWarn .ccguide").open : true;
-  const sig = missing.length + ":" + t.claude + t.git + t.java;
-  if ($("#toolsWarn").dataset.sig !== sig) {  // don't redraw (and close the guide) on every refresh
-    $("#toolsWarn").dataset.sig = sig;
-    $("#toolsWarn").innerHTML = missing.length ? `<div class="banner warn" style="margin:0 0 12px"><div class="grow"><b>Porting needs ${missing.length > 1 ? "two programs" : "one program"}</b><p>Install ${missing.join(" and ")}. The guide below walks you through it.</p></div></div>
-      <div class="card cc-card">${ccGuide(t, keepOpen)}</div>` : "";
-    wireCcGuide($("#toolsWarn"), () => { $("#toolsWarn").dataset.sig = ""; loadPorts(); });
-  }
+  $("#toolsWarn").innerHTML = missing.length ? `<div class="banner warn" style="margin:0 0 18px"><div class="grow"><b>Porting needs ${missing.length > 1 ? "two programs" : "one program"}</b><p>Install ${missing.join(" and ")}, then restart ModHub.</p></div></div>` : "";
   if (!portsData.ports.length) {
     $("#ports").innerHTML = `<div class="empty">${emptyArt("anvil")}<h3>No ports yet</h3><p>When a mod isn't out for your version, choose <b>Port with Claude</b> in the Install results.</p></div>`;
     return;
