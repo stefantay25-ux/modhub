@@ -4024,7 +4024,8 @@ def fetch_notice():
     notice = None
     if isinstance(raw, dict) and isinstance(raw.get("text"), str) and raw["text"].strip() and isinstance(raw.get("id"), str):
         link = raw.get("link") if isinstance(raw.get("link"), str) and raw["link"].startswith("https://") else ""
-        notice = {"id": raw["id"][:40], "text": raw["text"].strip()[:280], "link": link[:300],
+        label = raw.get("label").strip()[:30] if isinstance(raw.get("label"), str) else ""
+        notice = {"id": raw["id"][:40], "text": raw["text"].strip()[:280], "link": link[:300], "label": label,
                   "until": raw.get("until") if isinstance(raw.get("until"), str) else ""}
     with CFG_LOCK:
         if CFG.get("notice") != notice:
@@ -4051,7 +4052,7 @@ def notice_watch():
         time.sleep(30 * 60)
 
 
-def dev_publish_notice(text, link, until, token):
+def dev_publish_notice(text, link, until, token, label=""):
     _need_dev("announce")
     import base64
     with CFG_LOCK:
@@ -4065,7 +4066,8 @@ def dev_publish_notice(text, link, until, token):
     link = (link or "").strip()
     if link and not link.startswith("https://"):
         raise UserError("Links need to start with https://")
-    body = {"id": uuid.uuid4().hex[:10], "text": text, "link": link[:300], "until": (until or "")[:10]} if text else {"id": "none", "text": ""}
+    label = re.sub(r"\s+", " ", (label or "").strip())[:30] if link else ""
+    body = {"id": uuid.uuid4().hex[:10], "text": text, "link": link[:300], "label": label, "until": (until or "")[:10]} if text else {"id": "none", "text": ""}
     path = f"repos/{REPO}/contents/notice.json"
     try:
         sha = (_gh(path, token=token) or {}).get("sha")
@@ -4080,7 +4082,7 @@ def dev_publish_notice(text, link, until, token):
     except Exception as e:
         raise UserError(f"GitHub didn't accept it ({e}). Check the token has Contents: Read and write for the modhub repo.")
     with CFG_LOCK:
-        CFG["notice"] = {k: body.get(k, "") for k in ("id", "text", "link", "until")} if text else None
+        CFG["notice"] = {k: body.get(k, "") for k in ("id", "text", "link", "label", "until")} if text else None
         save_config(CFG)
     return {"ok": True, "notice": CFG["notice"]}
 
@@ -7173,7 +7175,7 @@ def api(path, body):
     if path == "/api/dev/debug":
         return dev_debug(body.get("action"))
     if path == "/api/dev/notice":
-        return dev_publish_notice(body.get("text"), body.get("link"), body.get("until"), body.get("token"))
+        return dev_publish_notice(body.get("text"), body.get("link"), body.get("until"), body.get("token"), body.get("label"))
     if path == "/api/notice/dismiss":
         with CFG_LOCK:
             n = CFG.get("notice") or {}
@@ -14667,7 +14669,7 @@ function renderNotice(n, preview) {
   if (!n || !n.text) { box.innerHTML = ""; return; }
   box.innerHTML = `<div class="notice ${preview ? "preview" : ""}" role="status"><span class="ni"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 11v2a1 1 0 0 0 1 1h2l5 4V6L6 10H4a1 1 0 0 0-1 1z"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/></svg></span>
     <div class="grow">${esc(n.text)}${preview ? ` <b style="color:var(--muted)">(preview, only you can see this)</b>` : ""}</div>
-    ${safeUrl(n.link) ? `<a class="btn sm" href="${esc(n.link)}" target="_blank" rel="noopener">Learn more</a>` : ""}<button class="btn sm quiet" id="noticeX">${preview ? "Close preview" : "Dismiss"}</button></div>`;
+    ${safeUrl(n.link) ? `<a class="btn sm" href="${esc(n.link)}" target="_blank" rel="noopener">${esc((n.label || "").trim() || "Learn more")}</a>` : ""}<button class="btn sm quiet" id="noticeX">${preview ? "Close preview" : "Dismiss"}</button></div>`;
   $("#noticeX").onclick = async () => { if (!preview) { await api("/api/notice/dismiss").catch(() => {}); S.notice = null; } renderNotice(); };
 }
 
@@ -14715,7 +14717,7 @@ function renderDev() {
     + sec("previews", "Previews", `<p class="help">See what players see. These only show on your screen and change nothing.</p><div class="dev-row"><select id="devPvVer">${versions.map(v => `<option>${esc(v)}</option>`).join("")}</select><button class="btn" id="pvWn">What's new</button><button class="btn" id="pvFix">Fix banner</button><button class="btn" id="pvMc">New Minecraft version</button><button class="btn" id="pvUpd">Mod updates</button><button class="btn" id="pvNotice">Announcement</button></div>`)
     + sec("announce", "Announcement", `<p class="help">Shows at the top of everyone's ModHub within about 30 minutes, until they dismiss it.${S.notice ? ` Live now: "${esc(S.notice.text)}"` : ""}</p>
        <div class="dev-form"><textarea id="anText" rows="2" maxlength="280" placeholder="Minecraft 26.5 support is coming this week!"></textarea>
-       <div class="dev-row"><input id="anLink" placeholder="Link (optional, https://...)" style="flex:1"><label class="help" style="margin:0">Hide after <input type="date" id="anUntil"></label></div>
+       <div class="dev-row"><input id="anLink" placeholder="Link (optional, https://...)" style="flex:1"><input id="anLabel" placeholder="Button text: Learn more" maxlength="30" style="flex:0 1 190px" title="What the link's button says"><label class="help" style="margin:0">Hide after <input type="date" id="anUntil"></label></div>
        ${S.dev_has_token ? `<p class="help" style="margin:0">GitHub access is set up. <button class="linkbtn" id="anTokChange">Change token</button></p><input id="anToken" type="password" class="hidden" placeholder="New GitHub token">` : `<input id="anToken" type="password" placeholder="GitHub access token (needed once)">`}
        <div class="dev-row"><button class="btn" id="anPreview">Preview here</button><button class="btn go" id="anPublish">Publish to everyone</button>${S.notice ? `<button class="btn quiet" id="anRemove">Remove the live one</button>` : ""}</div><p class="help" id="anOut"></p></div>`)
     + (Object.values(f).some(Boolean) ? "" : `<div class="dev-empty">Every option is off. Switch one on above.</div>`)
@@ -14750,14 +14752,14 @@ function wireDev() {
     $("#pvFix").onclick = () => { S.crashes = (S.crashes || []).concat([{id: "preview", install_id: "preview", kind: "precheck", instance: "Preview instance", at: new Date().toISOString(), file: "", autofix: {status: "fixed", fixed: ["Turned off the extra copy of Sodium, kept sodium-26.4.jar.", "Added Fabric API."], still: []}}]); renderCrashes(); go("home"); window.scrollTo(0, 0); setTimeout(() => { S.crashes = S.crashes.filter(c => c.id !== "preview"); }, 100); };
     $("#pvMc").onclick = () => { const was = S.new_version; S.new_version = "99.1"; renderNewVersion(); go("home"); window.scrollTo(0, 0); setTimeout(() => { S.new_version = was; }, 100); toast("Showing a pretend Minecraft 99.1. It goes away when you refresh."); };
     $("#pvUpd").onclick = () => { const was = S.mod_updates; S.mod_updates = {at: new Date().toISOString(), items: [{instance: "x", instance_name: "Preview instance", version: "26.4", name: "Sodium", icon: "", from: "0.9.2", to: "0.9.3", changelog: "Fixes a crash in the Nether.\nAbout 15% more FPS in caves."}, {instance: "x", instance_name: "Preview instance", version: "26.4", name: "Iris Shaders", icon: "", from: "1.11.7", to: "1.12.1", changelog: "Better shadows."}]}; go("home"); renderHome(); openModUpdates(); setTimeout(() => { S.mod_updates = was; }, 200); };
-    $("#pvNotice").onclick = () => { renderNotice({text: ($("#anText") && $("#anText").value.trim()) || "This is how an announcement looks.", link: ($("#anLink") && $("#anLink").value.trim()) || ""}, true); go("home"); window.scrollTo(0, 0); };
+    $("#pvNotice").onclick = () => { renderNotice({text: ($("#anText") && $("#anText").value.trim()) || "This is how an announcement looks.", link: ($("#anLink") && $("#anLink").value.trim()) || "", label: ($("#anLabel") && $("#anLabel").value.trim()) || ""}, true); go("home"); window.scrollTo(0, 0); };
   }
   if ($("#anPreview")) {
-    $("#anPreview").onclick = () => { const t = $("#anText").value.trim(); if (!t) return $("#anText").focus(); renderNotice({text: t, link: $("#anLink").value.trim()}, true); window.scrollTo({top: 0, behavior: "smooth"}); };
+    $("#anPreview").onclick = () => { const t = $("#anText").value.trim(); if (!t) return $("#anText").focus(); renderNotice({text: t, link: $("#anLink").value.trim(), label: $("#anLabel").value.trim()}, true); window.scrollTo({top: 0, behavior: "smooth"}); };
     if ($("#anTokChange")) $("#anTokChange").onclick = () => $("#anToken").classList.remove("hidden");
     const publish = async (text) => {
       $("#anOut").innerHTML = `<span class="spin"></span> Publishing...`;
-      try { const r = await api("/api/dev/notice", {text, link: $("#anLink").value.trim(), until: $("#anUntil").value, token: $("#anToken").value.trim()});
+      try { const r = await api("/api/dev/notice", {text, link: $("#anLink").value.trim(), label: $("#anLabel").value.trim(), until: $("#anUntil").value, token: $("#anToken").value.trim()});
         S.notice = r.notice; S.dev_has_token = true; renderDev(); toast(text ? "Published. Everyone sees it within about 30 minutes." : "Removed the announcement."); }
       catch (e) { $("#anOut").textContent = e.message; }
     };
