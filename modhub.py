@@ -53,7 +53,7 @@ from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-APP_VERSION = "4.9.1"
+APP_VERSION = "4.9.2"
 FROZEN = bool(getattr(sys, "frozen", False))  # running inside ModHub.exe
 # What's new in each version of ModHub, newest first. Shown after an update, before one, and in Settings.
 APP_CHANGES = [
@@ -6200,22 +6200,73 @@ def version_tuple(v):
     return (*core, *stage)
 
 
+_CHECKED_FILES = {}  # (path, size, mtime) -> True, for files already compiled once in this run
+
+
+def _ok_marker(path: Path):
+    return path.with_name(path.name + ".ok")
+
+
 def read_update_file(path: Path):
     """Return (version, text) if this file is a valid ModHub, else None."""
     try:
         if not path.is_file() or path.stat().st_size > 5_000_000:
             return None
+        st = path.stat()
         text = path.read_text("utf-8")
     except (OSError, UnicodeDecodeError):
         return None
     m = _VERSION_RE.search(text)
     if not m or "ModHub" not in text[:400] or "def main():" not in text:
         return None
-    try:
-        compile(text, str(path), "exec")
-    except SyntaxError:
-        return None
+    sig = f"{st.st_size}:{st.st_mtime_ns}"
+    key = (str(path), sig)
+    try:  # a downloaded update was compiled once when it arrived: no need to do it again at every start
+        trusted = key in _CHECKED_FILES or (path.parent == UPDATES_DIR and _ok_marker(path).read_text("utf-8") == sig)
+    except OSError:
+        trusted = False
+    if not trusted:
+        try:
+            compile(text, str(path), "exec")
+        except SyntaxError:
+            return None
+        _CHECKED_FILES[key] = True
     return m.group(1), text
+
+
+def _precompile_for_app(staged: Path, text):
+    """Compile a downloaded update now, while ModHub is idle, for the file it will replace.
+    Then the first start on the new version doesn't spend time compiling it."""
+    try:
+        import marshal
+        code = compile(text, str(Path(__file__).resolve()), "exec", dont_inherit=True)
+        tag = sys.implementation.cache_tag or "py"
+        staged.with_name(staged.name + f".{tag}.code").write_bytes(marshal.dumps(code))
+        st = staged.stat()
+        _ok_marker(staged).write_text(f"{st.st_size}:{st.st_mtime_ns}", "utf-8")
+    except Exception:
+        traceback.print_exc()
+
+
+def _install_precompiled(staged: Path, target: Path):
+    """Put the compiled copy made by _precompile_for_app where Python looks for it."""
+    try:
+        import importlib.util
+        from importlib._bootstrap_external import _code_to_timestamp_pyc
+        import marshal
+        tag = sys.implementation.cache_tag or "py"
+        blob = staged.with_name(staged.name + f".{tag}.code")
+        if not blob.exists():
+            return
+        code = marshal.loads(blob.read_bytes())
+        st = target.stat()
+        pyc = Path(importlib.util.cache_from_source(str(target)))
+        pyc.parent.mkdir(parents=True, exist_ok=True)
+        tmp = pyc.with_name(pyc.name + ".tmp")
+        tmp.write_bytes(_code_to_timestamp_pyc(code, st.st_mtime, st.st_size))
+        os.replace(tmp, pyc)
+    except Exception:
+        traceback.print_exc()
 
 
 def update_search_dirs():
@@ -6328,8 +6379,9 @@ def find_update(force=False):
 
 
 # ---- automatic updates from an online copy (for example a GitHub repo) ----
-UPDATE_CHECK_SECONDS = 30 * 60   # we ship often, so look every half hour
-UPDATE_NUDGE_SECONDS = 5 * 60   # and when you come back to the window, if it's been a few minutes
+UPDATE_CHECK_SECONDS = 10 * 60   # a check only reads the first few KB, so it can look often
+UPDATE_NUDGE_SECONDS = 2 * 60   # and when you come back to the window, if it's been a couple of minutes
+UPDATE_FIRST_SECONDS = 3        # first look soon after starting, once the window is up
 UPDATE_WAKE = threading.Event()
 UPDATE_LAST = {"t": 0.0}
 
@@ -6370,9 +6422,33 @@ def check_online_update():
     if not url:
         return None
     result = {"at": now_iso()}
+    bust = url + ("&" if "?" in url else "?") + f"t={int(time.time())}"
     try:
-        req = urllib.request.Request(url + ("&" if "?" in url else "?") + f"t={int(time.time())}",
-                                     headers={"User-Agent": USER_AGENT, "Cache-Control": "no-cache"})
+        # Read just the top of the file first: the version number is near the start, so most checks are a few KB.
+        try:
+            req = urllib.request.Request(bust, headers={"User-Agent": USER_AGENT, "Cache-Control": "no-cache", "Range": "bytes=0-16383"})
+            with urllib.request.urlopen(req, timeout=15) as r:
+                head = r.read(65536).decode("utf-8", "replace")
+            hm = _VERSION_RE.search(head)
+            if hm and "ModHub" in head[:400] and version_tuple(hm.group(1)) <= version_tuple(APP_VERSION):
+                result.update(status="up_to_date", version=hm.group(1))
+                with CFG_LOCK:
+                    CFG["update_last_check"] = result
+                    save_config(CFG)
+                return result
+            have = staged_update()
+            if hm and have and have[0] == hm.group(1):  # already downloaded this one
+                result.update(status="downloaded", version=hm.group(1))
+                with CFG_LOCK:
+                    CFG["update_last_check"] = result
+                    save_config(CFG)
+                return result
+        except urllib.error.HTTPError as e:
+            if e.code in (404, 403, 401):
+                raise
+        except (ValueError, TypeError):
+            pass
+        req = urllib.request.Request(bust, headers={"User-Agent": USER_AGENT, "Cache-Control": "no-cache"})
         with urllib.request.urlopen(req, timeout=25) as r:
             data = r.read(5_000_001)
         if len(data) > 5_000_000:
@@ -6385,7 +6461,9 @@ def check_online_update():
             tmp.unlink()
             raise UserError("the file there isn't a working copy of ModHub")
         if version_tuple(got[0]) > version_tuple(APP_VERSION):
-            os.replace(tmp, UPDATES_DIR / f"modhub-{got[0]}.py")
+            dest = UPDATES_DIR / f"modhub-{got[0]}.py"
+            os.replace(tmp, dest)
+            _precompile_for_app(dest, got[1])
             result.update(status="downloaded", version=got[0])
             print(f"Downloaded ModHub {got[0]}")
         else:
@@ -6405,7 +6483,8 @@ def check_online_update():
 
 
 def update_watch():
-    time.sleep(8)
+    UI_SEEN.wait(15)  # don't compete with opening the window
+    time.sleep(UPDATE_FIRST_SECONDS)
     while True:
         try:
             check_online_update()
@@ -6442,8 +6521,25 @@ def apply_staged_update_on_start():
     with CFG_LOCK:
         CFG["just_updated"] = {"from": APP_VERSION, "to": new_version}
         save_config(CFG)
-    args = [runner_python(), *fast_args(*[a for a in sys.argv[1:] if a != "--after-restart"], "--child")]
-    subprocess.Popen(args, close_fds=True, **detached_kwargs())
+    # Carry on as the new version right here. Starting a second process (and, in ModHub.exe, unpacking
+    # it all again) made every first start after an update noticeably slower.
+    try:
+        import importlib.machinery
+        import importlib.util
+        target = str(Path(__file__).resolve())
+        sys.dont_write_bytecode = False
+        loader = importlib.machinery.SourceFileLoader("__main__", target)
+        spec = importlib.util.spec_from_file_location("__main__", target, loader=loader)
+        module = importlib.util.module_from_spec(spec)
+        sys.argv = [target, *[a for a in sys.argv[1:] if a != "--after-restart"]]
+        sys.modules["__main__"] = module
+        loader.exec_module(module)
+    except SystemExit:
+        raise
+    except Exception:
+        traceback.print_exc()
+        args = [runner_python(), *fast_args(*[a for a in sys.argv[1:] if a != "--after-restart"], "--child")]
+        subprocess.Popen(args, close_fds=True, **detached_kwargs())
     return True
 
 
@@ -6462,6 +6558,11 @@ def apply_update(path_str, allow_older=False):
     tmp = me.with_name(me.name + ".new")
     tmp.write_text(text, "utf-8")
     os.replace(tmp, me)
+    if src.parent == UPDATES_DIR:
+        _install_precompiled(src, me)
+    for extra in src.parent.glob(src.name + ".*"):  # its .ok marker and compiled copy
+        if src.parent == UPDATES_DIR:
+            extra.unlink(missing_ok=True)
     # tidy the download away so Downloads doesn't fill up with copies
     if src.resolve() != me:
         try:
@@ -6665,6 +6766,9 @@ def state():
 
 def api(path, body):
     if path == "/api/state":
+        if not UI_SEEN.is_set():
+            UI_SEEN.set()
+            log_startup("page loaded")
         return state()
     if path == "/api/search":
         qtext = (body.get("q") or "").strip()
@@ -7147,6 +7251,8 @@ def api(path, body):
         restart_app()
         return {"version": v}
     if path == "/api/window/shown":
+        if not WINDOW["shown"].is_set():
+            log_startup("window shown")
         WINDOW["shown"].set()
         return {"ok": True}
     if path == "/api/window/retry":
@@ -7279,7 +7385,10 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(403, {"error": "forbidden"})
         u = urllib.parse.urlparse(self.path)
         if u.path == "/icon.png":
-            return self._send(200, icon_png(192), "image/png")
+            try:
+                return self._send(200, (write_icons() / "modhub-192.png").read_bytes(), "image/png")
+            except OSError:
+                return self._send(200, icon_png(192), "image/png")
         if u.path == "/cover-preview.png":
             q = {k: v[0] for k, v in urllib.parse.parse_qs(u.query).items()}
             if "mat" in q:
@@ -7340,6 +7449,34 @@ class Handler(BaseHTTPRequestHandler):
 # Running as an app: own window, no console, one instance, shortcuts
 # =========================================================================== #
 APP = {"proc": None, "server": None, "webview": None}
+UI_SEEN = threading.Event()  # the page has loaded and asked for its first state
+
+
+def startup_age():
+    """Seconds since ModHub was started, unpacking of ModHub.exe included, for the start-up times in the log."""
+    try:
+        meipass = getattr(sys, "_MEIPASS", None)
+        if meipass and "--window" not in sys.argv:
+            return time.time() - os.stat(meipass).st_ctime
+        if os.name == "nt":
+            import ctypes
+            from ctypes import wintypes
+            k = ctypes.windll.kernel32
+            t = [wintypes.FILETIME() for _ in range(4)]
+            if k.GetProcessTimes(k.GetCurrentProcess(), *[ctypes.byref(x) for x in t]):
+                return time.time() - (((t[0].dwHighDateTime << 32) | t[0].dwLowDateTime) / 1e7 - 11644473600)
+        elif sys.platform.startswith("linux"):
+            start = int(open("/proc/self/stat").read().rsplit(")", 1)[1].split()[19]) / os.sysconf("SC_CLK_TCK")
+            return float(open("/proc/uptime").read().split()[0]) - start
+    except Exception:
+        pass
+    return None
+
+
+def log_startup(what):
+    age = startup_age()
+    if age is not None and 0 <= age < 600:
+        print(f"Start-up: {what} after {age:.2f}s")
 RUNNING_FILE = DATA_DIR / "running.json"
 PREFERRED_PORT = 47811
 
@@ -8002,12 +8139,33 @@ def classic_ico(sizes=(16, 24, 32, 48, 64)):
     return out + entries + data
 
 
+ICON_STAMP = "1"  # change this when the mark changes, so saved icons are drawn again
+_ICON_NAMES = ("modhub.png", "modhub.ico", "modhub-window.ico", "modhub.icns", "modhub-192.png")
+
+
 def write_icons():
-    import struct
+    """ModHub's icons as files. Drawing them takes a moment, so it happens once and they're kept."""
     d = DATA_DIR / "icons"
+    try:
+        if (d / "stamp").read_text("utf-8") == ICON_STAMP and all((d / n).is_file() for n in _ICON_NAMES):
+            return d
+    except OSError:
+        pass
+    return _draw_icons(d)
+
+
+def _put(path: Path, data: bytes):
+    tmp = path.with_name(f"{path.name}.{os.getpid()}.tmp")
+    tmp.write_bytes(data)
+    os.replace(tmp, path)
+
+
+def _draw_icons(d):
+    import struct
     d.mkdir(parents=True, exist_ok=True)
     png256 = icon_png(256)
-    (d / "modhub.png").write_bytes(png256)
+    _put(d / "modhub.png", png256)
+    _put(d / "modhub-192.png", icon_png(192))
     # .ico holding PNG images (Windows Vista and later)
     imgs = [(s, icon_png(s)) for s in (16, 32, 48, 256)]
     head = struct.pack("<HHH", 0, 1, len(imgs))
@@ -8016,12 +8174,13 @@ def write_icons():
     for s, data in imgs:
         entries += struct.pack("<BBBBHHII", s % 256, s % 256, 0, 0, 1, 32, len(data), offset + len(blobs))
         blobs += data
-    (d / "modhub.ico").write_bytes(head + entries + blobs)
-    (d / "modhub-window.ico").write_bytes(classic_ico())
+    _put(d / "modhub.ico", head + entries + blobs)
+    _put(d / "modhub-window.ico", classic_ico())
     # .icns for macOS (PNG-based entries)
     parts = b"".join(t + struct.pack(">I", len(data) + 8) + data
                      for t, data in ((b"ic07", icon_png(128)), (b"ic08", png256), (b"ic09", icon_png(512))))
-    (d / "modhub.icns").write_bytes(b"icns" + struct.pack(">I", len(parts) + 8) + parts)
+    _put(d / "modhub.icns", b"icns" + struct.pack(">I", len(parts) + 8) + parts)
+    _put(d / "stamp", ICON_STAMP.encode())
     return d
 
 
@@ -8207,12 +8366,25 @@ def create_shortcuts():
 
 
 # ---- ModHub's own window (pywebview) ----
+_HAS_WEBVIEW = []
+
+
 def has_webview():
-    try:
-        import webview  # noqa: F401
-        return True
-    except Exception:
-        return False
+    """Is pywebview there? Only looks; loading it is the window's job, so the main process stays quick."""
+    if not _HAS_WEBVIEW:
+        try:
+            import importlib.util
+            found = importlib.util.find_spec("webview") is not None
+        except Exception:
+            found = False
+        if not found:  # some packagers hide modules from a plain look: load it to be sure
+            try:
+                import webview  # noqa: F401
+                found = True
+            except Exception:
+                found = False
+        _HAS_WEBVIEW.append(found)
+    return _HAS_WEBVIEW[0]
 
 
 def console_python():
@@ -8266,6 +8438,12 @@ def install_webview_job(job):
     if check.returncode != 0:
         raise UserError("pywebview installed, but it won't load on this computer, so ModHub will keep using "
                         "an Edge/Chrome window. Details: " + (check.stderr or "")[-400:])
+    _HAS_WEBVIEW.clear()
+    try:
+        import importlib
+        importlib.invalidate_caches()
+    except Exception:
+        pass
     job.log("Done. Restart ModHub to switch to its own window.")
     return {"ok": True}
 
@@ -8427,9 +8605,18 @@ def run_window_helper(url):
         win.events.shown += on_shown
     except Exception:
         threading.Timer(3, on_shown).start()
-    icon = str(write_icons() / ("modhub-window.ico" if platform.system() == "Windows" else "modhub.png"))
+    # Use the saved icon if it's there. Drawing it here would hold the window back; ModHub draws it in the background.
+    d = DATA_DIR / "icons"
+    icon = d / ("modhub-window.ico" if platform.system() == "Windows" else "modhub.png")
     try:
-        webview.start(private_mode=False, storage_path=str(DATA_DIR / "webview"), icon=icon)
+        ready = (d / "stamp").read_text("utf-8") == ICON_STAMP and icon.is_file()
+    except OSError:
+        ready = False
+    try:
+        if ready:
+            webview.start(private_mode=False, storage_path=str(DATA_DIR / "webview"), icon=str(icon))
+        else:
+            webview.start(private_mode=False, storage_path=str(DATA_DIR / "webview"))
     except TypeError:  # older pywebview
         webview.start()
 
@@ -8488,22 +8675,7 @@ def main():
         return
 
     INCOMING["code"] = incoming
-    remember_app_copy()
-    threading.Thread(target=register_links, daemon=True).start()
-    prefetch_versions()
-    threading.Thread(target=version_watch, daemon=True).start()
-    threading.Thread(target=update_watch, daemon=True).start()
-    threading.Thread(target=watch_loop, daemon=True).start()
-    threading.Thread(target=crash_watch, daemon=True).start()
-    threading.Thread(target=precheck_watch, daemon=True).start()
-    threading.Thread(target=mod_updates_watch, daemon=True).start()
-    threading.Thread(target=notice_watch, daemon=True).start()
-    threading.Thread(target=live_watch, daemon=True).start()
-    threading.Thread(target=keysync_watch, daemon=True).start()
-    if "tm" in FEATURES:
-        threading.Thread(target=tm_watch, daemon=True).start()
-    if "popular" in FEATURES:
-        threading.Thread(target=pop_watch, daemon=True).start()
+    # Listen and open the window first; everything else can start while it appears.
     port = int(sys.argv[sys.argv.index("--port") + 1]) if "--port" in sys.argv else PREFERRED_PORT
     try:
         srv = ThreadingHTTPServer(("127.0.0.1", port), Handler)
@@ -8516,14 +8688,7 @@ def main():
     RUNNING_FILE.write_text(json.dumps({"port": port, "token": TOKEN, "pid": os.getpid()}), "utf-8")
     private(RUNNING_FILE)
     print(f"ModHub {APP_VERSION} is running at {url}")
-    if FROZEN and platform.system() == "Windows":  # the app started fine: modhub.py can hand over to it from now on
-        with CFG_LOCK:
-            sw = CFG.get("app_switch") or {}
-            if not sw.get("ok") or os.path.normcase(sw.get("path", "")) != os.path.normcase(sys.executable):
-                CFG["app_switch"] = {"path": sys.executable, "ok": True}
-                save_config(CFG)
-    elif can_switch_to_app() and not app_switch_cfg().get("ok"):
-        threading.Thread(target=lambda: (time.sleep(6), switch_to_app()), daemon=True).start()
+    log_startup("listening")
 
     def open_ui():
         if "--no-browser" in sys.argv:
@@ -8537,6 +8702,31 @@ def main():
             print("No Edge/Chrome found, so ModHub opened in your browser instead. Use Stop ModHub in the app to quit.")
 
     threading.Thread(target=open_ui, daemon=True).start()
+    threading.Thread(target=lambda: (UI_SEEN.wait(8), time.sleep(1), write_icons()), daemon=True).start()  # first time only
+    prefetch_versions()
+    remember_app_copy()
+    threading.Thread(target=register_links, daemon=True).start()
+    threading.Thread(target=version_watch, daemon=True).start()
+    threading.Thread(target=update_watch, daemon=True).start()
+    threading.Thread(target=watch_loop, daemon=True).start()
+    threading.Thread(target=crash_watch, daemon=True).start()
+    threading.Thread(target=precheck_watch, daemon=True).start()
+    threading.Thread(target=mod_updates_watch, daemon=True).start()
+    threading.Thread(target=notice_watch, daemon=True).start()
+    threading.Thread(target=live_watch, daemon=True).start()
+    threading.Thread(target=keysync_watch, daemon=True).start()
+    if "tm" in FEATURES:
+        threading.Thread(target=tm_watch, daemon=True).start()
+    if "popular" in FEATURES:
+        threading.Thread(target=pop_watch, daemon=True).start()
+    if FROZEN and platform.system() == "Windows":  # the app started fine: modhub.py can hand over to it from now on
+        with CFG_LOCK:
+            sw = CFG.get("app_switch") or {}
+            if not sw.get("ok") or os.path.normcase(sw.get("path", "")) != os.path.normcase(sys.executable):
+                CFG["app_switch"] = {"path": sys.executable, "ok": True}
+                save_config(CFG)
+    elif can_switch_to_app() and not app_switch_cfg().get("ok"):
+        threading.Thread(target=lambda: (time.sleep(6), switch_to_app()), daemon=True).start()
     try:
         srv.serve_forever()
     except KeyboardInterrupt:
