@@ -53,7 +53,7 @@ from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-APP_VERSION = "4.9.6"
+APP_VERSION = "4.9.7"
 FROZEN = bool(getattr(sys, "frozen", False))  # running inside ModHub.exe
 # What's new in each version of ModHub, newest first. Shown after an update, before one, and in Settings.
 APP_CHANGES = [
@@ -2649,7 +2649,7 @@ def mrpack_job(job, lid, gv, loader):
 # 4.3 beta: instance tools - why a mod is here, time machine; storage; popular mods
 # =========================================================================== #
 BETA_BUILD = False  # the beta channel's copy turns this on
-FEATURES = ({"why", "tm", "storage", "popular", "quickstart"} if BETA_BUILD else set()) | {"sounds", "packmotion", "covers", "modport"}
+FEATURES = ({"why", "tm", "storage", "popular", "quickstart", "windowhere"} if BETA_BUILD else set()) | {"sounds", "packmotion", "covers", "modport"}
 
 
 def _feature(name):
@@ -6894,9 +6894,18 @@ def api(path, body):
             lid = uuid.uuid4().hex[:8]
             favs = json.loads(json.dumps(CFG["favorites"])) if body.get("copy") else []
             CFG["loadouts"][lid] = {"name": name, "favorites": favs}
+            if "covers" in FEATURES and isinstance(body.get("cover"), dict):
+                cv = _clean_cover(body["cover"])
+                if cv:
+                    CFG["loadouts"][lid]["cover"] = cv
             CFG["active_loadout"] = lid
             CFG["favorites"] = CFG["loadouts"][lid]["favorites"]
             save_config(CFG)
+        if "covers" in FEATURES and body.get("image"):
+            try:
+                set_loadout_cover(lid, "image", data=body["image"])
+            except UserError as e:
+                print("New loadout's picture wasn't kept:", e)
         return state()
     if path == "/api/loadouts/rename":
         name = (body.get("name") or "").strip()[:40]
@@ -7524,6 +7533,8 @@ def startup_age():
             import ctypes
             from ctypes import wintypes
             k = ctypes.windll.kernel32
+            k.GetCurrentProcess.restype = wintypes.HANDLE
+            k.GetProcessTimes.argtypes = [wintypes.HANDLE] + [ctypes.POINTER(wintypes.FILETIME)] * 4
             t = [wintypes.FILETIME() for _ in range(4)]
             if k.GetProcessTimes(k.GetCurrentProcess(), *[ctypes.byref(x) for x in t]):
                 return time.time() - (((t[0].dwHighDateTime << 32) | t[0].dwLowDateTime) / 1e7 - 11644473600)
@@ -8743,7 +8754,96 @@ def open_edge_fallback(url):
     return proc
 
 
+
+def window_here_ok():
+    """Open the window inside this process (Windows only). Skipped if it ever crashed before showing,
+    for this version: then the separate window process is used, which ModHub can recover from."""
+    if "windowhere" not in FEATURES or platform.system() != "Windows" or any(a in sys.argv for a in ("--no-browser", "--tab", "--edge")):
+        return False
+    if os.environ.get("MODHUB_WINDOW_HELPER") == "1" or not native_allowed():
+        return False
+    with CFG_LOCK:
+        return CFG.get("window_here_trying") != APP_VERSION
+
+
+def run_window_here(url):
+    """Show ModHub's window on this (main) thread until it's closed. False if it couldn't open."""
+    with CFG_LOCK:
+        CFG["window_here_trying"] = APP_VERSION  # cleared once the window shows; a crash before that leaves it set
+        save_config(CFG)
+    try:
+        import webview
+        try:
+            import ctypes
+            ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(APP_USER_MODEL_ID)
+        except Exception:
+            pass
+        APP["webview"] = True
+        WINDOW["here"] = True
+        # Hidden until the page has drawn, so it never flashes up empty.
+        win = webview.create_window("ModHub", url, width=1280, height=880, min_size=(900, 620),
+                                    background_color="#131316", text_select=True, hidden=True)
+        WINDOW["win"] = win
+        shown = threading.Lock()
+
+        def show(*_):
+            if not shown.acquire(blocking=False):
+                return
+            try:
+                win.show()
+                import ctypes
+                for hwnd in _find_app_windows(own_process=True):  # opened by your click, so it may come to the front
+                    ctypes.windll.user32.SetForegroundWindow(hwnd)
+            except Exception:
+                traceback.print_exc()
+            log_startup("window shown")
+            WINDOW["shown"].set()
+            with CFG_LOCK:
+                CFG.pop("window_here_trying", None)
+                save_config(CFG)
+            threading.Thread(target=brand_app_window, kwargs={"seconds": 6, "own_process": True}, daemon=True).start()
+        try:
+            win.events.loaded += show
+        except Exception:
+            pass
+        threading.Timer(4, show).start()  # show it anyway if the page is slow
+        d = DATA_DIR / "icons"
+        icon = d / "modhub-window.ico"
+        try:
+            ready = (d / "stamp").read_text("utf-8") == ICON_STAMP and icon.is_file()
+        except OSError:
+            ready = False
+        opts = {"private_mode": False, "storage_path": str(DATA_DIR / "webview")}
+        if ready:
+            opts["icon"] = str(icon)
+        try:
+            webview.start(**opts)
+        except TypeError:  # older pywebview
+            webview.start()
+        if not WINDOW["shown"].is_set():
+            raise RuntimeError("it closed before it appeared")
+        return True
+    except Exception as e:
+        traceback.print_exc()
+        APP["webview"] = None
+        WINDOW["here"] = False
+        mark_native_broken(f"it couldn't open ({e})")
+        with CFG_LOCK:
+            CFG.pop("window_here_trying", None)
+            save_config(CFG)
+        return False
+
+
 def focus_native_window():
+    if WINDOW.get("here") and WINDOW["shown"].is_set():
+        try:
+            import ctypes
+            for hwnd in _find_app_windows(own_process=True):
+                ctypes.windll.user32.ShowWindow(hwnd, 9)  # SW_RESTORE
+                ctypes.windll.user32.SetForegroundWindow(hwnd)
+        except Exception:
+            pass
+        return True
     child = WINDOW.get("child")
     if not child or child.poll() is not None or not WINDOW["shown"].is_set():
         return False
@@ -8879,8 +8979,10 @@ def main():
     print(f"ModHub {APP_VERSION} is running at {url}")
     log_startup("listening")
 
+    here = window_here_ok()  # Windows: the window runs in this process, so there's no second start-up to wait for
+
     def open_ui():
-        if "--no-browser" in sys.argv:
+        if "--no-browser" in sys.argv or here:
             return
         wants_native = "--tab" not in sys.argv and "--edge" not in sys.argv and native_allowed()
         if wants_native and start_window_helper(url):
@@ -8917,6 +9019,18 @@ def main():
                 save_config(CFG)
     elif can_switch_to_app() and not app_switch_cfg().get("ok"):
         threading.Thread(target=lambda: (time.sleep(6), switch_to_app()), daemon=True).start()
+    if here:
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        if run_window_here(url):
+            print("Window closed, stopping ModHub.")
+            shutdown()
+        if not open_edge_fallback(url):
+            print("No Edge/Chrome found, so ModHub opened in your browser instead. Use Stop ModHub in the app to quit.")
+        try:
+            threading.Event().wait()
+        except KeyboardInterrupt:
+            pass
+        return
     try:
         srv.serve_forever()
     except KeyboardInterrupt:
@@ -10486,6 +10600,31 @@ section.enter > :nth-child(n+6){animation-delay:.2s}
 .dev-sec input[type=date]{height:34px;border-radius:8px;border:1px solid var(--edge);background:var(--deep);color:var(--text);padding:0 8px;color-scheme:dark;font:inherit;font-size:13px}
 :root[data-mode="light"] .dev-sec input[type=date]{color-scheme:light}
 .settings > details.adv{grid-column:1 / -1}
+
+/* ModHub's own confirm box */
+.ask-scrim{position:fixed;inset:0;z-index:90;display:grid;place-items:center;padding:20px;background:rgb(0 0 0 / calc(.55 * var(--shk)));
+  backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px);animation:fadeIn .16s ease}
+.ask-scrim.out{opacity:0;transition:opacity .15s}
+.ask{width:min(400px,100%);background:var(--stone);border:1px solid var(--edge);border-radius:18px;padding:22px 22px 18px;
+  box-shadow:0 30px 70px -20px rgb(0 0 0 / .7);animation:askIn .22s cubic-bezier(.2,.9,.25,1.15)}
+.ask h3{margin:0 0 6px;font:700 17px/1.3 var(--display)}
+.ask p{margin:0;color:var(--muted);font-size:14px;line-height:1.5}
+.ask p.solo{color:var(--text);font-size:15px}
+.ask-foot{display:flex;justify-content:flex-end;gap:8px;margin-top:20px}
+.ask .btn.danger{background:var(--missing);color:#fff;border-color:transparent}
+.ask .btn.danger:hover{filter:brightness(1.1)}
+@keyframes askIn{from{opacity:0;transform:translateY(8px) scale(.97)}to{opacity:1;transform:none}}
+:root[data-motion="off"] .ask,:root[data-motion="off"] .ask-scrim{animation:none}
+
+/* new loadout: how it starts */
+.lo-start{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:16px}
+.lo-opt{display:flex;gap:10px;align-items:flex-start;padding:12px 14px;border:1px solid var(--edge);border-radius:12px;cursor:pointer;transition:border-color .15s,background .15s}
+.lo-opt:hover{border-color:rgb(var(--hi) / .2)}
+.lo-opt:has(input:checked){border-color:var(--accent-edge);background:color-mix(in srgb,var(--accent) 8%,transparent)}
+.lo-opt input{margin-top:3px;accent-color:var(--accent)}
+.lo-opt b{display:block;font-size:14px}
+.lo-opt small{display:block;color:var(--muted);font-size:12.5px;margin-top:1px}
+@media (max-width:560px){.lo-start{grid-template-columns:1fr}}
 </style>
 </head>
 <body>
@@ -11075,7 +11214,7 @@ function renderInventory() {
     e.stopPropagation();
     const [source, id] = b.dataset.rm.split("|");
     const item = S.favorites.find(x => x.source === source && String(x.id) === id) || {};
-    if (source === "local" && (item.files || []).length && !confirm(`Remove ${item.name} and the files you added for it?`)) return;
+    if (source === "local" && (item.files || []).length && !(await askConfirm(`The files you added for it are removed too.`, {title: `Remove ${item.name}?`, ok: "Remove", danger: true}))) return;
     const cell = b.closest(".cell");
     if (cell && !REDUCED) { cell.classList.add("leaving"); await new Promise(r => setTimeout(r, 260)); }
     S.favorites = (await api("/api/favorites/remove", {source, id})).favorites;
@@ -11150,6 +11289,31 @@ $("#searchLoader").onchange = search;
 
 /* ---------- modals ---------- */
 function openModal(id) { $(id).classList.remove("hidden"); }
+// ModHub's own "are you sure?" box, instead of the browser's plain one. Resolves true or false.
+function askConfirm(msg, {ok = "OK", cancel = "Cancel", danger = false, title = ""} = {}) {
+  return new Promise(resolve => {
+    const prevFocus = document.activeElement;
+    const el = document.createElement("div");
+    el.className = "ask-scrim";
+    el.innerHTML = `<div class="ask" role="alertdialog" aria-modal="true" aria-labelledby="askT">
+      ${title ? `<h3 id="askT">${esc(title)}</h3><p>${esc(msg)}</p>` : `<p id="askT" class="solo">${esc(msg)}</p>`}
+      <div class="ask-foot"><button class="btn quiet" data-a="no">${esc(cancel)}</button><button class="btn ${danger ? "danger" : "go"}" data-a="yes">${esc(ok)}</button></div></div>`;
+    document.body.appendChild(el);
+    const done = v => {
+      document.removeEventListener("keydown", key, true);
+      el.classList.add("out"); setTimeout(() => el.remove(), 160);
+      if (prevFocus && prevFocus.focus) prevFocus.focus();
+      resolve(v);
+    };
+    const key = e => {
+      if (e.key === "Escape") { e.stopPropagation(); e.preventDefault(); done(false); }
+      else if (e.key === "Enter" && document.activeElement && document.activeElement.dataset.a !== "no") { e.preventDefault(); e.stopPropagation(); done(true); }
+    };
+    document.addEventListener("keydown", key, true);
+    el.addEventListener("click", e => { const a = e.target.closest("[data-a]"); if (a) done(a.dataset.a === "yes"); else if (e.target === el) done(false); });
+    setTimeout(() => el.querySelector('[data-a="yes"]').focus(), 20);
+  });
+}
 function closeModals() { $$(".scrim").forEach(m => m.classList.add("hidden")); }
 document.addEventListener("click", e => { if (e.target.matches("[data-close]") || e.target.classList.contains("scrim")) closeModals(); });
 document.addEventListener("keydown", e => { if (e.key === "Escape") { const z = $(".mp-zoom"); if (z) { z.remove(); return; } closeModals(); } });
@@ -11848,7 +12012,7 @@ async function loadPorts() {
   });
   $$("[data-openp]").forEach(b => b.onclick = () => api("/api/open", {path: b.dataset.openp}).catch(e => toast(e.message)));
   $$("[data-rmport]").forEach(b => b.onclick = async () => {
-    if (!confirm("Delete this port and its folder?")) return;
+    if (!(await askConfirm("Its folder and the jar it built are deleted too.", {title: "Delete this port?", ok: "Delete", danger: true}))) return;
     portsData = await api("/api/port/remove", {id: b.dataset.rmport}); loadPorts();
   });
 }
@@ -12000,7 +12164,7 @@ function timeAgo(iso) {
 }
 $("#updAuto").onchange = async e => { Object.assign(S, await api("/api/update/auto", {on: e.target.checked})); renderUpdateBits(); };
 async function applyUpdate(path, version) {
-  if (!confirm(`Update ModHub to ${version}? It will close and reopen by itself. Your library and settings stay as they are.`)) return;
+  if (!(await askConfirm("ModHub closes and reopens by itself. Your library and settings stay as they are.", {title: `Update to ${version}?`, ok: "Update"}))) return;
   try {
     const r = await api("/api/update/apply", {path});
     document.body.innerHTML = `<main style="padding:60px"><h1>Updating to ${esc(r.version)}</h1><p class="lede">ModHub will reopen in a moment. You can close this window.</p></main>`;
@@ -12032,7 +12196,7 @@ $("#updFile").onclick = async () => {
   if (path) applyUpdate(path, "the version in that file");
 };
 $("#updUndo").onclick = async () => {
-  if (!confirm("Go back to the previous version of ModHub? It will close and reopen by itself.")) return;
+  if (!(await askConfirm("ModHub closes and reopens by itself on the version you had before.", {title: "Go back to the previous version?", ok: "Go back"}))) return;
   try {
     const r = await api("/api/update/undo");
     document.body.innerHTML = `<main style="padding:60px"><h1>Going back to ${esc(r.version)}</h1><p class="lede">ModHub will reopen in a moment. You can close this window.</p></main>`;
@@ -12263,15 +12427,10 @@ async function switchLoadout(id, opts = {}) {
   }
 }
 $("#loSel").onchange = e => switchLoadout(e.target.value);
-function openLoadout(id) {
-  const lo = id && S.loadouts.find(l => l.id === id);
-  $("#loBody").innerHTML = lo ? `
-    <h2 id="loTitle">Edit loadout</h2>
-    <p class="lede">${lo.count} ${lo.count === 1 ? "item" : "items"} in it.</p>
-    <div style="margin-top:16px"><label class="field-label" for="loName">Name</label><input id="loName" value="${esc(lo.name)}" maxlength="40"></div>
-    ${feat("covers") ? `<div class="cvedit">
+function coverEditorHtml(custom, src) {
+  return `<div class="cvedit">
       <span class="field-label">Picture</span>
-      <div class="cvrow"><img id="cvPrev" class="${lo.custom ? "own" : ""}" src="${coverSrc(lo)}" alt="">
+      <div class="cvrow"><img id="cvPrev" class="${custom ? "own" : ""}" src="${src}" alt="">
         <div class="cvtools">
           <div class="cvline"><span class="cvl">Colour</span><div class="cvsw">${COVER_SWATCH.map((c, i) => `<button class="sw" data-mat="${i}" style="--c:${c}" title="${COVER_NAMES[i]}" aria-label="${COVER_NAMES[i]}"></button>`).join("")}<button class="sw any" id="cvAny" title="Any colour" aria-label="Pick any colour" aria-expanded="false"></button></div></div>
           <div class="cpop hidden" id="cvPop" role="dialog" aria-label="Pick a colour">
@@ -12284,35 +12443,45 @@ function openLoadout(id) {
           <div class="cvbtns"><button class="btn sm" id="cvShuffle">Shuffle</button><button class="btn sm" id="cvUpload">Use my own picture</button><button class="btn quiet sm" id="cvReset">Reset</button></div>
         </div></div>
       <input type="file" id="cvFile" accept="image/png,image/jpeg,image/webp,image/gif" class="hidden">
-    </div>` : ""}
+    </div>`;
+}
+const randSeed = () => Array.from(crypto.getRandomValues(new Uint8Array(4)), b => b.toString(16).padStart(2, "0")).join("");
+function openLoadout(id) {
+  const lo = id && S.loadouts.find(l => l.id === id);
+  const draft = lo ? null : {seed: randSeed(), cover: {}, image: null};  // a new loadout's picture, saved with it
+  if (draft) draft.cover.seed = draft.seed;
+  const current = S.loadouts.find(l => l.id === S.active_loadout) || {};
+  $("#loBody").innerHTML = `
+    <h2 id="loTitle">${lo ? "Edit loadout" : "New loadout"}</h2>
+    <p class="lede">${lo ? `${lo.count} ${lo.count === 1 ? "item" : "items"} in it.` : "A separate set of mods, resource packs and shaders, like Survival, PvP or Building."}</p>
+    <div style="margin-top:16px"><label class="field-label" for="loName">Name</label><input id="loName" ${lo ? `value="${esc(lo.name)}"` : `placeholder="Survival"`} maxlength="40"></div>
+    ${lo ? "" : `<div class="lo-start" role="radiogroup" aria-label="What's in it to begin with">
+      <label class="lo-opt"><input type="radio" name="loStart" value="empty" checked><span><b>Start empty</b><small>Add mods to it after</small></span></label>
+      <label class="lo-opt"><input type="radio" name="loStart" value="copy"><span><b>Copy ${esc(current.name || "this loadout")}</b><small>${current.count || 0} ${current.count === 1 ? "item" : "items"} to start with</small></span></label>
+    </div>`}
+    ${feat("covers") ? coverEditorHtml(lo && lo.custom, lo ? coverSrc(lo) : "") : ""}
     <div class="foot" style="justify-content:space-between">
-      <button class="btn quiet" id="loDel" ${S.loadouts.length < 2 ? "disabled title='You need at least one loadout'" : ""}>Delete loadout</button>
-      <span class="actions"><button class="btn quiet" data-close>Cancel</button><button class="btn go" id="loSave">Save</button></span>
-    </div>` : `
-    <h2 id="loTitle">New loadout</h2>
-    <p class="lede">A separate set of mods, resource packs and shaders, like Survival, PvP or Building.</p>
-    <div style="margin-top:16px"><label class="field-label" for="loName">Name</label><input id="loName" placeholder="Survival" maxlength="40"></div>
-    <div style="margin-top:14px;display:grid;gap:8px">
-      <label class="check" style="margin:0"><input type="radio" name="loStart" value="empty" checked> Start empty</label>
-      <label class="check" style="margin:0"><input type="radio" name="loStart" value="copy"> Start with a copy of ${esc((S.loadouts.find(l => l.id === S.active_loadout) || {}).name || "this loadout")}</label>
-    </div>
-    <div class="foot"><button class="btn quiet" data-close>Cancel</button><button class="btn go" id="loSave">Create loadout</button></div>`;
+      ${lo ? `<button class="btn quiet" id="loDel" ${S.loadouts.length < 2 ? "disabled title='You need at least one loadout'" : ""}>Delete loadout</button>` : "<span></span>"}
+      <span class="actions"><button class="btn quiet" data-close>Cancel</button><button class="btn go" id="loSave">${lo ? "Save" : "Create loadout"}</button></span>
+    </div>`;
   openModal("#loModal");
   setTimeout(() => { $("#loName").focus(); $("#loName").select(); }, 30);
   const save = async () => {
+    const name = $("#loName").value.trim();
     try {
-      S = lo ? await api("/api/loadouts/rename", {id, name: $("#loName").value})
-             : await api("/api/loadouts/create", {name: $("#loName").value, copy: $("input[name=loStart]:checked").value === "copy"});
+      if (lo) S = await api("/api/loadouts/rename", {id, name});
+      else S = await api("/api/loadouts/create", {name, copy: ($("input[name=loStart]:checked") || {}).value === "copy",
+                                                  cover: draft && !draft.image ? draft.cover : null, image: draft && draft.image || null});
       closeModals(); renderAll(); updateSteps();
-      toast(lo ? "Renamed" : `Created ${$("#loName").value.trim()}`);
+      toast(lo ? "Saved" : `Created ${name}`);
     } catch (e) { toast(e.message); }
   };
   $("#loSave").onclick = save;
   $("#loName").onkeydown = e => { if (e.key === "Enter") save(); };
-  if (lo && feat("covers")) wireCoverEditor(lo.id);
+  if (feat("covers")) wireCoverEditor(lo ? lo.id : null, draft);
   const del = $("#loDel");
   if (del) del.onclick = async () => {
-    if (!confirm(`Delete the loadout "${lo.name}"? Your instances stay where they are.`)) return;
+    if (!(await askConfirm("Your instances stay where they are.", {title: `Delete ${lo.name}?`, ok: "Delete", danger: true}))) return;
     try { S = await api("/api/loadouts/delete", {id}); closeModals(); renderAll(); updateSteps(); toast(`Deleted ${lo.name}`); }
     catch (e) { toast(e.message); }
   };
@@ -12324,21 +12493,42 @@ const COVER_NAMES = ["Moss", "Copper", "Amethyst", "Prismarine", "Deepslate", "B
 const COVER_PATTERNS = [["ore", "Ore"], ["bricks", "Bricks"], ["planks", "Planks"], ["checks", "Checks"], ["stripes", "Stripes"], ["smooth", "Smooth"]];
 const COVER_EMBLEMS = [["none", "None"], ["sword", "Sword"], ["pickaxe", "Pickaxe"], ["heart", "Heart"], ["star", "Star"], ["gem", "Gem"],
   ["flame", "Flame"], ["leaf", "Leaf"], ["shield", "Shield"], ["house", "House"], ["potion", "Potion"], ["letter", "First letter"]];
-function wireCoverEditor(id) {
+function wireCoverEditor(id, draft) {
+  // draft: a loadout that doesn't exist yet. Its picture is kept here and saved when it's created.
+  const letterOf = () => { const n = ($("#loName") ? $("#loName").value : "").toUpperCase().match(/[A-Z0-9]/); return n ? n[0] : ""; };
+  const draftUrl = extra => "/cover-preview.png?" + new URLSearchParams(Object.entries({id: "preview", ...draft.cover, ...extra, letter: letterOf()})
+    .filter(([, v]) => v !== undefined && v !== "")).toString();
+  const model = () => draft ? {cover: draft.cover, custom: !!draft.image, cv: draft.image || Object.keys(draft.cover).length > 1 ? "1" : "0"}
+                            : S.loadouts.find(l => l.id === id);
   const show = () => {
-    const lo = S.loadouts.find(l => l.id === id), cv = lo.cover || {};
+    const lo = model(), cv = lo.cover || {};
     const prev = $("#cvPrev");
-    prev.src = coverSrc(lo); prev.classList.toggle("own", !!lo.custom);
+    prev.src = draft ? (draft.image ? "data:image/png;base64," + draft.image : draftUrl({})) : coverSrc(lo);
+    prev.classList.toggle("own", !!lo.custom);
     $$(".cvsw .sw[data-mat]").forEach(b => b.classList.toggle("on", !lo.custom && !cv.hex && cv.mat === +b.dataset.mat));
     $(".cvsw .any").classList.toggle("on", !lo.custom && !!cv.hex);
     if (cv.hex) $(".cvsw .any").style.setProperty("--c", cv.hex);
     $$(".cvpat [data-pat]").forEach(b => b.classList.toggle("on", !lo.custom && (cv.pattern || "ore") === b.dataset.pat));
     $("#cvEm").innerHTML = COVER_EMBLEMS.map(([k, n]) => `<button data-em="${k}" class="${!lo.custom && (cv.emblem || "none") === k ? "on" : ""}" title="${n}" aria-label="${n}">
-      <img src="/cover-preview.png?id=${encodeURIComponent(id)}&emblem=${k}&v=${encodeURIComponent(lo.cv)}" alt=""></button>`).join("");
+      <img src="${draft ? draftUrl({emblem: k}) : `/cover-preview.png?id=${encodeURIComponent(id)}&emblem=${k}&v=${encodeURIComponent(lo.cv)}`}" alt=""></button>`).join("");
     $$("#cvEm [data-em]").forEach(b => b.onclick = () => apply({action: "set", opts: {emblem: b.dataset.em}}));
     $("#cvReset").disabled = lo.cv === "0";
   };
   const apply = async (body, btn) => {
+    if (draft) {  // nothing saved yet: just change the draft and redraw
+      if (body.action === "shuffle") { draft.cover.seed = randSeed(); draft.image = null; }
+      else if (body.action === "reset") { draft.cover = {seed: draft.seed}; draft.image = null; }
+      else if (body.action === "image") draft.image = body.data;
+      else if (body.action === "set") {
+        const o = body.opts || {};
+        if ("hex" in o) delete draft.cover.mat;
+        if ("mat" in o) delete draft.cover.hex;
+        Object.assign(draft.cover, o); draft.image = null;
+      }
+      show();
+      const prev = $("#cvPrev"); prev.classList.remove("pop"); void prev.offsetWidth; prev.classList.add("pop");
+      return;
+    }
     if (btn) btn.disabled = true;
     try {
       S = await api("/api/loadouts/cover", {id, ...body});
@@ -12350,7 +12540,8 @@ function wireCoverEditor(id) {
   };
   show();
   $$(".cvsw .sw[data-mat]").forEach(b => b.onclick = () => apply({action: "set", opts: {mat: +b.dataset.mat}}));
-  wireColourPicker(hex => apply({action: "set", opts: {hex}}), () => ((S.loadouts.find(l => l.id === id) || {}).cover || {}).hex);
+  wireColourPicker(hex => apply({action: "set", opts: {hex}}), () => (model().cover || {}).hex);
+  if (draft && $("#loName")) $("#loName").addEventListener("input", () => { if ((draft.cover.emblem || "") === "letter") show(); });
   $$(".cvpat [data-pat]").forEach(b => b.onclick = () => apply({action: "set", opts: {pattern: b.dataset.pat}}));
   $("#cvShuffle").onclick = e => apply({action: "shuffle"}, e.currentTarget);
   $("#cvReset").onclick = e => apply({action: "reset"}, e.currentTarget);
@@ -12480,7 +12671,7 @@ function renderInstances() {
   $$("[data-itools]").forEach(b => b.onclick = () => openTools(b.dataset.itools));
   $$("[data-iren]").forEach(b => b.onclick = () => renameInstance(b.dataset.iren));
   $$("[data-irm]").forEach(b => b.onclick = async () => {
-    if (!confirm("Remove this from the list? Its files stay where they are.")) return;
+    if (!(await askConfirm("Its files stay where they are.", {title: "Remove this from the list?", ok: "Remove"}))) return;
     S = await api("/api/instances/remove", {id: b.dataset.irm}); renderInstances();
   });
 }
@@ -13462,7 +13653,7 @@ $("#saveSettings").onclick = async () => {
 };
 
 $("#quitBtn").onclick = async () => {
-  if (!confirm("Stop ModHub? You can open it again any time.")) return;
+  if (!(await askConfirm("You can open it again any time.", {title: "Stop ModHub?", ok: "Stop"}))) return;
   await api("/api/quit").catch(() => {});
   setTimeout(() => window.close(), 150);
   document.body.innerHTML = `<main style="padding:60px"><h1>ModHub has stopped</h1><p class="lede">You can close this tab.</p></main>`;
@@ -14547,7 +14738,7 @@ function wireDev() {
   }).catch(e => { $("#devVerNote").textContent = e.message; });
   if ($("#devVerGo")) $("#devVerGo").onclick = async () => {
     const o = $("#devVerSel").selectedOptions[0]; if (!o || !o.value) return;
-    if (!confirmDanger(`Install ModHub ${o.dataset.v}? ModHub restarts on it.`)) return;
+    if (!(await askConfirm("ModHub restarts on it.", {title: `Install ModHub ${o.dataset.v}?`, ok: "Install"}))) return;
     $("#devVerNote").innerHTML = `<span class="spin"></span> Installing ModHub ${esc(o.dataset.v)}...`;
     try { await follow((await api("/api/dev/versions/install", {sha: o.value, version: o.dataset.v})).job);
       document.body.innerHTML = `<main style="padding:60px"><h1>Switching to ModHub ${esc(o.dataset.v)}</h1><p class="lede">ModHub reopens in a moment. You can close this window.</p></main>`;
@@ -14571,7 +14762,7 @@ function wireDev() {
         S.notice = r.notice; S.dev_has_token = true; renderDev(); toast(text ? "Published. Everyone sees it within about 30 minutes." : "Removed the announcement."); }
       catch (e) { $("#anOut").textContent = e.message; }
     };
-    $("#anPublish").onclick = () => { const t = $("#anText").value.trim(); if (!t) return $("#anText").focus(); if (confirmDanger("Show this message to everyone who uses ModHub?")) publish(t); };
+    $("#anPublish").onclick = async () => { const t = $("#anText").value.trim(); if (!t) return $("#anText").focus(); if (await askConfirm("It shows at the top of everyone's ModHub within about 30 minutes.", {title: "Publish to everyone?", ok: "Publish"})) publish(t); };
     if ($("#anRemove")) $("#anRemove").onclick = () => publish("");
   }
   $$("[data-dbg]").forEach(b => b.onclick = async () => {
@@ -14580,7 +14771,7 @@ function wireDev() {
     } catch (e) { toast(e.message); }
   });
 }
-function confirmDanger(msg) { return window.confirm(msg); }
+function confirmDanger(msg) { return askConfirm(msg); }
 async function loadDev() {
   const num = n => n == null ? "-" : Number(n).toLocaleString();
   if (!$("#devDl")) return;
