@@ -53,10 +53,14 @@ from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-APP_VERSION = "4.9"
+APP_VERSION = "4.9.1"
 FROZEN = bool(getattr(sys, "frozen", False))  # running inside ModHub.exe
 # What's new in each version of ModHub, newest first. Shown after an update, before one, and in Settings.
 APP_CHANGES = [
+    {"version": "4.9.1", "notes": [
+        "A tidier Settings page: smaller theme tiles (point at one to see what it's like), cards that line up, and a calmer Remove ModHub.",
+        "Porting is set up on the Ports page.",
+    ]},
     {"version": "4.9", "notes": [
         "Port with Claude is now called Port with ModHub, with a tidier Ports page.",
         "There's a step-by-step guide to installing Claude Code, Git and Java on Windows, Mac and Linux, with commands you can copy.",
@@ -10023,6 +10027,90 @@ section.enter > :nth-child(n+6){animation-delay:.2s}
 
 :root[data-motion="less"] :is(section.enter,section.enter > *,.nav.on svg,.modal,.toast){animation-duration:.01s !important}
 :root[data-motion="less"] .glow::after{display:none}
+
+/* 4.9.1 settings tidy-up: smaller, calmer, everything lines up */
+.theme-grid{grid-template-columns:repeat(auto-fill,minmax(124px,1fr));gap:8px}
+.ttile{height:62px;padding:9px 11px;border-radius:12px;gap:0;justify-content:flex-end}
+.ttile b{font-size:13.5px;line-height:1.15;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ttile small{display:none}
+.ttile.secret b::after{content:" \2605";font-size:10px;opacity:.65;vertical-align:1px}
+.tbars{top:10px;left:11px;right:11px;gap:5px}
+.tbars i{width:18px;height:5px}.tbars s{height:5px}
+.ttile.on{box-shadow:0 0 0 2px var(--stone-2),0 0 0 3.5px var(--tc)}
+.ttile.on::after{top:7px;right:7px;width:16px;height:16px;background-size:16px}
+.ttile.on .tbars{right:30px}
+.ttile:hover{transform:translateY(-2px)}
+.ttile.mystery{grid-column:span 2;height:62px;padding:9px 12px}
+.ttile.mystery small{display:block;font-size:11.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ttile.mystery .myq{top:8px;right:10px;font-size:17px}
+:root[data-radius="sharp"] .ttile{border-radius:3px}
+:root[data-radius="round"] .ttile{border-radius:16px}
+.secret-count{margin:2px 2px 0;font-size:12.5px}
+.sound-row{margin:0;padding:12px 0 0;border-top:1px solid var(--line)}
+.ap-more{padding-top:12px}
+#appearanceCard{gap:14px}
+.settings{gap:14px}
+.settings > .card{padding:20px 22px;gap:14px}
+.card-h .card-ico{width:34px;height:34px;border-radius:10px}
+.card-h h3{font-size:16.5px}
+.settings .actions{gap:8px;margin-top:0}
+.settings .actions .btn,.settings > .card > div > .btn,#windowActions .btn{height:36px;padding:0 14px;font-size:13.5px}
+.settings .help{font-size:12.5px}
+@media (min-width:1180px){
+  .settings{align-items:stretch}
+  #storageCard{grid-column:auto}
+  .settings > .card{align-content:start}
+}
+/* remove ModHub: one calm row, red only where it matters */
+.uninst-card{grid-template-columns:1fr auto;align-items:center;column-gap:18px}
+.uninst-card #uninstBody{display:contents}
+.uninst-card .help.uninst-why{grid-column:1 / -1;margin:0}
+.uninst-card .btn.danger{background:transparent;color:var(--missing);border:1px solid color-mix(in srgb,var(--missing) 45%,transparent);height:36px;padding:0 14px;font-size:13.5px}
+.uninst-card .btn.danger:hover{background:var(--missing);color:#fff;filter:none}
+.uninst-card .uninst-list{grid-column:1 / -1}
+.uninst-card .btn.danger[data-sure]{background:var(--missing);color:#fff;border-color:transparent}
+/* developer: compact switches, sections side by side */
+.dev-switches{grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:6px;margin:0}
+.dev-tile{padding:7px 10px;gap:9px;border-radius:10px}
+.dev-tile:hover,.dev-tile:focus-within{transform:none}
+.dev-tile .di{width:26px;height:26px;border-radius:8px}
+.dev-tile .di svg{width:14px;height:14px}
+.dev-tile .dn{font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.dev-tile .dn small{display:none}
+.dev-tile input{position:absolute;opacity:0;pointer-events:none}
+.dev-tile::after{content:"";width:7px;height:7px;border-radius:50%;flex:none;background:rgb(var(--hi) / .18);transition:background .2s,box-shadow .2s}
+.dev-tile.on::after{background:var(--accent);box-shadow:0 0 0 3px var(--accent-tint)}
+#devBody{display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:10px}
+#devBody:empty{display:none}
+.dev-sec{margin:0;padding:14px 16px;border-radius:12px}
+.dev-sec h4{font-size:14px;margin:0 0 4px}
+.dev-sec h4 .si{width:22px;height:22px;border-radius:7px}
+.dev-sec h4 .si svg{width:13px;height:13px}
+.dev-sec .help{margin:0 0 10px}
+.dev-sec .btn{height:32px;padding:0 12px;font-size:13px}
+#dev-announce,#dev-downloads,#dev-debug{grid-column:1 / -1}
+.dev-row{gap:6px}
+.dev-row select{width:auto;flex:1 1 180px;height:34px}
+#devPvVer{flex:0 0 96px}
+.dev-row input{height:34px}
+.dev-stats{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin:2px 0 8px}
+.dev-stats > div{padding:10px 12px;border-radius:10px}
+.dev-n{font-size:21px}
+.dev-table{font-size:12.5px}
+.dev-table th,.dev-table td{padding:5px 8px}
+.dev-form textarea{min-height:0}
+.dev-form input{height:34px}
+.dev-empty{grid-column:1 / -1}
+.dev-foot{display:flex;justify-content:flex-end;margin-top:-4px}
+.dev-switches{display:flex;flex-wrap:wrap}
+.dev-tile{flex:0 0 auto}
+.dev-tile .dn{overflow:visible}
+#devBody{grid-auto-flow:row dense}
+.dev-foot .linkish{font-size:12.5px;color:var(--faint);text-decoration-color:transparent}
+.dev-foot .linkish:hover{color:var(--text);text-decoration-color:currentColor}
+.dev-sec input[type=date]{height:34px;border-radius:8px;border:1px solid var(--edge);background:var(--deep);color:var(--text);padding:0 8px;color-scheme:dark;font:inherit;font-size:13px}
+:root[data-mode="light"] .dev-sec input[type=date]{color-scheme:light}
+.settings > details.adv{grid-column:1 / -1}
 </style>
 </head>
 <body>
@@ -10320,15 +10408,11 @@ section.enter > :nth-child(n+6){animation-delay:.2s}
           <div class="card-h"><span class="card-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v6c0 1.7 3.6 3 8 3s8-1.3 8-3V5"/><path d="M4 11v6c0 1.7 3.6 3 8 3s8-1.3 8-3v-6"/></svg></span><div><h3>Storage <span class="beta-tag">Beta</span></h3><p>See what takes up space, and clear out what you don't need.</p></div></div>
           <div id="storageBody"><button class="btn" id="storageGo">See what's using space</button></div>
         </section>
-        <section class="card hidden" id="portCard">
-          <div class="card-h"><span class="card-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14.7 6.3a4 4 0 0 0-5.4 5.4L3 18l3 3 6.3-6.3a4 4 0 0 0 5.4-5.4l-2.5 2.5-2.4-.6-.6-2.4z"/></svg></span><div><h3>Porting</h3><p id="portCardSub"></p></div></div>
-          <div id="portSet"></div>
-        </section>
         <section class="card hidden" id="devCard">
           <div class="card-h"><span class="card-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 9l-4 3 4 3M16 9l4 3-4 3M13.5 6l-3 12"/></svg></span><div><h3>Developer <span class="dev-badge">Only you</span></h3><p>Switch on the tools you want. Point at one to see what it does.</p></div></div>
           <div class="dev-switches" id="devSwitches"></div>
           <div id="devBody"></div>
-          <div class="actions" style="margin-top:14px"><button class="btn quiet" id="devLeave">Leave developer mode</button></div>
+          <div class="dev-foot"><button class="linkish" id="devLeave">Leave developer mode</button></div>
         </section>
         <section class="card">
           <div class="card-h"><span class="card-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 4h16v16H4z"/><path d="M4 9h16M9 4v16"/></svg></span><div><h3>Your library</h3><p>Save all your loadouts and the files you added yourself in one backup file. Restore it on another PC or after a reinstall, or drag a backup onto ModHub.</p></div></div>
@@ -10358,9 +10442,8 @@ section.enter > :nth-child(n+6){animation-delay:.2s}
           <div class="actions"><button class="btn quiet" id="aboutNotes">What's new</button><button class="btn quiet" id="quitBtn">Stop ModHub</button></div>
         </section>
         <section class="card uninst-card" id="uninstCard">
-          <div class="card-h"><span class="card-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M8 6V4h8v2M6 6l1 14h10l1-14M10 11v5M14 11v5"/></svg></span><div><h3>Remove ModHub</h3><p>Uninstall ModHub from this computer with one click.</p></div></div>
-          <div id="uninstBody"><p class="help">Removes everything ModHub put on this computer: its shortcuts, its link setup, its data folder (your library, settings and backups) and the ModHub app itself, including the file you downloaded. <b>Your Minecraft instances and mods stay</b>, because they belong to your launchers.</p>
-          <div><button class="btn danger" id="uninstGo">Remove ModHub</button></div></div>
+          <div class="card-h"><span class="card-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M8 6V4h8v2M6 6l1 14h10l1-14M10 11v5M14 11v5"/></svg></span><div><h3>Remove ModHub</h3><p>Uninstall ModHub and everything it added. Your Minecraft instances and mods stay.</p></div></div>
+          <div id="uninstBody"><button class="btn danger" id="uninstGo">Remove ModHub</button></div>
         </section>
       </div>
     </section>
@@ -10568,7 +10651,6 @@ function go(tab) {
   if (tab === "instances" && S) renderInstances();
   if (tab === "discover" && S && (!discData || discStale)) loadDiscover();
   if (tab === "home" && S) renderHome();
-  if (tab === "settings" && S) renderPortCard();
   window.scrollTo(0, 0);
 }
 $$(".nav").forEach(b => b.onclick = () => go(b.dataset.tab));
@@ -11175,24 +11257,6 @@ async function setEngine(engine) {
 const engineSwitch = (st, id) => st.engine === "claude_code"
   ? `<p class="eng-sw" id="${id}">Porting with Claude Code. <button class="linkish" data-engine="modhub">Switch back to ModHub's free porting</button></p>`
   : `<p class="eng-sw" id="${id}"><button class="linkish" data-engine="claude_code">Port with Claude Code instead</button></p>`;
-async function renderPortCard() {
-  const card = $("#portCard");
-  card.classList.toggle("hidden", !feat("modport"));
-  if (!feat("modport")) return;
-  let st; try { st = await api("/api/port/settings", {}); } catch (e) { return; }
-  const wrap = $("#portSet"); wrap.innerHTML = "";
-  $("#portCardSub").textContent = st.engine === "claude_code"
-    ? "Ports run in Claude Code, using your Claude plan."
-    : "ModHub can port mods that aren't out for your version yet. It uses your own free Gemini key, which stays on this computer.";
-  if (st.engine !== "claude_code") wrap.appendChild(aiKeyBox(st));
-  else {
-    let t = {}; try { t = (await api("/api/ports")).tools || {}; } catch (e) {}
-    wrap.insertAdjacentHTML("beforeend", ccGuide(t, !t.claude || !t.git));
-    wireCcGuide(wrap, () => renderPortCard());
-  }
-  wrap.insertAdjacentHTML("beforeend", engineSwitch(st, "portEngSw"));
-  wrap.querySelectorAll("[data-engine]").forEach(b => b.onclick = async () => { await setEngine(b.dataset.engine); renderPortCard(); });
-}
 
 async function openPortModhub(item, gv, ldr) {
   const body = $("#portBody");
@@ -11374,7 +11438,7 @@ async function loadPorts() {
         <div class="grow"><h3>Port with ModHub</h3>
         <p class="help">${ai.has_key ? "Choose <b>Port with ModHub</b> on the Install page next to any mod that isn't out for your version yet." : "Free, with nothing else to install. Add a free Gemini key once to get started."}</p></div>
         ${ai.has_key ? `<div id="aiKey" class="ai-key-side"></div>` : ""}</div>
-        ${ai.has_key ? "" : `<div id="aiKey"></div>`}`;
+        ${ai.has_key ? "" : `<div id="aiKey"></div>`}${engineSwitch(ai, "aiSw")}`;
       intro.classList.toggle("hidden", ai.engine === "claude_code");
       intro.classList.toggle("card", ai.engine !== "claude_code");
       if ($("#aiKey")) $("#aiKey").appendChild(aiKeyBox(ai, ns => { portsData.ai = ns; intro.dataset.k = ""; loadPorts(); }));
@@ -13539,7 +13603,7 @@ function tileBg(t, hex) {
 }
 function tileHtml(id, name, sub, t, hex, on, extra = "", tag = "button") {
   const dark = t.mode !== "light";
-  return `<${tag} class="ttile ${on ? "on" : ""} ${dark ? "dk" : "lt"}" data-preset="${id}" role="radio" aria-checked="${on}" style="--tbg:${tileBg(t, hex)};--tc:${hex}">
+  return `<${tag} class="ttile ${on ? "on" : ""} ${dark ? "dk" : "lt"}" data-preset="${id}" role="radio" aria-checked="${on}" title="${esc(sub)}" style="--tbg:${tileBg(t, hex)};--tc:${hex}">
     <span class="tbars" aria-hidden="true"><i></i><s></s></span><b>${esc(name)}</b><small>${esc(sub)}</small>${extra}</${tag}>`;
 }
 document.addEventListener("click", e => {
