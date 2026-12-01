@@ -53,10 +53,13 @@ from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-APP_VERSION = "4.8.95"
+APP_VERSION = "4.8.4"
 FROZEN = bool(getattr(sys, "frozen", False))  # running inside ModHub.exe
 # What's new in each version of ModHub, newest first. Shown after an update, before one, and in Settings.
 APP_CHANGES = [
+    {"version": "4.8.4", "notes": [
+        "Port with Claude has a step-by-step guide to installing Claude Code, Git and Java on Windows, Mac and Linux, with commands you can copy.",
+    ]},
     {"version": "4.8.3", "notes": [
         "Dropdown lists open in ModHub's own style, with a tick on your current choice. Long lists get a search box, and the arrow keys work.",
         "\"Bring my settings along from\" groups your instances by launcher, so it's easier to find the right one.",
@@ -8842,36 +8845,24 @@ details.notes pre{white-space:pre-wrap;font:13px/1.55 var(--body);background:var
 .facts{display:grid;grid-template-columns:auto 1fr;gap:8px 18px;margin:18px 0;font-size:14px}
 .facts dt{color:var(--faint)} .facts dd{margin:0;min-width:0;overflow-wrap:anywhere}
 .reqs{display:grid;gap:8px;margin:16px 0;padding:14px 16px;background:var(--deep);border-radius:10px;font-size:14px}
-.port-step{margin:16px 0 10px}
-.ai-intro{margin:0 0 18px}
-.ai-intro .ai-top{display:flex;gap:14px;align-items:flex-start;margin-bottom:12px}
-.ai-intro h3{margin:2px 0 4px}
-.ai-intro .help{margin:0}
-#aiKey details.howto{display:block;width:100%}
-.ckey-in{display:flex;gap:8px}
-.ckey-in input{flex:1;font-family:ui-monospace,Consolas,monospace;font-size:13px}
-.ckey-on{display:flex;align-items:center;gap:10px;padding:10px 14px;background:var(--deep);border-radius:10px;font-size:14px;flex-wrap:wrap}
-.ckey-on .y,.ckey-on + .x{color:var(--ready);font-weight:800}
-.ckey-on span:nth-child(2){flex:1;min-width:180px}
-.ckey-more{display:flex;gap:18px;flex-wrap:wrap;margin-top:14px;font-size:14px;color:var(--muted)}
-.ckey-more label{display:flex;align-items:center;gap:10px}
-.ckey-more select{width:auto;height:36px}
-.ckey-more .money{display:inline-flex;align-items:center;gap:4px;color:var(--text)}
-.ckey-more input{width:80px;height:36px;border-radius:8px;border:1px solid var(--edge);background:var(--deep);padding:0 10px;color:var(--text);outline:none}
-.ckey-more input:focus{border-color:var(--accent)}
-details.howto{margin:12px 0 0;border:1px solid var(--edge);border-radius:12px;padding:0 14px;background:rgb(var(--hi) / .02)}
-details.howto summary{cursor:pointer;padding:11px 0;font-weight:650;font-size:14px;color:var(--text)}
-details.howto ol{margin:0 0 6px;padding-left:20px;display:grid;gap:9px;font-size:14px;color:var(--muted);line-height:1.5}
-details.howto ol b{color:var(--text)}
-details.howto ol a{color:var(--accent-2)}
-details.howto code{font-size:12.5px;background:var(--deep);padding:1px 6px;border-radius:5px}
-details.howto .help{margin:6px 0 12px}
-.port.live{box-shadow:inset 0 0 0 1px rgb(var(--acc) / .35)}
-.pnow{display:flex;align-items:center;gap:10px;margin-top:12px;font-weight:600;font-size:14px}
-.plog{list-style:none;margin:10px 0 0;padding:10px 12px;background:var(--deep);border-radius:10px;display:grid;gap:4px;max-height:180px;overflow:auto}
-.plog li{font-size:13px;color:var(--faint);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.plog li.now{color:var(--muted)}
-.pmeta{font-size:12.5px;color:var(--faint);margin-top:8px;min-height:2px}
+details.ccguide{margin:0 0 14px;border:1px solid var(--edge);border-radius:12px;padding:0 16px;background:rgb(var(--hi) / .02)}
+.cc-card{margin:0 0 18px;padding:6px 8px}
+.cc-card details.ccguide{margin:0;border:0;background:none}
+details.ccguide summary{cursor:pointer;padding:12px 0;font-weight:650;font-size:14.5px;color:var(--text)}
+.cc-tabs{display:flex;gap:4px;margin:2px 0 12px}
+.cc-tabs button{border:1px solid var(--edge);background:none;color:var(--muted);border-radius:8px;padding:5px 12px;font-size:13px;font-weight:650;cursor:pointer}
+.cc-tabs button.on{background:var(--stone-2);color:var(--text);border-color:var(--accent)}
+.cc-steps{margin:0;padding-left:22px;display:grid;gap:12px;font-size:14px;color:var(--muted);line-height:1.5}
+.cc-steps b{color:var(--text)}
+.cc-steps p{margin:2px 0 0}
+.cc-steps li.done b{color:var(--muted)}
+.cc-steps li::marker{color:var(--faint);font-weight:700}
+.cc-ok{font-size:11.5px;font-weight:700;color:var(--ready);margin-left:6px}
+.cc-steps a{color:var(--accent-2)}
+.cc-steps code,.ccguide .help code{font-size:12.5px;background:var(--deep);padding:1px 6px;border-radius:5px}
+.cc-steps .cmd{margin-top:6px}
+.cc-foot{display:flex;align-items:center;justify-content:space-between;gap:10px;margin:14px 0 14px;padding-top:12px;border-top:1px solid var(--edge)}
+.cc-foot .help{margin:0}
 .req{display:flex;gap:10px;align-items:center}
 .req .y{color:var(--ready);font-weight:800;width:16px} .req .x{color:var(--missing);font-weight:800;width:16px}
 .cmd{display:flex;gap:8px;margin-top:10px}
@@ -10902,56 +10893,54 @@ async function runJob(kind) {
 $("#checkBtn").onclick = () => runJob("check");
 $("#installBtn").onclick = () => runJob("install");
 
-/* ---------- Claude built in (beta) ---------- */
-const CLAUDE_GUIDE = `<details class="howto"><summary>How do I get a Claude API key?</summary>
-  <ol>
-    <li><b>Sign in to the Claude Console.</b> Go to <a href="https://platform.claude.com/" target="_blank" rel="noopener">platform.claude.com</a> and sign in, or make a free account. This is separate from a Claude.ai subscription.</li>
-    <li><b>Add some credit.</b> Ports are paid for by usage, so add a little credit in the Console's billing settings. A typical port costs well under a few dollars.</li>
-    <li><b>Make a key.</b> Open <a href="https://platform.claude.com/settings/keys" target="_blank" rel="noopener">API keys</a> and choose <b>Create key</b>. If it asks how you'll connect, choose <b>Continue with an API key</b>. Name it ModHub.</li>
-    <li><b>Copy it straight away.</b> The Console only shows a key once. It starts with <code>sk-ant-</code>.</li>
-    <li><b>Paste it into ModHub</b> and choose Save. ModHub checks it works and keeps it on this computer only.</li>
-  </ol>
-  <p class="help">Tip: set a monthly spending limit in the Console too, so you're never surprised. ModHub also stops each port at the limit you set here.</p>
-</details>`;
-function claudeKeyBox(st, onSaved) {
-  const box = document.createElement("div");
-  box.className = "ckey";
-  const draw = () => {
-    box.innerHTML = st.has_key
-      ? `<div class="ckey-on"><span class="y">✓</span><span>Using your key ending in <b>${esc(st.key_end)}</b></span><button class="btn sm quiet" data-ck="change">Change</button><button class="btn sm quiet" data-ck="remove">Remove</button></div>`
-      : st.proxy ? `<div class="ckey-on"><span class="y">✓</span><span>Ready. ModHub covers the Claude usage for ports.</span><button class="btn sm quiet" data-ck="change">Use my own key</button></div>`
-      : `<div class="ckey-in"><input type="password" id="ckIn" placeholder="Paste your key (sk-ant-...)" autocomplete="off" spellcheck="false"><button class="btn go" data-ck="save">Save</button></div>${CLAUDE_GUIDE}`;
-    const q = s => box.querySelector(s);
-    if (q('[data-ck="change"]')) q('[data-ck="change"]').onclick = () => { st = {...st, has_key: false, proxy: false}; draw(); setTimeout(() => q("#ckIn") && q("#ckIn").focus(), 30); };
-    if (q('[data-ck="remove"]')) q('[data-ck="remove"]').onclick = async () => { st = await api("/api/claude/settings", {key: ""}); draw(); onSaved && onSaved(st); };
-    if (q('[data-ck="save"]')) {
-      const save = async () => {
-        const b = q('[data-ck="save"]'); b.disabled = true; b.innerHTML = '<span class="spin"></span>';
-        try { st = await api("/api/claude/settings", {key: q("#ckIn").value.trim()}); toast("Saved your Claude key"); draw(); onSaved && onSaved(st); }
-        catch (e) { toast(e.message); b.disabled = false; b.textContent = "Save"; }
-      };
-      q('[data-ck="save"]').onclick = save;
-      q("#ckIn").onkeydown = e => { if (e.key === "Enter") save(); };
-    }
-  };
-  draw();
-  return box;
+/* ---------- how to get Claude Code (and Git and Java) ---------- */
+const CC_STEPS = {
+  Windows: {name: "Windows", steps: [
+    ["Check your Claude plan", `Claude Code comes with a paid Claude plan (Pro, Max or higher) or a Claude Console account. The free plan doesn't include it.`],
+    ["Open PowerShell", `Press the Start button, type <b>PowerShell</b> and open it.`],
+    ["Install Claude Code", `Paste this and press Enter. It shows no progress while it downloads, so give it a minute.`, "irm https://claude.ai/install.ps1 | iex"],
+    ["Check it worked", `Close PowerShell, open a new one, and run this. It should print a version number.`, "claude --version"],
+    ["Sign in", `Run <code>claude</code> once and follow the sign-in page that opens in your browser. Then close it.`],
+    ["Install Git", `Download <a href="https://git-scm.com/downloads/win" target="_blank" rel="noopener">Git for Windows</a> and install it with the default options. ModHub uses it to download the mod's code.`],
+    ["Install Java", `Get Java 21 from <a href="https://adoptium.net/" target="_blank" rel="noopener">Adoptium</a> and install it. Claude will say if a mod needs a different version.`]],
+    alt: `Rather not use a terminal? Claude Code also has a <a href="https://claude.ai/claude-code/desktop-download?platform=win" target="_blank" rel="noopener">desktop app</a>, but ModHub needs the command version above.`},
+  Darwin: {name: "Mac", steps: [
+    ["Check your Claude plan", `Claude Code comes with a paid Claude plan (Pro, Max or higher) or a Claude Console account. The free plan doesn't include it.`],
+    ["Open Terminal", `Press Command and Space, type <b>Terminal</b> and open it.`],
+    ["Install Claude Code", `Paste this and press Enter. It shows no progress while it downloads, so give it a minute.`, "curl -fsSL https://claude.ai/install.sh | bash"],
+    ["Check it worked", `Open a new Terminal window and run this. It should print a version number.`, "claude --version"],
+    ["Sign in", `Run <code>claude</code> once and follow the sign-in page that opens in your browser. Then close it.`],
+    ["Install Git", `Run this. If your Mac offers to install the developer tools, choose Install.`, "git --version"],
+    ["Install Java", `Get Java 21 from <a href="https://adoptium.net/" target="_blank" rel="noopener">Adoptium</a> and install it. Claude will say if a mod needs a different version.`]],
+    alt: `Use Homebrew? <code>brew install --cask claude-code</code> works too.`},
+  Linux: {name: "Linux", steps: [
+    ["Check your Claude plan", `Claude Code comes with a paid Claude plan (Pro, Max or higher) or a Claude Console account. The free plan doesn't include it.`],
+    ["Open a terminal", `Open your terminal app.`],
+    ["Install Claude Code", `Paste this and press Enter. It shows no progress while it downloads, so give it a minute.`, "curl -fsSL https://claude.ai/install.sh | bash"],
+    ["Check it worked", `Open a new terminal and run this. It should print a version number.`, "claude --version"],
+    ["Sign in", `Run <code>claude</code> once and follow the sign-in page that opens in your browser. Then close it.`],
+    ["Install Git and Java", `On Ubuntu or Debian, run this. On other systems, use your package manager.`, "sudo apt install git openjdk-21-jdk"]],
+    alt: ""},
+};
+function ccGuide(t, open) {
+  const mine = CC_STEPS[S.platform] ? S.platform : "Windows";
+  const tab = os => `<ol class="cc-steps">${CC_STEPS[os].steps.map(([h, p, cmd]) => {
+      const done = (h === "Install Claude Code" || h === "Check it worked") ? t.claude : h.startsWith("Install Git") ? t.git : h === "Install Java" ? t.java : false;
+      return `<li class="${done ? "done" : ""}"><b>${h}</b>${done ? ' <span class="cc-ok">Done</span>' : ""}<p>${p}</p>${cmd ? `<div class="cmd"><code>${esc(cmd)}</code><button class="btn sm" data-copy="${esc(cmd)}">Copy</button></div>` : ""}</li>`;
+    }).join("")}</ol>${CC_STEPS[os].alt ? `<p class="help">${CC_STEPS[os].alt}</p>` : ""}`;
+  return `<details class="ccguide" ${open ? "open" : ""}><summary>How do I get Claude Code?</summary>
+    <div class="cc-tabs" role="tablist">${Object.entries(CC_STEPS).map(([k, v]) => `<button role="tab" data-cctab="${k}" class="${k === mine ? "on" : ""}">${v.name}</button>`).join("")}</div>
+    ${Object.keys(CC_STEPS).map(k => `<div class="cc-pane ${k === mine ? "" : "hidden"}" data-ccpane="${k}">${tab(k)}</div>`).join("")}
+    <div class="cc-foot"><span class="help">Done? Check again, no restart needed.</span><button class="btn sm" data-cccheck>Check again</button></div>
+  </details>`;
 }
-async function renderClaudeCard() {
-  const card = $("#claudeCard");
-  card.classList.toggle("hidden", !feat("aiport"));
-  if (!feat("aiport")) return;
-  let st; try { st = await api("/api/claude/settings", {}); } catch (e) { return; }
-  const wrap = $("#claudeSet"); wrap.innerHTML = "";
-  wrap.appendChild(claudeKeyBox(st));
-  const more = document.createElement("div");
-  more.className = "ckey-more";
-  more.innerHTML = `<label>Model <select id="ckModel"><option value="sonnet">Claude Sonnet: cheaper, good for most ports</option><option value="opus">Claude Opus: about twice the cost, for hard ports</option></select></label>
-    <label>Stop each port at <span class="money">$<input type="number" id="ckLimit" min="0.5" max="50" step="0.5" value="${st.limit}"></span></label>`;
-  wrap.appendChild(more);
-  $("#ckModel").value = st.model;
-  $("#ckModel").onchange = e => api("/api/claude/settings", {model: e.target.value}).then(() => toast("Saved"));
-  $("#ckLimit").onchange = e => api("/api/claude/settings", {limit: +e.target.value}).then(() => toast("Saved")).catch(err => toast(err.message));
+function wireCcGuide(root, onCheck) {
+  root.querySelectorAll("[data-cctab]").forEach(b => b.onclick = () => {
+    root.querySelectorAll("[data-cctab]").forEach(x => x.classList.toggle("on", x === b));
+    root.querySelectorAll("[data-ccpane]").forEach(x => x.classList.toggle("hidden", x.dataset.ccpane !== b.dataset.cctab));
+  });
+  root.querySelectorAll(".ccguide [data-copy]").forEach(b => b.onclick = () => navigator.clipboard.writeText(b.dataset.copy).then(() => { b.textContent = "Copied"; setTimeout(() => b.textContent = "Copy", 1500); }));
+  const c = root.querySelector("[data-cccheck]"); if (c) c.onclick = onCheck;
 }
 
 /* ---------- porting ---------- */
@@ -10980,6 +10969,7 @@ async function openPort(item, gv, ldr) {
       ${req(t.git, "Git", "https://git-scm.com/downloads")}
       ${req(t.java, "Java (Claude will tell you if the build needs a newer version)", "https://adoptium.net/")}
     </div>
+    ${ccGuide(t, !t.claude || !t.git)}
     <p class="help">Small updates usually take a few minutes. Mods built on parts of the game that changed a lot can take much longer, and some can't be ported. Ports are for your own use only.</p>
     <div id="portOut"></div>
     <details class="notes" style="margin-top:14px"><summary>Already have an updated jar? Add it instead</summary>
@@ -10989,6 +10979,7 @@ async function openPort(item, gv, ldr) {
       <button class="btn quiet" data-close>Cancel</button>
       <button class="btn go" id="portGo" ${canStart ? "" : "disabled"}>Start port</button>
     </div>`;
+  wireCcGuide(body, () => openPort(item, gv, ldr));
   $("#addJar").onclick = async () => {
     try {
       await api("/api/port/add_jar", {key: item.key, version: gv, loader: ldr, path: $("#jarPath").value, name: info.name, icon: info.icon, url: info.url});
@@ -11082,21 +11073,15 @@ async function loadPorts() {
   await refreshPortCount();
   if (!portsData) return;
   const t = portsData.tools;
-  const missing = feat("aiport") ? [] : [!t.claude && `<a href="https://claude.com/claude-code" target="_blank" rel="noopener">Claude Code</a>`, !t.git && `<a href="https://git-scm.com/downloads" target="_blank" rel="noopener">Git</a>`].filter(Boolean);
-  $("#toolsWarn").innerHTML = missing.length ? `<div class="banner warn" style="margin:0 0 18px"><div class="grow"><b>Porting needs ${missing.length > 1 ? "two programs" : "one program"}</b><p>Install ${missing.join(" and ")}, then restart ModHub.</p></div></div>` : "";
-  if (feat("aiport")) {  // beta: Claude is built in, so set it up right here
-    const st = portsData.claude || {};
-    if (!$("#aiIntro")) $("#toolsWarn").insertAdjacentHTML("afterend", `<section class="card ai-intro" id="aiIntro"></section>`);
-    const intro = $("#aiIntro");
-    if (!intro.dataset.k || intro.dataset.k !== String(st.has_key || st.proxy)) {
-      intro.dataset.k = String(st.has_key || st.proxy);
-      intro.innerHTML = `<div class="ai-top"><div class="card-ico"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M5.6 18.4l2.1-2.1M16.3 7.7l2.1-2.1"/></svg></div>
-        <div><h3>Claude is built into ModHub <span class="beta-tag">Beta</span></h3>
-        <p class="help">${st.has_key || st.proxy ? "You're set up. On the Install page, choose <b>Port with Claude</b> next to any mod that isn't out for your version yet, and follow along here." : "No Claude Code, Git or Java to install. Add your Claude API key once, then choose <b>Port with Claude</b> next to any mod that isn't out for your version yet."}</p></div></div>
-        <div id="aiKey"></div>`;
-      $("#aiKey").appendChild(claudeKeyBox(st, ns => { portsData.claude = ns; intro.dataset.k = ""; loadPorts(); }));
-    }
-  } else if ($("#aiIntro")) $("#aiIntro").remove();
+  const missing = [!t.claude && `<a href="https://claude.com/claude-code" target="_blank" rel="noopener">Claude Code</a>`, !t.git && `<a href="https://git-scm.com/downloads" target="_blank" rel="noopener">Git</a>`].filter(Boolean);
+  const keepOpen = $("#toolsWarn .ccguide") ? $("#toolsWarn .ccguide").open : true;
+  const sig = missing.length + ":" + t.claude + t.git + t.java;
+  if ($("#toolsWarn").dataset.sig !== sig) {  // don't redraw (and close the guide) on every refresh
+    $("#toolsWarn").dataset.sig = sig;
+    $("#toolsWarn").innerHTML = missing.length ? `<div class="banner warn" style="margin:0 0 12px"><div class="grow"><b>Porting needs ${missing.length > 1 ? "two programs" : "one program"}</b><p>Install ${missing.join(" and ")}. The guide below walks you through it.</p></div></div>
+      <div class="card cc-card">${ccGuide(t, keepOpen)}</div>` : "";
+    wireCcGuide($("#toolsWarn"), () => { $("#toolsWarn").dataset.sig = ""; loadPorts(); });
+  }
   if (!portsData.ports.length) {
     $("#ports").innerHTML = `<div class="empty">${emptyArt("anvil")}<h3>No ports yet</h3><p>When a mod isn't out for your version, choose <b>Port with Claude</b> in the Install results.</p></div>`;
     return;
