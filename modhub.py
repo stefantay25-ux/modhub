@@ -53,7 +53,7 @@ from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-APP_VERSION = "4.9.2"
+APP_VERSION = "4.9.3"
 FROZEN = bool(getattr(sys, "frozen", False))  # running inside ModHub.exe
 # What's new in each version of ModHub, newest first. Shown after an update, before one, and in Settings.
 APP_CHANGES = [
@@ -2649,7 +2649,7 @@ def mrpack_job(job, lid, gv, loader):
 # 4.3 beta: instance tools - why a mod is here, time machine; storage; popular mods
 # =========================================================================== #
 BETA_BUILD = False  # the beta channel's copy turns this on
-FEATURES = ({"why", "tm", "storage", "popular"} if BETA_BUILD else set()) | {"sounds", "packmotion", "covers", "modport"}
+FEATURES = ({"why", "tm", "storage", "popular", "quickstart"} if BETA_BUILD else set()) | {"sounds", "packmotion", "covers", "modport"}
 
 
 def _feature(name):
@@ -7456,7 +7456,7 @@ def startup_age():
     """Seconds since ModHub was started, unpacking of ModHub.exe included, for the start-up times in the log."""
     try:
         meipass = getattr(sys, "_MEIPASS", None)
-        if meipass and "--window" not in sys.argv:
+        if meipass and "--window" not in sys.argv and is_onefile():
             return time.time() - os.stat(meipass).st_ctime
         if os.name == "nt":
             import ctypes
@@ -8202,6 +8202,131 @@ def windows_shortcuts(env):
 APP_SWITCH = {"status": None, "message": ""}  # None, downloading, ready (waiting for installs), switching, error
 
 
+# ---- quick start (Windows app): keep ModHub.exe unpacked, so it doesn't unpack itself at every launch ----
+# ModHub.exe is a single file. Each time it opens, Windows has to unpack about 40 MB into a temp folder
+# (and antivirus checks every file) before ModHub can even start: that was most of the wait.
+# ModHub fetches the same app, already unpacked, once, and points its shortcuts at that copy.
+QUICK_STAMP = "1"  # change when the unpacked app needs replacing (a newer Python or window engine)
+QUICK = {"status": None}
+
+
+def is_onefile():
+    """Is this the single-file ModHub.exe, which unpacks itself into a temp folder each time?"""
+    meipass = getattr(sys, "_MEIPASS", None)
+    if not FROZEN or not meipass:
+        return False
+    try:
+        return Path(meipass).resolve() != (Path(sys.executable).resolve().parent / "_internal").resolve()
+    except OSError:
+        return True
+
+
+def quick_dir():
+    return Path(os.environ.get("LOCALAPPDATA") or (Path.home() / "AppData" / "Local")) / "Programs" / "ModHub" / "quick"
+
+
+def quick_exe():
+    """The unpacked ModHub.exe, if it's set up and complete."""
+    d = quick_dir()
+    try:
+        if (d / "stamp").read_text("utf-8") == QUICK_STAMP and (d / "ModHub.exe").is_file() and (d / "_internal").is_dir():
+            return d / "ModHub.exe"
+    except OSError:
+        pass
+    return None
+
+
+def quick_app_url():
+    m = re.fullmatch(r"([\w.-]+)/([\w.-]+)", current_update_source())
+    return f"https://github.com/{m.group(1)}/{m.group(2)}/releases/latest/download/ModHub-windows-app.zip" if m else None
+
+
+def point_shortcuts_at(exe: Path):
+    """Point ModHub's own shortcuts (desktop, Start menu, taskbar pin) at exe. Only ones that already exist."""
+    ps = ("$ws = New-Object -ComObject WScript.Shell; "
+          "$dirs = @([Environment]::GetFolderPath('Desktop'), [Environment]::GetFolderPath('Programs'), "
+          "(Join-Path $env:APPDATA 'Microsoft\\Internet Explorer\\Quick Launch\\User Pinned\\TaskBar')); "
+          "foreach ($d in $dirs) { $p = Join-Path $d 'ModHub.lnk'; if (Test-Path $p) { "
+          "$s = $ws.CreateShortcut($p); if ($s.TargetPath -like '*ModHub*.exe' -or $s.TargetPath -like '*python*') { "
+          "$s.TargetPath = $env:MH_TARGET; $s.Arguments = ''; $s.WorkingDirectory = $env:MH_DIR; $s.IconLocation = $env:MH_TARGET; $s.Save() } } }")
+    r = subprocess.run(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", ps],
+                       env={**os.environ, "MH_TARGET": str(exe), "MH_DIR": str(exe.parent)},
+                       capture_output=True, text=True, creationflags=0x08000000)
+    if r.returncode != 0:
+        print("Couldn't update the shortcuts:", (r.stderr or r.stdout).strip()[:300])
+        return False
+    return True
+
+
+def quick_start_setup():
+    """In the background, once the window is up: fetch the unpacked app and point the shortcuts at it."""
+    if "quickstart" not in FEATURES or platform.system() != "Windows" or not FROZEN:
+        return
+    UI_SEEN.wait(60)
+    time.sleep(20)  # let the window settle first; this is never in a hurry
+    exe = quick_exe()
+    with CFG_LOCK:
+        done = CFG.get("quick_shortcuts") == str(exe) if exe else False
+    if exe and done:
+        return
+    if not exe:
+        if not is_onefile():
+            return  # already running unpacked (some other way): nothing to do
+        url = quick_app_url()
+        if not url:
+            return
+        while any(not j.done for j in list(JOBS.values())):  # never slow an install down
+            time.sleep(10)
+        QUICK["status"] = "downloading"
+        d = quick_dir()
+        new = d.with_name("quick.new")
+        try:
+            blob = _download(url, 250_000_000, "app")
+            shutil.rmtree(new, ignore_errors=True)
+            _safe_extract_zip(blob, new, strip_top=False)
+            if not (new / "ModHub.exe").is_file() or not (new / "_internal").is_dir():
+                raise UserError("the download wasn't a complete ModHub app")
+            (new / "stamp").write_text(QUICK_STAMP, "utf-8")
+            if d.exists():
+                old = d.with_name("quick.old")
+                shutil.rmtree(old, ignore_errors=True)
+                os.replace(d, old)
+                shutil.rmtree(old, ignore_errors=True)
+            os.replace(new, d)
+            print("Quick start is set up: ModHub won't need unpacking at launch any more.")
+        except Exception as e:
+            shutil.rmtree(new, ignore_errors=True)
+            QUICK["status"] = "error"
+            print(f"Quick start isn't set up yet ({e}). ModHub tries again next time.")
+            return
+        exe = quick_exe()
+        if not exe:
+            return
+    if point_shortcuts_at(exe):
+        with CFG_LOCK:
+            CFG["quick_shortcuts"] = str(exe)
+            sw = CFG.get("app_switch") or {}
+            if sw.get("ok"):  # modhub.py hands over to the app: hand over to the quick copy
+                CFG["app_switch"] = {**sw, "path": str(exe)}
+            save_config(CFG)
+    QUICK["status"] = "ready"
+
+
+def hand_over_to_quick():
+    """Started as the single-file ModHub.exe but the unpacked copy is ready: open that instead.
+    (This launch already paid for unpacking; it's the shortcuts that make the next ones quick.)"""
+    if "quickstart" not in FEATURES or platform.system() != "Windows" or not is_onefile() or "--window" in sys.argv:
+        return False
+    exe = quick_exe()
+    if not exe or "--port" in sys.argv or "--after-restart" in sys.argv:
+        return False
+    try:
+        subprocess.Popen([str(exe), *sys.argv[1:]], close_fds=True, **detached_kwargs())
+        return True
+    except OSError:
+        return False
+
+
 def app_exe_url():
     m = re.fullmatch(r"([\w.-]+)/([\w.-]+)", current_update_source())
     return f"https://github.com/{m.group(1)}/{m.group(2)}/releases/latest/download/ModHub.exe" if m else None
@@ -8642,6 +8767,8 @@ def main():
         return  # ModHub.exe is set up on this PC, so open that
     if apply_staged_update_on_start():
         return  # the updated ModHub is starting
+    if hand_over_to_quick():
+        return  # the unpacked ModHub.exe is starting
 
     other_starting = wait_for_start_lock()
     incoming = incoming_from_args(sys.argv[1:])
@@ -8706,6 +8833,7 @@ def main():
     prefetch_versions()
     remember_app_copy()
     threading.Thread(target=register_links, daemon=True).start()
+    threading.Thread(target=quick_start_setup, daemon=True).start()
     threading.Thread(target=version_watch, daemon=True).start()
     threading.Thread(target=update_watch, daemon=True).start()
     threading.Thread(target=watch_loop, daemon=True).start()
@@ -10219,28 +10347,27 @@ section.enter > :nth-child(n+6){animation-delay:.2s}
 :root[data-motion="less"] .glow::after{display:none}
 
 /* 4.9.1 settings tidy-up: smaller, calmer, everything lines up */
-.theme-grid{grid-template-columns:repeat(auto-fill,minmax(124px,1fr));gap:8px}
-.ttile{height:62px;padding:9px 11px;border-radius:12px;gap:0;justify-content:flex-end}
-.ttile b{font-size:13.5px;line-height:1.15;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.ttile small{display:none}
-.ttile.secret b::after{content:" \2605";font-size:10px;opacity:.65;vertical-align:1px}
-.tbars{top:10px;left:11px;right:11px;gap:5px}
-.tbars i{width:18px;height:5px}.tbars s{height:5px}
-.ttile.on{box-shadow:0 0 0 2px var(--stone-2),0 0 0 3.5px var(--tc)}
-.ttile.on::after{top:7px;right:7px;width:16px;height:16px;background-size:16px}
-.ttile.on .tbars{right:30px}
+.theme-grid{grid-template-columns:repeat(auto-fill,minmax(156px,1fr));gap:14px}
+.ttile{height:88px;padding:13px 15px;border-radius:14px;gap:2px;justify-content:flex-end}
+.ttile b{font-size:14.5px;line-height:1.2;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ttile small{display:block;font-size:11.5px;line-height:1.3;opacity:.68;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tbars{top:13px;left:15px;right:15px;gap:6px}
+.tbars i{width:22px;height:6px}.tbars s{height:6px}
+.ttile.on{box-shadow:0 0 0 2px var(--stone-2),0 0 0 4px var(--tc)}
+.ttile.on::after{top:10px;right:10px;width:18px;height:18px;background-size:18px}
+.ttile.on .tbars{right:36px}
 .ttile:hover{transform:translateY(-2px)}
-.ttile.mystery{grid-column:span 2;height:62px;padding:9px 12px}
-.ttile.mystery small{display:block;font-size:11.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.ttile.mystery .myq{top:8px;right:10px;font-size:17px}
+.ttile.mystery{grid-column:span 2;height:88px;padding:13px 15px}
+.ttile.mystery small{display:block;font-size:12px;white-space:normal;overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
+.ttile.mystery .myq{top:10px;right:13px;font-size:20px}
 :root[data-radius="sharp"] .ttile{border-radius:3px}
-:root[data-radius="round"] .ttile{border-radius:16px}
-.secret-count{margin:2px 2px 0;font-size:12.5px}
-.sound-row{margin:0;padding:12px 0 0;border-top:1px solid var(--line)}
-.ap-more{padding-top:12px}
-#appearanceCard{gap:14px}
-.settings{gap:14px}
-.settings > .card{padding:20px 22px;gap:14px}
+:root[data-radius="round"] .ttile{border-radius:20px}
+.secret-count{margin:-4px 2px 0;font-size:12.5px}
+.sound-row{margin:4px 0 0;padding:16px 0 2px;border-top:1px solid var(--line)}
+.ap-more{padding-top:16px}
+#appearanceCard{gap:18px}
+.settings{gap:18px}
+.settings > .card{padding:24px 26px;gap:18px}
 .card-h .card-ico{width:34px;height:34px;border-radius:10px}
 .card-h h3{font-size:16.5px}
 .settings .actions{gap:8px;margin-top:0}
@@ -10260,19 +10387,17 @@ section.enter > :nth-child(n+6){animation-delay:.2s}
 .uninst-card .uninst-list{grid-column:1 / -1}
 .uninst-card .btn.danger[data-sure]{background:var(--missing);color:#fff;border-color:transparent}
 /* developer: compact switches, sections side by side */
-.dev-switches{grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:6px;margin:0}
-.dev-tile{padding:7px 10px;gap:9px;border-radius:10px}
+.dev-switches{grid-template-columns:repeat(auto-fill,minmax(196px,1fr));gap:10px;margin:0}
+.dev-tile{padding:10px 12px;gap:11px;border-radius:12px}
 .dev-tile:hover,.dev-tile:focus-within{transform:none}
-.dev-tile .di{width:26px;height:26px;border-radius:8px}
-.dev-tile .di svg{width:14px;height:14px}
-.dev-tile .dn{font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.dev-tile .di{width:30px;height:30px;border-radius:9px}
+.dev-tile .di svg{width:15px;height:15px}
+.dev-tile .dn{font-size:13.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .dev-tile .dn small{display:none}
 .dev-tile input{position:absolute;opacity:0;pointer-events:none}
-.dev-tile::after{content:"";width:7px;height:7px;border-radius:50%;flex:none;background:rgb(var(--hi) / .18);transition:background .2s,box-shadow .2s}
-.dev-tile.on::after{background:var(--accent);box-shadow:0 0 0 3px var(--accent-tint)}
-#devBody{display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:10px}
+#devBody{display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:12px}
 #devBody:empty{display:none}
-.dev-sec{margin:0;padding:14px 16px;border-radius:12px}
+.dev-sec{margin:0;padding:16px 18px;border-radius:14px}
 .dev-sec h4{font-size:14px;margin:0 0 4px}
 .dev-sec h4 .si{width:22px;height:22px;border-radius:7px}
 .dev-sec h4 .si svg{width:13px;height:13px}
@@ -10292,9 +10417,6 @@ section.enter > :nth-child(n+6){animation-delay:.2s}
 .dev-form input{height:34px}
 .dev-empty{grid-column:1 / -1}
 .dev-foot{display:flex;justify-content:flex-end;margin-top:-4px}
-.dev-switches{display:flex;flex-wrap:wrap}
-.dev-tile{flex:0 0 auto}
-.dev-tile .dn{overflow:visible}
 #devBody{grid-auto-flow:row dense}
 .dev-foot .linkish{font-size:12.5px;color:var(--faint);text-decoration-color:transparent}
 .dev-foot .linkish:hover{color:var(--text);text-decoration-color:currentColor}
@@ -11799,10 +11921,10 @@ function renderUpdateBits() {
   if (u && u.where === "online") $("#updText").textContent = `ModHub ${u.version} has been downloaded. ${S.update_auto ? "It installs by itself next time you open ModHub, or" : "You can"} update now.`;
   $("#updAuto").checked = S.update_auto !== false;
   const lc = S.update_last_check;
-  $("#updSourceStatus").innerHTML = !lc ? "ModHub checks for updates every 30 minutes."
+  $("#updSourceStatus").innerHTML = !lc ? "ModHub checks for updates every 10 minutes."
     : lc.status === "error" ? `<span style="color:var(--missing)">Last check didn't work: ${esc(lc.message)}.</span>`
     : lc.status === "downloaded" ? `<span class="ok">Downloaded ModHub ${esc(lc.version)}.</span>`
-    : `<span class="ok">Up to date.</span> Checked ${esc(timeAgo(lc.at))}. ModHub checks every 30 minutes.`;
+    : `<span class="ok">Up to date.</span> Checked ${esc(timeAgo(lc.at))}. ModHub checks every 10 minutes.`;
 }
 function timeAgo(iso) {
   const d = (Date.now() - Date.parse(iso)) / 1000;
