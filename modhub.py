@@ -53,10 +53,15 @@ from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-APP_VERSION = "4.8.90"
+APP_VERSION = "4.8.1"
 FROZEN = bool(getattr(sys, "frozen", False))  # running inside ModHub.exe
 # What's new in each version of ModHub, newest first. Shown after an update, before one, and in Settings.
 APP_CHANGES = [
+    {"version": "4.8.1", "notes": [
+        "More ways to style your pack pictures: six patterns, any colour you like, and an emblem such as a sword, a heart or your pack's first letter.",
+        "ModHub starts faster: it reuses its compiled code instead of reading itself again, and on Windows the window no longer unpacks a second copy of ModHub.",
+        "The sounds on the right side of the window are a little easier to hear.",
+    ]},
     {"version": "4.8", "notes": [
         "Switching packs in the sidebar is smooth now: the highlight glides to the pack you pick, and quick clicks are never missed.",
         "Give each pack its own picture. Edit a loadout to pick a colour, shuffle the pattern, or use a picture of your own.",
@@ -4709,7 +4714,9 @@ def apply_caught_up_job(job, key, version):
 
 def loadouts_view(cfg):
     return [{"id": k, "name": v["name"], "count": len(v["favorites"]), "cv": _cover_version(v),
-             "mat": (v.get("cover") or {}).get("mat"), "custom": bool((v.get("cover") or {}).get("custom"))} for k, v in cfg["loadouts"].items()]
+             "mat": (v.get("cover") or {}).get("mat"), "custom": bool((v.get("cover") or {}).get("custom")),
+             "cover": {kk: vv for kk, vv in (v.get("cover") or {}).items() if kk in ("mat", "hex", "pattern", "emblem", "letter")}}
+            for k, v in cfg["loadouts"].items()]
 
 
 def import_job(job, folder):
@@ -5598,7 +5605,7 @@ def apply_staged_update_on_start():
     with CFG_LOCK:
         CFG["just_updated"] = {"from": APP_VERSION, "to": new_version}
         save_config(CFG)
-    args = [runner_python(), str(Path(__file__).resolve()), *[a for a in sys.argv[1:] if a != "--after-restart"], "--child"]
+    args = [runner_python(), *fast_args(*[a for a in sys.argv[1:] if a != "--after-restart"], "--child")]
     subprocess.Popen(args, close_fds=True, **detached_kwargs())
     return True
 
@@ -5868,7 +5875,7 @@ def api(path, body):
         return {"favorites": CFG["favorites"]}
     if path == "/api/loadouts/cover":
         _feature("covers")
-        return set_loadout_cover(str(body.get("id")), str(body.get("action")), body.get("mat"), body.get("data"))
+        return set_loadout_cover(str(body.get("id")), str(body.get("action")), body.get("mat"), body.get("data"), body.get("opts"))
     if path == "/api/loadouts/switch":
         with CFG_LOCK:
             if body.get("id") not in CFG["loadouts"]:
@@ -6425,6 +6432,24 @@ class Handler(BaseHTTPRequestHandler):
         u = urllib.parse.urlparse(self.path)
         if u.path == "/icon.png":
             return self._send(200, icon_png(192), "image/png")
+        if u.path == "/cover-preview.png":
+            q = {k: v[0] for k, v in urllib.parse.parse_qs(u.query).items()}
+            if "mat" in q:
+                try:
+                    q["mat"] = int(q["mat"])
+                except ValueError:
+                    q.pop("mat")
+            opts = _clean_cover(q)
+            lid = q.get("id", "") if re.fullmatch(r"[A-Za-z0-9_-]{1,64}", q.get("id", "")) else "preview"
+            with CFG_LOCK:
+                lo = CFG.get("loadouts", {}).get(lid) or {}
+                saved = dict(lo.get("cover") or {})
+            saved.pop("custom", None)
+            if "hex" in opts:
+                saved.pop("mat", None)
+            if "mat" in opts:
+                saved.pop("hex", None)
+            return self._send(200, cover_from_settings(lid, {**saved, **opts}, lo.get("name", "")), "image/png")
         m = re.fullmatch(r"/cover/([A-Za-z0-9_-]{1,64})\.png", u.path)
         if m:
             return self._send(200, loadout_cover(m.group(1)), "image/png")
@@ -6480,6 +6505,51 @@ def setup_logging():
         sys.stderr = sys.stderr or log
 
 
+FAST_START = DATA_DIR / "fast-start.py"
+FAST_START_CODE = '''"""Starts ModHub from Python's saved compiled copy of it, instead of reading the whole file again.
+
+ModHub writes this file itself. Run as: python fast-start.py path/to/modhub.py [options]
+"""
+import importlib.machinery
+import importlib.util
+import os
+import sys
+
+sys.dont_write_bytecode = False  # keep the compiled copy (frozen apps turn this off)
+target = os.path.abspath(sys.argv[1])
+sys.argv = sys.argv[1:]
+sys.path.insert(0, os.path.dirname(target))
+loader = importlib.machinery.SourceFileLoader("__main__", target)
+spec = importlib.util.spec_from_file_location("__main__", target, loader=loader)
+module = importlib.util.module_from_spec(spec)
+sys.modules["__main__"] = module
+loader.exec_module(module)
+'''
+
+
+def fast_args(*rest):
+    """The arguments that start this modhub.py again, through the fast starter when it's ready."""
+    script = str(Path(__file__).resolve())
+    try:
+        if not FAST_START.exists() or FAST_START.read_text("utf-8") != FAST_START_CODE:
+            DATA_DIR.mkdir(parents=True, exist_ok=True)
+            tmp = FAST_START.with_suffix(".tmp")
+            tmp.write_text(FAST_START_CODE, "utf-8")
+            os.replace(tmp, FAST_START)
+        return [str(FAST_START), script, *rest]
+    except OSError:
+        return [script, *rest]
+
+
+def child_env():
+    """In ModHub.exe, the window can share this copy's unpacked files instead of unpacking its own.
+    (Closing ModHub always closes its window first, so those files are never pulled out from under it.)"""
+    env = dict(os.environ)
+    if FROZEN:
+        env.pop("PYINSTALLER_RESET_ENVIRONMENT", None)
+    return env
+
+
 def relaunch_without_console():
     """On Windows, double-clicking modhub.py opens a console. Restart under pythonw so only the app window shows."""
     if platform.system() != "Windows" or "--console" in sys.argv or "--child" in sys.argv:
@@ -6491,7 +6561,7 @@ def relaunch_without_console():
     if not pyw.exists():
         return
     try:
-        subprocess.Popen([str(pyw), str(Path(__file__).resolve()), *sys.argv[1:], "--child"],
+        subprocess.Popen([str(pyw), *fast_args(*sys.argv[1:], "--child")],
                          creationflags=0x00000008 | 0x00000200, close_fds=True)  # DETACHED_PROCESS | NEW_PROCESS_GROUP
         sys.exit(0)
     except OSError:
@@ -6785,11 +6855,56 @@ COVER_MATERIALS = [  # base, dark, light, ore
 _COVERS = {}
 
 
-def cover_png(seed, scale=4, material=None):
-    """A 16x16 block texture, the same for the same loadout every time."""
+COVER_PATTERNS = ("ore", "bricks", "planks", "checks", "stripes", "smooth")
+_EMBLEMS = {  # 8x8 pixel emblems
+    "sword": ["......##", ".....###", "....###.", ".#.###..", "..###...", "..##....", ".#..#...", "#......."],
+    "pickaxe": [".#####..", "##...##.", ".....##.", "....##.#", "...##...", "..##....", ".##.....", "##......"],
+    "heart": ["........", ".##..##.", "########", "########", ".######.", "..####..", "...##...", "........"],
+    "star": ["...##...", "...##...", "########", ".######.", "..####..", ".##..##.", ".#....#.", "........"],
+    "gem": ["........", "..####..", ".######.", "########", ".######.", "..####..", "...##...", "........"],
+    "flame": ["...#....", "...##...", "..###.#.", ".#####..", ".######.", "########", ".######.", "..####.."],
+    "leaf": [".....###", "...#####", "..######", ".######.", ".#####..", ".####...", ".#......", "#......."],
+    "shield": ["########", "########", "########", "########", ".######.", ".######.", "..####..", "...##..."],
+    "house": ["...##...", "..####..", ".######.", "########", ".##..##.", ".##..##.", ".##..##.", ".######."],
+    "potion": ["...##...", "...##...", "..####..", ".######.", "########", "########", "########", ".######."],
+}
+COVER_EMBLEMS = ("none", *_EMBLEMS, "letter")
+_FONT = {  # 5x7 letters and digits for the "first letter" emblem
+    "A": "01110 10001 10001 11111 10001 10001 10001", "B": "11110 10001 10001 11110 10001 10001 11110",
+    "C": "01111 10000 10000 10000 10000 10000 01111", "D": "11110 10001 10001 10001 10001 10001 11110",
+    "E": "11111 10000 10000 11110 10000 10000 11111", "F": "11111 10000 10000 11110 10000 10000 10000",
+    "G": "01111 10000 10000 10011 10001 10001 01111", "H": "10001 10001 10001 11111 10001 10001 10001",
+    "I": "11111 00100 00100 00100 00100 00100 11111", "J": "00111 00010 00010 00010 00010 10010 01100",
+    "K": "10001 10010 10100 11000 10100 10010 10001", "L": "10000 10000 10000 10000 10000 10000 11111",
+    "M": "10001 11011 10101 10101 10001 10001 10001", "N": "10001 11001 10101 10011 10001 10001 10001",
+    "O": "01110 10001 10001 10001 10001 10001 01110", "P": "11110 10001 10001 11110 10000 10000 10000",
+    "Q": "01110 10001 10001 10001 10101 10010 01101", "R": "11110 10001 10001 11110 10100 10010 10001",
+    "S": "01111 10000 10000 01110 00001 00001 11110", "T": "11111 00100 00100 00100 00100 00100 00100",
+    "U": "10001 10001 10001 10001 10001 10001 01110", "V": "10001 10001 10001 10001 10001 01010 00100",
+    "W": "10001 10001 10001 10101 10101 10101 01010", "X": "10001 10001 01010 00100 01010 10001 10001",
+    "Y": "10001 10001 01010 00100 00100 00100 00100", "Z": "11111 00001 00010 00100 01000 10000 11111",
+    "0": "01110 10001 10011 10101 11001 10001 01110", "1": "00100 01100 00100 00100 00100 00100 01110",
+    "2": "01110 10001 00001 00010 00100 01000 11111", "3": "11110 00001 00001 01110 00001 00001 11110",
+    "4": "00010 00110 01010 10010 11111 00010 00010", "5": "11111 10000 11110 00001 00001 10001 01110",
+    "6": "00110 01000 10000 11110 10001 10001 01110", "7": "11111 00001 00010 00100 01000 01000 01000",
+    "8": "01110 10001 10001 01110 10001 10001 01110", "9": "01110 10001 10001 01111 00001 00010 01100",
+}
+
+
+def _palette_from_hex(hx):
+    r, g, b = (int(hx[i:i + 2], 16) for i in (1, 3, 5))
+    base = (r, g, b)
+    dark = tuple(int(v * .72) for v in base)
+    light = tuple(min(255, int(v * 1.22 + 14)) for v in base)
+    ore = (min(255, 255 - r // 2 + 30), min(255, 255 - g // 2 + 30), min(255, 255 - b // 2 + 30))
+    return base, dark, light, ore
+
+
+def cover_png(seed, scale=4, material=None, hexcol=None, pattern=None, emblem=None, letter=None):
+    """A 16x16 block texture, the same for the same settings every time."""
     import struct
     import zlib
-    key = (seed, scale, material)
+    key = (seed, scale, material, hexcol, pattern, emblem, letter)
     if key in _COVERS:
         return _COVERS[key]
     h = hashlib.sha256(str(seed).encode()).digest()
@@ -6799,23 +6914,61 @@ def cover_png(seed, scale=4, material=None):
         nonlocal rnd
         rnd = (rnd * 6364136223846793005 + 1442695040888963407) & ((1 << 64) - 1)
         return (rnd >> 33) % n
-    mat = material if isinstance(material, int) and 0 <= material < len(COVER_MATERIALS) else h[0] % len(COVER_MATERIALS)
-    base, dark, light, ore = COVER_MATERIALS[mat]
+    if isinstance(hexcol, str) and re.fullmatch(r"#[0-9a-fA-F]{6}", hexcol):
+        base, dark, light, ore = _palette_from_hex(hexcol)
+    else:
+        mat = material if isinstance(material, int) and 0 <= material < len(COVER_MATERIALS) else h[0] % len(COVER_MATERIALS)
+        base, dark, light, ore = COVER_MATERIALS[mat]
+    pattern = pattern if pattern in COVER_PATTERNS else "ore"
     size = 16
-    px = []
-    for _y in range(size):
-        row = []
-        for _x in range(size):
+
+    def shade(c, j=6):
+        d = nxt(2 * j + 1) - j
+        return tuple(max(0, min(255, v + d)) for v in c)
+    px = [[base] * size for _ in range(size)]
+    seams = [nxt(16) for _ in range(4)]
+    for y in range(size):
+        for x in range(size):
             r = nxt(10)
             c = dark if r < 3 else light if r > 7 else base
-            j = nxt(13) - 6
-            row.append(tuple(max(0, min(255, v + j)) for v in c))
-        px.append(row)
-    for _ in range(2 + h[1] % 3):
-        cx, cy = nxt(size - 3) + 1, nxt(size - 3) + 1
-        for dx, dy in ((0, 0), (1, 0), (0, 1), (1, 1), (-1, 0), (0, -1)):
-            if nxt(3):
-                px[(cy + dy) % size][(cx + dx) % size] = ore
+            if pattern == "bricks":
+                off = 4 if (y // 4) % 2 else 0
+                c = dark if y % 4 == 3 or (x + off) % 8 == 7 else (light if r > 8 else base)
+            elif pattern == "planks":
+                c = dark if y % 4 == 3 or x == seams[y // 4] else (light if (x * 7 + y // 4 * 3) % 11 == 0 or r > 8 else base)
+            elif pattern == "checks":
+                c = base if ((x // 4) + (y // 4)) % 2 else light
+                c = dark if r == 0 else c
+            elif pattern == "stripes":
+                c = light if ((x + y) // 3) % 2 else base
+                c = dark if r == 0 else c
+            elif pattern == "smooth":
+                t = y / 15
+                c = tuple(int(light[i] * (1 - t) + dark[i] * t) for i in range(3))
+            px[y][x] = shade(c, 3 if pattern == "smooth" else 6)
+    if pattern == "ore":
+        for _ in range(2 + h[1] % 3):
+            cx, cy = nxt(size - 3) + 1, nxt(size - 3) + 1
+            for dx, dy in ((0, 0), (1, 0), (0, 1), (1, 1), (-1, 0), (0, -1)):
+                if nxt(3):
+                    px[(cy + dy) % size][(cx + dx) % size] = ore
+    mark = None
+    if emblem in _EMBLEMS:
+        mark = [(x + 4, y + 4) for y, row in enumerate(_EMBLEMS[emblem]) for x, ch in enumerate(row) if ch == "#"]
+    elif emblem == "letter" and isinstance(letter, str) and letter.upper() in _FONT:
+        rows = _FONT[letter.upper()].split()
+        mark = [(x + 5, y + 4) for y, row in enumerate(rows) for x, ch in enumerate(row) if ch == "1"]
+    if mark:
+        on = set(mark)
+        edge = tuple(int(v * .3) for v in dark)
+        for x, y in mark:  # a dark outline so the emblem reads on any colour
+            for dx in (-1, 0, 1):
+                for dy in (-1, 0, 1):
+                    q = (x + dx, y + dy)
+                    if q not in on and 0 <= q[0] < size and 0 <= q[1] < size:
+                        px[q[1]][q[0]] = edge
+        for x, y in mark:
+            px[y][x] = (246, 242, 232) if (x + y) % 5 else (226, 220, 206)
     w = size * scale
     rows = b"".join(b"\x00" + b"".join(bytes(px[y // scale][x // scale]) for x in range(w)) for y in range(w))
 
@@ -6823,8 +6976,15 @@ def cover_png(seed, scale=4, material=None):
         return struct.pack(">I", len(d)) + t + d + struct.pack(">I", zlib.crc32(t + d) & 0xFFFFFFFF)
     out = (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", w, w, 8, 2, 0, 0, 0))
            + chunk(b"IDAT", zlib.compress(rows, 9)) + chunk(b"IEND", b""))
+    if len(_COVERS) > 400:
+        _COVERS.clear()
     _COVERS[key] = out
     return out
+
+
+def cover_from_settings(lid, cv, name=""):
+    letter = (cv.get("letter") or next((ch for ch in name.upper() if ch.isalnum() and ch in _FONT), "")) or None
+    return cover_png(cv.get("seed") or lid, 4, cv.get("mat"), cv.get("hex"), cv.get("pattern"), cv.get("emblem"), letter)
 
 
 COVERS_DIR = DATA_DIR / "covers"
@@ -6835,13 +6995,14 @@ def loadout_cover(lid):
     with CFG_LOCK:
         lo = CFG.get("loadouts", {}).get(lid)
         cv = dict((lo or {}).get("cover") or {})
+        name = (lo or {}).get("name", "")
     if cv.get("custom"):
         f = COVERS_DIR / f"{lid}.png"
         try:
             return f.read_bytes()
         except OSError:
             pass
-    return cover_png(cv.get("seed") or lid, 4, cv.get("mat"))
+    return cover_from_settings(lid, cv, name)
 
 
 def _cover_version(lo):
@@ -6849,19 +7010,47 @@ def _cover_version(lo):
     return hashlib.sha1(json.dumps(cv, sort_keys=True).encode()).hexdigest()[:8] if cv else "0"
 
 
-def set_loadout_cover(lid, action, mat=None, data=None):
+def _clean_cover(opts):
+    """Only settings ModHub understands, so a picture can never be made from anything odd."""
+    out = {}
+    if isinstance(opts.get("mat"), int) and 0 <= opts["mat"] < len(COVER_MATERIALS):
+        out["mat"] = opts["mat"]
+    if isinstance(opts.get("hex"), str) and re.fullmatch(r"#[0-9a-fA-F]{6}", opts["hex"]):
+        out["hex"] = opts["hex"].lower()
+    if opts.get("pattern") in COVER_PATTERNS:
+        out["pattern"] = opts["pattern"]
+    if opts.get("emblem") in COVER_EMBLEMS:
+        out["emblem"] = opts["emblem"]
+    if isinstance(opts.get("letter"), str) and len(opts["letter"]) == 1 and opts["letter"].upper() in _FONT:
+        out["letter"] = opts["letter"].upper()
+    if isinstance(opts.get("seed"), str) and re.fullmatch(r"[A-Za-z0-9_-]{1,40}", opts["seed"]):
+        out["seed"] = opts["seed"]
+    return out
+
+
+def set_loadout_cover(lid, action, mat=None, data=None, opts=None):
     import base64
     with CFG_LOCK:
         lo = CFG["loadouts"].get(lid)
         if not lo:
             raise UserError("That loadout doesn't exist.")
         cv = dict(lo.get("cover") or {})
+    cv.pop("custom", None)
+    cv.pop("v", None)
     if action == "shuffle":
-        cv = {"seed": secrets.token_hex(4), "mat": cv.get("mat")}
+        cv["seed"] = secrets.token_hex(4)
     elif action == "material":
         if not isinstance(mat, int) or not 0 <= mat < len(COVER_MATERIALS):
             raise UserError("Pick one of the colours.")
-        cv = {"seed": cv.get("seed"), "mat": mat}
+        cv["mat"] = mat
+        cv.pop("hex", None)
+    elif action == "set":
+        new = _clean_cover(opts or {})
+        if "hex" in new:
+            cv.pop("mat", None)
+        if "mat" in new:
+            cv.pop("hex", None)
+        cv.update(new)
     elif action == "image":
         try:
             raw = base64.b64decode(str(data or ""), validate=True)
@@ -7250,7 +7439,7 @@ def detached_kwargs():
 
 def restart_app():
     """Start a fresh ModHub (it waits for this one to close), then quit this one."""
-    args = [runner_python(), str(Path(__file__).resolve()), "--after-restart", str(os.getpid()), "--child"]
+    args = [runner_python(), *fast_args("--after-restart", str(os.getpid()), "--child")]
     subprocess.Popen(args, close_fds=True, **detached_kwargs())
     threading.Timer(0.4, shutdown).start()
 
@@ -7301,9 +7490,9 @@ def mark_native_broken(reason):
 def start_window_helper(url):
     """Launch the window helper and watch it. Returns True if the window appeared."""
     WINDOW["shown"].clear()
-    args = [runner_python(), str(Path(__file__).resolve()), "--window", url, "--child"]
+    args = [runner_python(), *fast_args("--window", url, "--child")]
     try:
-        child = subprocess.Popen(args, close_fds=True, stdin=subprocess.DEVNULL)
+        child = subprocess.Popen(args, close_fds=True, stdin=subprocess.DEVNULL, env=child_env())
     except OSError as e:
         mark_native_broken(f"couldn't start it ({e})")
         return False
@@ -7631,7 +7820,22 @@ button,input,select{font:inherit;color:inherit}
 #cvPrev{width:76px;height:76px;border-radius:16px;image-rendering:pixelated;box-shadow:inset 0 0 0 1px rgb(0 0 0 / .25),0 10px 24px -14px rgb(0 0 0 / .8);flex:none;object-fit:cover}
 #cvPrev.pop{animation:cvPop .45s cubic-bezier(.3,1.5,.5,1)}
 @keyframes cvPop{40%{transform:scale(1.08) rotate(-4deg)}}
-.cvtools{display:grid;gap:10px;min-width:0}
+.cvtools{display:grid;gap:10px;min-width:0;flex:1}
+.cvrow{align-items:flex-start}
+.cvline{display:grid;grid-template-columns:62px 1fr;align-items:center;gap:10px}
+.cvl{font-size:12.5px;color:var(--muted);font-weight:600}
+.cvsw .sw.any{position:relative;overflow:hidden;background:conic-gradient(from 0deg,#e33,#ec3,#3c5,#3ce,#36e,#c3e,#e33);display:inline-block}
+.cvsw .sw.any.on{background:var(--c)}
+.cvsw .sw.any input{position:absolute;inset:-4px;opacity:0;cursor:pointer;width:calc(100% + 8px);height:calc(100% + 8px)}
+.cvpat{display:flex;flex-wrap:wrap;gap:4px}
+.cvpat button{border:1px solid var(--stone-3);background:none;color:var(--muted);border-radius:8px;padding:4px 9px;font-size:12.5px;font-weight:600;cursor:pointer}
+.cvpat button:hover{color:var(--text)}
+.cvpat button.on{background:var(--stone-2);color:var(--text);border-color:var(--accent)}
+.cvem{display:grid;grid-template-columns:repeat(6,34px);gap:5px}
+.cvem button{width:34px;height:34px;padding:0;border:0;border-radius:8px;background:none;cursor:pointer;box-shadow:inset 0 0 0 1px rgb(0 0 0 / .2);transition:transform .2s cubic-bezier(.3,1.5,.5,1)}
+.cvem button:hover{transform:scale(1.08)}
+.cvem button.on{outline:2px solid var(--accent);outline-offset:2px}
+.cvem img{width:100%;height:100%;border-radius:8px;image-rendering:pixelated;display:block}
 .cvsw{display:flex;gap:6px;flex-wrap:wrap}
 .cvsw .sw{width:22px;height:22px;border-radius:7px;border:0;background:var(--c);cursor:pointer;box-shadow:inset 0 0 0 1px rgb(0 0 0 / .25);transition:transform .2s cubic-bezier(.3,1.5,.5,1)}
 .cvsw .sw:hover{transform:scale(1.12)}
@@ -10447,8 +10651,10 @@ function openLoadout(id) {
       <span class="field-label">Picture</span>
       <div class="cvrow"><img id="cvPrev" class="${lo.custom ? "own" : ""}" src="${coverSrc(lo)}" alt="">
         <div class="cvtools">
-          <div class="cvsw">${COVER_SWATCH.map((c, i) => `<button class="sw ${lo.mat === i && !lo.custom ? "on" : ""}" data-mat="${i}" style="--c:${c}" title="${COVER_NAMES[i]}" aria-label="${COVER_NAMES[i]}"></button>`).join("")}</div>
-          <div class="cvbtns"><button class="btn sm" id="cvShuffle">Shuffle</button><button class="btn sm" id="cvUpload">Use my own picture</button><button class="btn quiet sm" id="cvReset" ${lo.cv === "0" ? "disabled" : ""}>Reset</button></div>
+          <div class="cvline"><span class="cvl">Colour</span><div class="cvsw">${COVER_SWATCH.map((c, i) => `<button class="sw" data-mat="${i}" style="--c:${c}" title="${COVER_NAMES[i]}" aria-label="${COVER_NAMES[i]}"></button>`).join("")}<label class="sw any" title="Any colour"><input type="color" id="cvHex" aria-label="Any colour"></label></div></div>
+          <div class="cvline"><span class="cvl">Pattern</span><div class="cvpat">${COVER_PATTERNS.map(([k, n]) => `<button data-pat="${k}">${n}</button>`).join("")}</div></div>
+          <div class="cvline"><span class="cvl">Emblem</span><div class="cvem" id="cvEm"></div></div>
+          <div class="cvbtns"><button class="btn sm" id="cvShuffle">Shuffle</button><button class="btn sm" id="cvUpload">Use my own picture</button><button class="btn quiet sm" id="cvReset">Reset</button></div>
         </div></div>
       <input type="file" id="cvFile" accept="image/png,image/jpeg,image/webp,image/gif" class="hidden">
     </div>` : ""}
@@ -10488,21 +10694,38 @@ function openLoadout(id) {
 /* ---------- pack pictures (beta) ---------- */
 const COVER_SWATCH = ["#567d46", "#b0684a", "#7a5cac", "#509696", "#5c606c", "#c6b280", "#3854a0", "#94403c", "#d6b648", "#46766c"];
 const COVER_NAMES = ["Moss", "Copper", "Amethyst", "Prismarine", "Deepslate", "Birch", "Lapis", "Nether", "Gold", "Warped"];
+const COVER_PATTERNS = [["ore", "Ore"], ["bricks", "Bricks"], ["planks", "Planks"], ["checks", "Checks"], ["stripes", "Stripes"], ["smooth", "Smooth"]];
+const COVER_EMBLEMS = [["none", "None"], ["sword", "Sword"], ["pickaxe", "Pickaxe"], ["heart", "Heart"], ["star", "Star"], ["gem", "Gem"],
+  ["flame", "Flame"], ["leaf", "Leaf"], ["shield", "Shield"], ["house", "House"], ["potion", "Potion"], ["letter", "First letter"]];
 function wireCoverEditor(id) {
+  const show = () => {
+    const lo = S.loadouts.find(l => l.id === id), cv = lo.cover || {};
+    const prev = $("#cvPrev");
+    prev.src = coverSrc(lo); prev.classList.toggle("own", !!lo.custom);
+    $$(".cvsw .sw[data-mat]").forEach(b => b.classList.toggle("on", !lo.custom && !cv.hex && cv.mat === +b.dataset.mat));
+    $(".cvsw .any").classList.toggle("on", !lo.custom && !!cv.hex);
+    if (cv.hex) { $("#cvHex").value = cv.hex; $(".cvsw .any").style.setProperty("--c", cv.hex); }
+    $$(".cvpat [data-pat]").forEach(b => b.classList.toggle("on", !lo.custom && (cv.pattern || "ore") === b.dataset.pat));
+    $("#cvEm").innerHTML = COVER_EMBLEMS.map(([k, n]) => `<button data-em="${k}" class="${!lo.custom && (cv.emblem || "none") === k ? "on" : ""}" title="${n}" aria-label="${n}">
+      <img src="/cover-preview.png?id=${encodeURIComponent(id)}&emblem=${k}&v=${encodeURIComponent(lo.cv)}" alt=""></button>`).join("");
+    $$("#cvEm [data-em]").forEach(b => b.onclick = () => apply({action: "set", opts: {emblem: b.dataset.em}}));
+    $("#cvReset").disabled = lo.cv === "0";
+  };
   const apply = async (body, btn) => {
     if (btn) btn.disabled = true;
     try {
       S = await api("/api/loadouts/cover", {id, ...body});
       renderLoadouts();
-      const lo = S.loadouts.find(l => l.id === id);
-      const prev = $("#cvPrev");
-      prev.src = coverSrc(lo); prev.classList.toggle("own", !!lo.custom); prev.classList.remove("pop"); void prev.offsetWidth; prev.classList.add("pop");
-      $$(".cvsw .sw").forEach(b => b.classList.toggle("on", !lo.custom && lo.mat === +b.dataset.mat));
-      $("#cvReset").disabled = lo.cv === "0";
+      show();
+      const prev = $("#cvPrev"); prev.classList.remove("pop"); void prev.offsetWidth; prev.classList.add("pop");
     } catch (e) { toast(e.message); }
     if (btn) btn.disabled = false;
   };
-  $$(".cvsw .sw").forEach(b => b.onclick = () => apply({action: "material", mat: +b.dataset.mat}));
+  show();
+  $$(".cvsw .sw[data-mat]").forEach(b => b.onclick = () => apply({action: "set", opts: {mat: +b.dataset.mat}}));
+  let hexT = 0;
+  $("#cvHex").oninput = e => { const v = e.target.value; $(".cvsw .any").style.setProperty("--c", v); clearTimeout(hexT); hexT = setTimeout(() => apply({action: "set", opts: {hex: v}}), 160); };
+  $$(".cvpat [data-pat]").forEach(b => b.onclick = () => apply({action: "set", opts: {pattern: b.dataset.pat}}));
   $("#cvShuffle").onclick = e => apply({action: "shuffle"}, e.currentTarget);
   $("#cvReset").onclick = e => apply({action: "reset"}, e.currentTarget);
   $("#cvUpload").onclick = () => $("#cvFile").click();
@@ -12079,7 +12302,7 @@ var SFX = (() => {
   }
   const sounds = {
     hover: () => tone(1100, 900, .03, .005),
-    soft: () => tone(950, 800, .026, .0028),
+    soft: () => tone(980, 820, .028, .0045),
     click: () => tone(520, 400, .05, .014),
     pick: () => { tone(500, 480, .045, .013); tone(750, 730, .06, .01, "sine", .04); },
     add: () => { tone(660, 660, .07, .012); tone(990, 990, .1, .01, "sine", .055); },
