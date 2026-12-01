@@ -22,7 +22,7 @@ Launchers:
   Lunar Client        copies Fabric mods into the Lunar mods folder you choose
   Any folder          copies mods into any mods folder (works with every launcher)
 
-Mods that aren't out for your version can optionally be ported with Claude Code.
+Mods that aren't out for your version can optionally be ported by ModHub (or with Claude Code).
 
 Options: --tab (open in a normal browser tab), --console (Windows: keep the console window)
 
@@ -53,12 +53,13 @@ from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-APP_VERSION = "4.8.97"
+APP_VERSION = "4.9"
 FROZEN = bool(getattr(sys, "frozen", False))  # running inside ModHub.exe
 # What's new in each version of ModHub, newest first. Shown after an update, before one, and in Settings.
 APP_CHANGES = [
-    {"version": "4.8.4", "notes": [
-        "Port with Claude has a step-by-step guide to installing Claude Code, Git and Java on Windows, Mac and Linux, with commands you can copy.",
+    {"version": "4.9", "notes": [
+        "Port with Claude is now called Port with ModHub, with a tidier Ports page.",
+        "There's a step-by-step guide to installing Claude Code, Git and Java on Windows, Mac and Linux, with commands you can copy.",
     ]},
     {"version": "4.8.3", "notes": [
         "Dropdown lists open in ModHub's own style, with a tick on your current choice. Long lists get a search box, and the arrow keys work.",
@@ -2643,8 +2644,8 @@ def mrpack_job(job, lid, gv, loader):
 # =========================================================================== #
 # 4.3 beta: instance tools - why a mod is here, time machine; storage; popular mods
 # =========================================================================== #
-BETA_BUILD = True  # the beta channel's copy turns this on
-FEATURES = ({"why", "tm", "storage", "popular", "modport"} if BETA_BUILD else set()) | {"sounds", "packmotion", "covers"}
+BETA_BUILD = False  # the beta channel's copy turns this on
+FEATURES = ({"why", "tm", "storage", "popular"} if BETA_BUILD else set()) | {"sounds", "packmotion", "covers", "modport"}
 
 
 def _feature(name):
@@ -8723,14 +8724,19 @@ input:focus,select:focus{border-color:var(--accent)}
 input::placeholder{color:var(--faint)}
 .port-step{margin:16px 0 10px}
 .ai-intro{margin:0 0 18px}
-.ai-intro .ai-top{display:flex;gap:14px;align-items:flex-start;margin-bottom:12px}
-.ai-intro h3{margin:2px 0 4px}
+.ai-head{display:flex;gap:14px;align-items:center;flex-wrap:wrap}
+.ai-head .grow{flex:1;min-width:240px}
+.ai-intro h3{margin:0 0 3px}
+.ai-key-side:has(.ckey-in){flex-basis:100%}
+.ai-intro #aiKey:not(.ai-key-side){margin-top:16px}
 .ai-intro .help{margin:0}
 .ckey-in{display:flex;gap:8px}
 .ckey-in input{flex:1;font-family:ui-monospace,Consolas,monospace;font-size:13px}
-.ckey-on{display:flex;align-items:center;gap:10px;padding:10px 14px;background:var(--deep);border-radius:10px;font-size:14px;flex-wrap:wrap}
-.ckey-on .y{color:var(--ready);font-weight:800}
-.ckey-on span:nth-child(2){flex:1;min-width:180px}
+.ckey-on{display:inline-flex;align-items:center;gap:4px;padding:4px 4px 4px 14px;border:1px solid var(--edge);border-radius:99px;background:rgb(var(--hi) / .03);font-size:13.5px;max-width:100%}
+.ck-dot{width:8px;height:8px;flex:none;border-radius:50%;background:var(--ready);box-shadow:0 0 0 3px color-mix(in srgb,var(--ready) 20%,transparent);margin-right:6px}
+.ck-txt{white-space:nowrap;margin-right:6px;color:var(--muted)}
+.ck-txt code{font:600 12.5px ui-monospace,Consolas,monospace;color:var(--text);background:var(--deep);padding:3px 8px;border-radius:7px;margin-left:4px}
+.ckey-on .btn.sm{height:30px;padding:0 12px;border-radius:99px}
 details.howto{margin:12px 0 0;border:1px solid var(--edge);border-radius:12px;padding:0 14px;background:rgb(var(--hi) / .02)}
 details.howto summary{cursor:pointer;padding:11px 0;font-weight:650;font-size:14px;color:var(--text)}
 details.howto ol{margin:0 0 6px;padding-left:20px;display:grid;gap:9px;font-size:14px;color:var(--muted);line-height:1.5}
@@ -8744,7 +8750,9 @@ details.howto .help{margin:6px 0 12px}
 .plog li{font-size:13px;color:var(--faint);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .plog li.now{color:var(--muted)}
 .pmeta{font-size:12.5px;color:var(--faint);margin-top:8px;min-height:2px}
-.eng-sw{font-size:12.5px;color:var(--faint);margin:12px 0 0}
+.eng-sw{font-size:12.5px;color:var(--faint);margin:14px 0 0}
+.eng-sw .linkish{color:var(--faint);text-decoration-color:transparent}
+.eng-sw .linkish:hover{color:var(--muted);text-decoration-color:currentColor}
 .foot .eng-sw{margin:0;align-self:center}
 .linkish{background:none;border:0;padding:0;font:inherit;color:var(--muted);text-decoration:underline;text-underline-offset:2px;text-decoration-color:rgb(var(--hi) / .25);cursor:pointer}
 .linkish:hover{color:var(--text);text-decoration-color:currentColor}
@@ -9029,6 +9037,7 @@ details.notes pre{white-space:pre-wrap;font:13px/1.55 var(--body);background:var
 details.ccguide{margin:0 0 14px;border:1px solid var(--edge);border-radius:12px;padding:0 16px;background:rgb(var(--hi) / .02)}
 .cc-card{margin:0 0 18px;padding:6px 8px}
 .cc-card details.ccguide{margin:0;border:0;background:none}
+.cc-card .eng-sw{margin:4px 0 0}
 details.ccguide summary{cursor:pointer;padding:12px 0;font-weight:650;font-size:14.5px;color:var(--text)}
 .cc-tabs{display:flex;gap:4px;margin:2px 0 12px}
 .cc-tabs button{border:1px solid var(--edge);background:none;color:var(--muted);border-radius:8px;padding:5px 12px;font-size:13px;font-weight:650;cursor:pointer}
@@ -10312,7 +10321,7 @@ section.enter > :nth-child(n+6){animation-delay:.2s}
           <div id="storageBody"><button class="btn" id="storageGo">See what's using space</button></div>
         </section>
         <section class="card hidden" id="portCard">
-          <div class="card-h"><span class="card-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14.7 6.3a4 4 0 0 0-5.4 5.4L3 18l3 3 6.3-6.3a4 4 0 0 0 5.4-5.4l-2.5 2.5-2.4-.6-.6-2.4z"/></svg></span><div><h3>Porting <span class="beta-tag">Beta</span></h3><p id="portCardSub"></p></div></div>
+          <div class="card-h"><span class="card-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14.7 6.3a4 4 0 0 0-5.4 5.4L3 18l3 3 6.3-6.3a4 4 0 0 0 5.4-5.4l-2.5 2.5-2.4-.6-.6-2.4z"/></svg></span><div><h3>Porting</h3><p id="portCardSub"></p></div></div>
           <div id="portSet"></div>
         </section>
         <section class="card hidden" id="devCard">
@@ -11138,7 +11147,7 @@ function aiKeyBox(st, onSaved) {
   box.className = "ckey";
   const draw = () => {
     box.innerHTML = st.has_key
-      ? `<div class="ckey-on"><span class="y">✓</span><span>Using your Gemini key ending in <b>${esc(st.key_end)}</b></span><button class="btn sm quiet" data-ck="change">Change</button><button class="btn sm quiet" data-ck="remove">Remove</button></div>`
+      ? `<div class="ckey-on" title="Your key stays on this computer"><span class="ck-dot"></span><span class="ck-txt">Gemini key <code>••••${esc(st.key_end)}</code></span><button class="btn sm quiet" data-ck="change">Change</button><button class="btn sm quiet" data-ck="remove">Remove</button></div>`
       : `<div class="ckey-in"><input type="password" id="ckIn" placeholder="Paste your free Gemini key" autocomplete="off" spellcheck="false"><button class="btn go" data-ck="save">Save</button></div>${GEMINI_GUIDE}`;
     const q = s => box.querySelector(s);
     if (q('[data-ck="change"]')) q('[data-ck="change"]').onclick = () => { st = {...st, has_key: false}; draw(); setTimeout(() => q("#ckIn") && q("#ckIn").focus(), 30); };
@@ -11164,8 +11173,8 @@ async function setEngine(engine) {
 }
 // a quiet, one-line way to switch engines; the default stays front and centre
 const engineSwitch = (st, id) => st.engine === "claude_code"
-  ? `<p class="eng-sw" id="${id}">Using Claude Code. <button class="linkish" data-engine="modhub">Use ModHub's free porting instead</button></p>`
-  : `<p class="eng-sw" id="${id}">Already pay for Claude? <button class="linkish" data-engine="claude_code">Use Claude Code instead</button></p>`;
+  ? `<p class="eng-sw" id="${id}">Porting with Claude Code. <button class="linkish" data-engine="modhub">Switch back to ModHub's free porting</button></p>`
+  : `<p class="eng-sw" id="${id}"><button class="linkish" data-engine="claude_code">Port with Claude Code instead</button></p>`;
 async function renderPortCard() {
   const card = $("#portCard");
   card.classList.toggle("hidden", !feat("modport"));
@@ -11176,6 +11185,11 @@ async function renderPortCard() {
     ? "Ports run in Claude Code, using your Claude plan."
     : "ModHub can port mods that aren't out for your version yet. It uses your own free Gemini key, which stays on this computer.";
   if (st.engine !== "claude_code") wrap.appendChild(aiKeyBox(st));
+  else {
+    let t = {}; try { t = (await api("/api/ports")).tools || {}; } catch (e) {}
+    wrap.insertAdjacentHTML("beforeend", ccGuide(t, !t.claude || !t.git));
+    wireCcGuide(wrap, () => renderPortCard());
+  }
   wrap.insertAdjacentHTML("beforeend", engineSwitch(st, "portEngSw"));
   wrap.querySelectorAll("[data-engine]").forEach(b => b.onclick = async () => { await setEngine(b.dataset.engine); renderPortCard(); });
 }
@@ -11188,7 +11202,7 @@ async function openPortModhub(item, gv, ldr) {
   try { [info, st] = await Promise.all([api("/api/port/info", {key: item.key, version: gv, loader: ldr}), api("/api/port/settings", {})]); }
   catch (e) { body.innerHTML = `<h2>Port ${esc(item.name)}</h2><div class="banner err"><div class="grow"><b>Couldn't look this mod up</b><p>${esc(e.message)}</p></div></div><div class="foot"><button class="btn" data-close>Close</button></div>`; return; }
   body.innerHTML = `
-    <h2>Port ${esc(info.name)} to ${esc(gv)} <span class="beta-tag">Beta</span></h2>
+    <h2>Port ${esc(info.name)} to ${esc(gv)}</h2>
     <p class="lede">ModHub updates the mod's code for Minecraft ${esc(gv)} (${LOADER_NAMES[ldr]}) and builds it, right here. Nothing else to install: ModHub downloads the code, and Java if the build needs it.</p>
     <dl class="facts">
       <dt>Source code</dt><dd>${info.repo ? `<a href="${esc(info.repo)}" target="_blank" rel="noopener">${esc(info.repo.replace("https://", ""))}</a>` : `<span style="color:var(--missing)">Not public, so it can't be ported</span>`}</dd>
@@ -11205,13 +11219,13 @@ async function openPortModhub(item, gv, ldr) {
         <li><b>When it builds, the new jar is added</b> the next time you install, with notes on what changed.</li>
       </ol>
       <p class="help">Small updates usually take a few minutes. Mods built on parts of the game that changed a lot take longer, and some can't be ported; ModHub stops and says why. Ports are for your own use only.</p>
+      <p class="help">Have a paid Claude plan? You can also <button class="linkish" id="useCC">port with Claude Code</button>, with a guide to setting it up.</p>
     </details>
     <div id="portOut"></div>
     <details class="notes" style="margin-top:14px"><summary>Already have an updated jar? Add it instead</summary>
       <div class="picker" style="margin-top:10px"><input id="jarPath" placeholder="Choose the .jar file"><button class="btn" data-browse="#jarPath" data-kind="file" data-title="Choose the updated mod jar">Browse</button><button class="btn go" id="addJar">Add</button></div>
     </details>
     <div class="foot">
-      <span class="eng-sw grow">Already pay for Claude? <button class="linkish" id="useCC">Use Claude Code instead</button></span>
       <button class="btn quiet" data-close>Cancel</button>
       <button class="btn go" id="portGo" ${info.repo && st.has_key ? "" : "disabled"}>Start porting</button>
     </div>`;
@@ -11336,25 +11350,32 @@ async function loadPorts() {
   const t = portsData.tools;
   const ai = portsData.ai, modhubEng = ai && ai.engine !== "claude_code";
   if (ai) $("#portsLede").textContent = (modhubEng ? "Mods ModHub is updating for you." : "Mods Claude is updating for you.") + " Finished ones are added the next time you install.";
+  const ccMode = ai && !modhubEng;
   const missing = modhubEng ? [] : [!t.claude && `<a href="https://claude.com/claude-code" target="_blank" rel="noopener">Claude Code</a>`, !t.git && `<a href="https://git-scm.com/downloads" target="_blank" rel="noopener">Git</a>`].filter(Boolean);
   const keepOpen = $("#toolsWarn .ccguide") ? $("#toolsWarn .ccguide").open : true;
-  const sig = missing.length + ":" + t.claude + t.git + t.java;
+  const sig = missing.length + ":" + t.claude + t.git + t.java + ":" + ccMode;
   if ($("#toolsWarn").dataset.sig !== sig) {  // don't redraw (and close the guide) on every refresh
     $("#toolsWarn").dataset.sig = sig;
     $("#toolsWarn").innerHTML = missing.length ? `<div class="banner warn" style="margin:0 0 12px"><div class="grow"><b>Porting needs ${missing.length > 1 ? "two programs" : "one program"}</b><p>Install ${missing.join(" and ")}. The guide below walks you through it.</p></div></div>
-      <div class="card cc-card">${ccGuide(t, keepOpen)}</div>` : "";
+      <div class="card cc-card">${ccGuide(t, keepOpen)}</div>` : ccMode ? `<div class="card cc-card">${ccGuide(t, false)}</div>` : "";
     wireCcGuide($("#toolsWarn"), () => { $("#toolsWarn").dataset.sig = ""; loadPorts(); });
+    const ccCard = $("#toolsWarn .cc-card");
+    if (ccMode && ccCard) {  // the way back sits quietly under the guide
+      ccCard.insertAdjacentHTML("beforeend", engineSwitch(ai, "aiSw"));
+      ccCard.querySelector("[data-engine]").onclick = async () => { await setEngine("modhub"); $("#toolsWarn").dataset.sig = ""; if ($("#aiIntro")) $("#aiIntro").dataset.k = ""; loadPorts(); };
+    }
   }
   if (ai) {  // beta: Port with ModHub, set up right here
     if (!$("#aiIntro")) $("#toolsWarn").insertAdjacentHTML("afterend", `<section class="card ai-intro" id="aiIntro"></section>`);
     const intro = $("#aiIntro"), k = ai.engine + ":" + ai.has_key + ":" + ai.key_end;
     if (intro.dataset.k !== k) {
       intro.dataset.k = k;
-      intro.innerHTML = ai.engine === "claude_code" ? engineSwitch(ai, "aiSw") : `<div class="ai-top"><div class="card-ico"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14.7 6.3a4 4 0 0 0-5.4 5.4L3 18l3 3 6.3-6.3a4 4 0 0 0 5.4-5.4l-2.5 2.5-2.4-.6-.6-2.4z"/></svg></div>
-        <div><h3>Port with ModHub <span class="beta-tag">Beta</span></h3>
-        <p class="help">${ai.has_key ? "You're set up. On the Install page, choose <b>Port with ModHub</b> next to any mod that isn't out for your version yet, and follow along here." : "Free, with nothing to install. Add a free Gemini key once, then choose <b>Port with ModHub</b> next to any mod that isn't out for your version yet."}</p></div></div>
-        <div id="aiKey"></div>${engineSwitch(ai, "aiSw")}`;
-      intro.classList.toggle("ai-quiet", ai.engine === "claude_code");
+      intro.innerHTML = ai.engine === "claude_code" ? "" : `<div class="ai-head"><div class="card-ico"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14.7 6.3a4 4 0 0 0-5.4 5.4L3 18l3 3 6.3-6.3a4 4 0 0 0 5.4-5.4l-2.5 2.5-2.4-.6-.6-2.4z"/></svg></div>
+        <div class="grow"><h3>Port with ModHub</h3>
+        <p class="help">${ai.has_key ? "Choose <b>Port with ModHub</b> on the Install page next to any mod that isn't out for your version yet." : "Free, with nothing else to install. Add a free Gemini key once to get started."}</p></div>
+        ${ai.has_key ? `<div id="aiKey" class="ai-key-side"></div>` : ""}</div>
+        ${ai.has_key ? "" : `<div id="aiKey"></div>`}`;
+      intro.classList.toggle("hidden", ai.engine === "claude_code");
       intro.classList.toggle("card", ai.engine !== "claude_code");
       if ($("#aiKey")) $("#aiKey").appendChild(aiKeyBox(ai, ns => { portsData.ai = ns; intro.dataset.k = ""; loadPorts(); }));
       intro.querySelectorAll("[data-engine]").forEach(b => b.onclick = async () => { await setEngine(b.dataset.engine); intro.dataset.k = ""; $("#toolsWarn").dataset.sig = ""; loadPorts(); });
