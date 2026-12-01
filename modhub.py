@@ -53,7 +53,7 @@ from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-APP_VERSION = "4.9.9-beta.1"
+APP_VERSION = "4.9.9"
 FROZEN = bool(getattr(sys, "frozen", False))  # running inside ModHub.exe
 # What's new in each version of ModHub, newest first. Shown after an update, before one, and in Settings.
 APP_CHANGES = [
@@ -11909,7 +11909,7 @@ async function openPort(item, gv, ldr) {
       ${req(t.git, "Git", "https://git-scm.com/downloads")}
       ${req(t.java, "Java (Claude will tell you if the build needs a newer version)", "https://adoptium.net/")}
     </div>
-    ${ccGuide(t, !t.claude || !t.git)}
+    ${!t.claude || !t.git ? ccGuide(t, true) : ""}
     <p class="help">Small updates usually take a few minutes. Mods built on parts of the game that changed a lot can take much longer, and some can't be ported. Ports are for your own use only.</p>
     <div id="portOut"></div>
     <details class="notes" style="margin-top:14px"><summary>Already have an updated jar? Add it instead</summary>
@@ -11964,25 +11964,20 @@ async function loadPorts() {
   if ($("#toolsWarn").dataset.sig !== sig) {  // don't redraw (and close the guide) on every refresh
     $("#toolsWarn").dataset.sig = sig;
     $("#toolsWarn").innerHTML = missing.length ? `<div class="banner warn" style="margin:0 0 12px"><div class="grow"><b>Porting needs ${missing.length > 1 ? "two programs" : "one program"}</b><p>Install ${missing.join(" and ")}. The guide below walks you through it.</p></div></div>
-      <div class="card cc-card">${ccGuide(t, keepOpen)}</div>` : ccMode ? `<div class="card cc-card">${ccGuide(t, false)}</div>` : "";
+      <div class="card cc-card">${ccGuide(t, keepOpen)}</div>` : "";
     wireCcGuide($("#toolsWarn"), () => { $("#toolsWarn").dataset.sig = ""; loadPorts(); });
-    const ccCard = $("#toolsWarn .cc-card");
-    if (ccMode && ccCard) {  // the way back sits quietly under the guide
-      ccCard.insertAdjacentHTML("beforeend", engineSwitch(ai, "aiSw"));
-      ccCard.querySelector("[data-engine]").onclick = async () => { await setEngine("modhub"); $("#toolsWarn").dataset.sig = ""; if ($("#aiIntro")) $("#aiIntro").dataset.k = ""; loadPorts(); };
-    }
   }
   if (ai) {  // beta: Port with ModHub, set up right here
     if (!$("#aiIntro")) $("#toolsWarn").insertAdjacentHTML("afterend", `<section class="card ai-intro" id="aiIntro"></section>`);
     const intro = $("#aiIntro"), k = ai.engine + ":" + ai.has_key + ":" + ai.key_end;
     if (intro.dataset.k !== k) {
       intro.dataset.k = k;
-      intro.innerHTML = ai.engine === "claude_code" ? "" : `<div class="ai-head"><div class="card-ico"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14.7 6.3a4 4 0 0 0-5.4 5.4L3 18l3 3 6.3-6.3a4 4 0 0 0 5.4-5.4l-2.5 2.5-2.4-.6-.6-2.4z"/></svg></div>
+      intro.innerHTML = ai.engine === "claude_code" ? engineSwitch(ai, "aiSw") : `<div class="ai-head"><div class="card-ico"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14.7 6.3a4 4 0 0 0-5.4 5.4L3 18l3 3 6.3-6.3a4 4 0 0 0 5.4-5.4l-2.5 2.5-2.4-.6-.6-2.4z"/></svg></div>
         <div class="grow"><h3>Port with ModHub</h3>
         <p class="help">${ai.has_key ? "Choose <b>Port with ModHub</b> on the Install page next to any mod that isn't out for your version yet." : "Free, with nothing else to install. Add a free Gemini key once to get started."}</p></div>
         ${ai.has_key ? `<div id="aiKey" class="ai-key-side"></div>` : ""}</div>
         ${ai.has_key ? "" : `<div id="aiKey"></div>`}${engineSwitch(ai, "aiSw")}`;
-      intro.classList.toggle("hidden", ai.engine === "claude_code");
+      intro.classList.toggle("ai-quiet", ai.engine === "claude_code");
       intro.classList.toggle("card", ai.engine !== "claude_code");
       if ($("#aiKey")) $("#aiKey").appendChild(aiKeyBox(ai, ns => { portsData.ai = ns; intro.dataset.k = ""; loadPorts(); }));
       intro.querySelectorAll("[data-engine]").forEach(b => b.onclick = async () => { await setEngine(b.dataset.engine); intro.dataset.k = ""; $("#toolsWarn").dataset.sig = ""; loadPorts(); });
