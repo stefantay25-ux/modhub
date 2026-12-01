@@ -53,10 +53,14 @@ from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-APP_VERSION = "4.9.8-beta.1"
+APP_VERSION = "4.9.8"
 FROZEN = bool(getattr(sys, "frozen", False))  # running inside ModHub.exe
 # What's new in each version of ModHub, newest first. Shown after an update, before one, and in Settings.
 APP_CHANGES = [
+    {"version": "4.9.8", "notes": [
+        "ModHub opens much faster on Windows: its window appears in about a second and a half, down from around six.",
+        "Confirm boxes in ModHub's own style, and new loadouts open the full editor, picture included.",
+    ]},
     {"version": "4.9.1", "notes": [
         "A tidier Settings page: smaller theme tiles (point at one to see what it's like), cards that line up, and a calmer Remove ModHub.",
         "Porting is set up on the Ports page.",
@@ -2648,8 +2652,8 @@ def mrpack_job(job, lid, gv, loader):
 # =========================================================================== #
 # 4.3 beta: instance tools - why a mod is here, time machine; storage; popular mods
 # =========================================================================== #
-BETA_BUILD = True  # the beta channel's copy turns this on
-FEATURES = ({"why", "tm", "storage", "popular", "quickstart", "windowhere"} if BETA_BUILD else set()) | {"sounds", "packmotion", "covers", "modport"}
+BETA_BUILD = False  # the beta channel's copy turns this on
+FEATURES = ({"why", "tm", "storage", "popular"} if BETA_BUILD else set()) | {"sounds", "packmotion", "covers", "modport", "quickstart", "windowhere"}
 
 
 def _feature(name):
