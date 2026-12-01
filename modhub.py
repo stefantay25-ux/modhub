@@ -53,7 +53,7 @@ from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-APP_VERSION = "4.9.4"
+APP_VERSION = "4.9.5"
 FROZEN = bool(getattr(sys, "frozen", False))  # running inside ModHub.exe
 # What's new in each version of ModHub, newest first. Shown after an update, before one, and in Settings.
 APP_CHANGES = [
@@ -6412,9 +6412,14 @@ def update_source_url(src):
     raise UserError("Use your GitHub repo's name, like yourname/modhub, or a link that starts with https://")
 
 
-def check_online_update():
-    """Download a newer ModHub from your update source, if there is one. It's installed on the next start."""
+UPDATE_FETCHING = threading.Lock()
+
+
+def check_online_update(quick=False, full=False):
+    """Download a newer ModHub from your update source, if there is one. It's installed on the next start.
+    quick: answer as soon as the version is known, and download a newer one in the background."""
     UPDATE_LAST["t"] = time.time()
+    started = time.time()
     with CFG_LOCK:
         url = update_source_url(current_update_source())
         if url and dev_on("beta"):  # developer's beta channel: test versions from the beta branch first
@@ -6426,6 +6431,8 @@ def check_online_update():
     try:
         # Read just the top of the file first: the version number is near the start, so most checks are a few KB.
         try:
+            if full:
+                raise ValueError("already know it's newer")  # straight to the download
             req = urllib.request.Request(bust, headers={"User-Agent": USER_AGENT, "Cache-Control": "no-cache", "Range": "bytes=0-16383"})
             with urllib.request.urlopen(req, timeout=15) as r:
                 head = r.read(65536).decode("utf-8", "replace")
@@ -6443,14 +6450,26 @@ def check_online_update():
                     CFG["update_last_check"] = result
                     save_config(CFG)
                 return result
+            if quick and hm and "ModHub" in head[:400]:
+                if not UPDATE_FETCHING.locked():
+                    threading.Thread(target=check_online_update, kwargs={"full": True}, daemon=True).start()
+                result.update(status="downloading", version=hm.group(1))
+                with CFG_LOCK:
+                    CFG["update_last_check"] = result
+                return result
         except urllib.error.HTTPError as e:
             if e.code in (404, 403, 401):
                 raise
         except (ValueError, TypeError):
             pass
-        req = urllib.request.Request(bust, headers={"User-Agent": USER_AGENT, "Cache-Control": "no-cache"})
-        with urllib.request.urlopen(req, timeout=25) as r:
-            data = r.read(5_000_001)
+        if not UPDATE_FETCHING.acquire(blocking=False):
+            return result  # another check is already downloading it
+        try:
+            req = urllib.request.Request(bust, headers={"User-Agent": USER_AGENT, "Cache-Control": "no-cache"})
+            with urllib.request.urlopen(req, timeout=25) as r:
+                data = r.read(5_000_001)
+        finally:
+            UPDATE_FETCHING.release()
         if len(data) > 5_000_000:
             raise UserError("the file there is too big to be ModHub")
         UPDATES_DIR.mkdir(parents=True, exist_ok=True)
@@ -6479,6 +6498,7 @@ def check_online_update():
         CFG["update_last_check"] = result
         save_config(CFG)
     UPDATE_CACHE.update(at=0)
+    print(f"Update check: {result.get('status')} {result.get('version', '')} in {time.time() - started:.2f}s")
     return result
 
 
@@ -7240,7 +7260,9 @@ def api(path, body):
         return {"update": find_update(), "update_last_check": CFG.get("update_last_check")}
     if path == "/api/update/check":
         if current_update_source():
-            check_online_update()
+            check_online_update(quick=bool(body.get("quick")))
+        return {"update": find_update(force=True), "version": APP_VERSION, "update_last_check": CFG.get("update_last_check")}
+    if path == "/api/update/status":  # no network: what the last check found
         return {"update": find_update(force=True), "version": APP_VERSION, "update_last_check": CFG.get("update_last_check")}
     if path == "/api/update/apply":
         new_version = apply_update(body.get("path") or "")
@@ -10387,13 +10409,15 @@ section.enter > :nth-child(n+6){animation-delay:.2s}
 .uninst-card .uninst-list{grid-column:1 / -1}
 .uninst-card .btn.danger[data-sure]{background:var(--missing);color:#fff;border-color:transparent}
 /* developer: compact switches, sections side by side */
-.dev-switches{grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:10px;margin:0}
+.dev-switches{grid-template-columns:repeat(auto-fill,minmax(196px,1fr));gap:10px;margin:0}
 .dev-tile{padding:10px 12px;gap:11px;border-radius:12px}
 .dev-tile:hover,.dev-tile:focus-within{transform:none}
 .dev-tile .di{width:30px;height:30px;border-radius:9px}
 .dev-tile .di svg{width:15px;height:15px}
 .dev-tile .dn{font-size:13.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .dev-tile .dn small{display:none}
+.dev-tile::after,.dev-tile::before{display:none}
+.dev-tile input{position:absolute;opacity:0;pointer-events:none}
 #devBody{display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:12px}
 #devBody:empty{display:none}
 .dev-sec{margin:0;padding:16px 18px;border-radius:14px}
@@ -11923,6 +11947,7 @@ function renderUpdateBits() {
   $("#updSourceStatus").innerHTML = !lc ? "ModHub checks for updates every 10 minutes."
     : lc.status === "error" ? `<span style="color:var(--missing)">Last check didn't work: ${esc(lc.message)}.</span>`
     : lc.status === "downloaded" ? `<span class="ok">Downloaded ModHub ${esc(lc.version)}.</span>`
+    : lc.status === "downloading" ? `Downloading ModHub ${esc(lc.version)}...`
     : `<span class="ok">Up to date.</span> Checked ${esc(timeAgo(lc.at))}. ModHub checks every 10 minutes.`;
 }
 function timeAgo(iso) {
@@ -11947,7 +11972,16 @@ $("#updApply").onclick = () => S.update && applyUpdate(S.update.path, S.update.v
 $("#updCheck").onclick = async () => {
   const b = $("#updCheck"); b.disabled = true; b.textContent = "Checking...";
   try {
-    const r = await api("/api/update/check");
+    let r = await api("/api/update/check", {quick: true});
+    const lc = r.update_last_check || {};
+    if (!r.update && lc.status === "downloading") {  // found one: it downloads while you watch
+      b.textContent = `Downloading ${lc.version}...`;
+      for (let i = 0; i < 120; i++) {
+        await new Promise(res => setTimeout(res, 500));
+        r = await api("/api/update/status");
+        if (r.update || !r.update_last_check || r.update_last_check.status !== "downloading") break;
+      }
+    }
     S.update = r.update; if (r.update_last_check) S.update_last_check = r.update_last_check; renderUpdateBits();
     toast(r.update ? `ModHub ${r.update.version} is ready to install` : r.update_last_check && r.update_last_check.status === "error" ? `Couldn't check for updates: ${r.update_last_check.message || "something went wrong"}` : "You're on the newest version");
   } catch (e) { toast(e.message); }
@@ -14435,7 +14469,7 @@ function renderDev() {
   if (!S.dev_mode) return;
   const f = S.dev_features || {};
   $("#devSwitches").innerHTML = Object.entries(DEV_INFO).map(([k, [name, sub, tip]]) =>
-    `<label class="dev-tile ${f[k] ? "on" : ""}" data-tip="${esc(tip)}"><span class="di">${devSvg(k)}</span><span class="dn">${esc(name)}<small>${esc(sub)}</small></span><input type="checkbox" data-devf="${k}" ${f[k] ? "checked" : ""} aria-label="${esc(name)}: ${esc(tip)}"></label>`).join("");
+    `<label class="dev-tile ${f[k] ? "on" : ""}" data-tip="${esc(name)}" data-tip-d="${esc(tip)}${f[k] ? " On." : " Off."} Click to switch it ${f[k] ? "off" : "on"}."><span class="di">${devSvg(k)}</span><span class="dn">${esc(name)}<small>${esc(sub)}</small></span><input type="checkbox" data-devf="${k}" ${f[k] ? "checked" : ""} aria-label="${esc(name)}: ${esc(tip)}"></label>`).join("");
   $$("#devSwitches [data-devf]").forEach(c => c.onchange = async () => {
     try { S.dev_features = (await api("/api/dev/features", {set: {[c.dataset.devf]: c.checked}})).dev_features; renderDev();
       if (c.dataset.devf === "beta") toast(c.checked ? "Beta channel on. ModHub now gets test versions from the beta branch." : "Beta channel off. Back to public updates."); }
