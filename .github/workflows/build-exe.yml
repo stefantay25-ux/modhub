@@ -98,6 +98,46 @@ jobs:
           Get-Process ModHub -ErrorAction SilentlyContinue | Stop-Process -Force
           if ($result -ne "window open") { exit 1 }
           Write-Host "ModHub opened its own window, as it should."
+      - name: Build the unpacked copy (quick start)
+        # The same app as ModHub.exe, already unpacked. ModHub fetches it once and points its shortcuts at it,
+        # so launching doesn't mean unpacking everything into a temp folder each time.
+        run: >-
+          pyinstaller --noconfirm --onedir --windowed
+          --name ModHub --icon build/modhub.ico --version-file build/version.txt --manifest build/modhub.manifest --noupx
+          --distpath appdist --workpath appbuild
+          --add-data "modhub.py;." --paths .
+          --collect-all webview --collect-all pythonnet --collect-all clr_loader
+          --hidden-import clr --hidden-import webview.platforms.edgechromium --hidden-import webview.platforms.winforms
+          --exclude-module tkinter --exclude-module numpy --exclude-module PIL --exclude-module matplotlib
+          --exclude-module pandas --exclude-module scipy --exclude-module pytest --exclude-module test --exclude-module unittest
+          exe/launcher.py
+      - name: Check the unpacked copy opens its window, and how fast
+        shell: pwsh
+        run: |
+          $dir = "$env:USERPROFILE\.modhub"
+          foreach ($round in 1..2) {
+            Get-Process ModHub -ErrorAction SilentlyContinue | Stop-Process -Force
+            Start-Sleep 2
+            Remove-Item "$dir\running.json", "$dir\modhub.log" -ErrorAction SilentlyContinue
+            $p = Start-Process appdist\ModHub\ModHub.exe -PassThru
+            $result = "no answer"
+            foreach ($i in 1..80) {
+              Start-Sleep -Milliseconds 500
+              if (-not (Test-Path "$dir\running.json")) { continue }
+              try {
+                $info = Get-Content "$dir\running.json" -Raw | ConvertFrom-Json
+                $s = Invoke-RestMethod -Method Post -Uri "http://127.0.0.1:$($info.port)/api/ping" -Headers @{ "X-Token" = $info.token } -ContentType "application/json" -Body "{}"
+                $log = Get-Content "$dir\modhub.log" -Raw -ErrorAction SilentlyContinue
+                if ($log -match "window shown") { $result = "window open"; break }
+              } catch {}
+            }
+            Write-Host "Round $round : $result"
+            Get-Content "$dir\modhub.log" -ErrorAction SilentlyContinue | Select-String "Start-up"
+          }
+          Get-Process ModHub -ErrorAction SilentlyContinue | Stop-Process -Force
+          if ($result -ne "window open") { Get-Content "$dir\modhub.log" -ErrorAction SilentlyContinue | Select-Object -Last 60; exit 1 }
+          Compress-Archive -Path appdist\ModHub\* -DestinationPath build\ModHub-windows-app.zip -CompressionLevel Optimal
+          Write-Host "Unpacked copy: $([math]::Round((Get-Item build\ModHub-windows-app.zip).Length / 1MB, 1)) MB zipped"
       - name: Build a console copy for diagnostics
         if: failure()
         run: >-
@@ -128,6 +168,7 @@ jobs:
           name: windows
           path: |
             dist/ModHub.exe
+            build/ModHub-windows-app.zip
             build/notes.md
             build/defender.json
 
@@ -259,6 +300,7 @@ jobs:
           sudo freshclam --quiet || sudo freshclam
           mkdir scan
           cp out/windows/dist/ModHub.exe scan/
+          [ -f out/windows/build/ModHub-windows-app.zip ] && cp out/windows/build/ModHub-windows-app.zip scan/
           for z in ModHub-mac.zip ModHub-mac-intel.zip ModHub-linux.tar.gz; do [ -f "out/$z/$z" ] && cp "out/$z/$z" scan/; done
           set +e; clamscan --scan-archive=yes --max-filesize=200M --max-scansize=400M -r scan | tee clam.txt; code=${PIPESTATUS[0]}; set -e
           ver=$(clamscan --version)
@@ -306,6 +348,7 @@ jobs:
           v=$(python3 -c "import re;print(re.search(r'^APP_VERSION = \"([^\"]+)\"', open('modhub.py', encoding='utf-8').read(), re.M).group(1))")
           tag="v$v"
           files="out/windows/dist/ModHub.exe"
+          [ -f out/windows/build/ModHub-windows-app.zip ] && files="$files out/windows/build/ModHub-windows-app.zip"
           for z in ModHub-mac.zip ModHub-mac-intel.zip ModHub-linux.tar.gz; do
             [ -f "out/$z/$z" ] && files="$files out/$z/$z"
           done
