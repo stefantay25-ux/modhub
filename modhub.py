@@ -53,7 +53,7 @@ from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-APP_VERSION = "4.9.94"
+APP_VERSION = "4.9.4"
 FROZEN = bool(getattr(sys, "frozen", False))  # running inside ModHub.exe
 # What's new in each version of ModHub, newest first. Shown after an update, before one, and in Settings.
 APP_CHANGES = [
@@ -10387,14 +10387,13 @@ section.enter > :nth-child(n+6){animation-delay:.2s}
 .uninst-card .uninst-list{grid-column:1 / -1}
 .uninst-card .btn.danger[data-sure]{background:var(--missing);color:#fff;border-color:transparent}
 /* developer: compact switches, sections side by side */
-.dev-switches{grid-template-columns:repeat(auto-fill,minmax(196px,1fr));gap:10px;margin:0}
+.dev-switches{grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:10px;margin:0}
 .dev-tile{padding:10px 12px;gap:11px;border-radius:12px}
 .dev-tile:hover,.dev-tile:focus-within{transform:none}
 .dev-tile .di{width:30px;height:30px;border-radius:9px}
 .dev-tile .di svg{width:15px;height:15px}
 .dev-tile .dn{font-size:13.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .dev-tile .dn small{display:none}
-.dev-tile input{position:absolute;opacity:0;pointer-events:none}
 #devBody{display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:12px}
 #devBody:empty{display:none}
 .dev-sec{margin:0;padding:16px 18px;border-radius:14px}
