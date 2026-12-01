@@ -53,10 +53,15 @@ from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-APP_VERSION = "4.7.1"
+APP_VERSION = "4.8"
 FROZEN = bool(getattr(sys, "frozen", False))  # running inside ModHub.exe
 # What's new in each version of ModHub, newest first. Shown after an update, before one, and in Settings.
 APP_CHANGES = [
+    {"version": "4.8", "notes": [
+        "Switching packs in the sidebar is smooth now: the highlight glides to the pack you pick, and quick clicks are never missed.",
+        "Give each pack its own picture. Edit a loadout to pick a colour, shuffle the pattern, or use a picture of your own.",
+        "Soft sound effects as you move around ModHub. Turn them up, down or off in Settings, under Appearance.",
+    ]},
     {"version": "4.7.1", "notes": [
         "Installs are named after your loadout, so you don't have to type the name twice. You can still type your own under More options.",
     ]},
@@ -2624,7 +2629,7 @@ def mrpack_job(job, lid, gv, loader):
 # 4.3 beta: instance tools - why a mod is here, time machine; storage; popular mods
 # =========================================================================== #
 BETA_BUILD = False  # the beta channel's copy turns this on
-FEATURES = {"why", "tm", "storage", "popular", "sounds"} if BETA_BUILD else set()
+FEATURES = ({"why", "tm", "storage", "popular"} if BETA_BUILD else set()) | {"sounds", "packmotion", "covers"}
 
 
 def _feature(name):
@@ -4703,7 +4708,8 @@ def apply_caught_up_job(job, key, version):
 
 
 def loadouts_view(cfg):
-    return [{"id": k, "name": v["name"], "count": len(v["favorites"])} for k, v in cfg["loadouts"].items()]
+    return [{"id": k, "name": v["name"], "count": len(v["favorites"]), "cv": _cover_version(v),
+             "mat": (v.get("cover") or {}).get("mat"), "custom": bool((v.get("cover") or {}).get("custom"))} for k, v in cfg["loadouts"].items()]
 
 
 def import_job(job, folder):
@@ -5860,6 +5866,9 @@ def api(path, body):
             if f["source"] == "local" and re.fullmatch(r"[\w-]+", str(f["id"])) and str(f["id"]) not in still_used:
                 shutil.rmtree(LOCAL_DIR / str(f["id"]), ignore_errors=True)
         return {"favorites": CFG["favorites"]}
+    if path == "/api/loadouts/cover":
+        _feature("covers")
+        return set_loadout_cover(str(body.get("id")), str(body.get("action")), body.get("mat"), body.get("data"))
     if path == "/api/loadouts/switch":
         with CFG_LOCK:
             if body.get("id") not in CFG["loadouts"]:
@@ -5903,6 +5912,10 @@ def api(path, body):
             if len(CFG["loadouts"]) == 1:
                 raise UserError("You need at least one loadout.")
             gone = CFG["loadouts"].pop(lid)
+            try:
+                (COVERS_DIR / f"{lid}.png").unlink()
+            except OSError:
+                pass
             if CFG["active_loadout"] == lid:
                 CFG["active_loadout"] = next(iter(CFG["loadouts"]))
                 CFG["favorites"] = CFG["loadouts"][CFG["active_loadout"]]["favorites"]
@@ -6414,7 +6427,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(200, icon_png(192), "image/png")
         m = re.fullmatch(r"/cover/([A-Za-z0-9_-]{1,64})\.png", u.path)
         if m:
-            return self._send(200, cover_png(m.group(1)), "image/png")
+            return self._send(200, loadout_cover(m.group(1)), "image/png")
         if u.path == "/":
             if not self._token_ok(urllib.parse.parse_qs(u.query).get("t", [""])[0]):
                 # A ModHub window with an old key (say, one Edge restored). The browser marks navigations it starts
@@ -6772,11 +6785,11 @@ COVER_MATERIALS = [  # base, dark, light, ore
 _COVERS = {}
 
 
-def cover_png(seed, scale=4):
+def cover_png(seed, scale=4, material=None):
     """A 16x16 block texture, the same for the same loadout every time."""
     import struct
     import zlib
-    key = (seed, scale)
+    key = (seed, scale, material)
     if key in _COVERS:
         return _COVERS[key]
     h = hashlib.sha256(str(seed).encode()).digest()
@@ -6786,7 +6799,8 @@ def cover_png(seed, scale=4):
         nonlocal rnd
         rnd = (rnd * 6364136223846793005 + 1442695040888963407) & ((1 << 64) - 1)
         return (rnd >> 33) % n
-    base, dark, light, ore = COVER_MATERIALS[h[0] % len(COVER_MATERIALS)]
+    mat = material if isinstance(material, int) and 0 <= material < len(COVER_MATERIALS) else h[0] % len(COVER_MATERIALS)
+    base, dark, light, ore = COVER_MATERIALS[mat]
     size = 16
     px = []
     for _y in range(size):
@@ -6811,6 +6825,75 @@ def cover_png(seed, scale=4):
            + chunk(b"IDAT", zlib.compress(rows, 9)) + chunk(b"IEND", b""))
     _COVERS[key] = out
     return out
+
+
+COVERS_DIR = DATA_DIR / "covers"
+
+
+def loadout_cover(lid):
+    """The picture for a loadout: your own picture, or its block texture (maybe reshuffled or recoloured)."""
+    with CFG_LOCK:
+        lo = CFG.get("loadouts", {}).get(lid)
+        cv = dict((lo or {}).get("cover") or {})
+    if cv.get("custom"):
+        f = COVERS_DIR / f"{lid}.png"
+        try:
+            return f.read_bytes()
+        except OSError:
+            pass
+    return cover_png(cv.get("seed") or lid, 4, cv.get("mat"))
+
+
+def _cover_version(lo):
+    cv = lo.get("cover") or {}
+    return hashlib.sha1(json.dumps(cv, sort_keys=True).encode()).hexdigest()[:8] if cv else "0"
+
+
+def set_loadout_cover(lid, action, mat=None, data=None):
+    import base64
+    with CFG_LOCK:
+        lo = CFG["loadouts"].get(lid)
+        if not lo:
+            raise UserError("That loadout doesn't exist.")
+        cv = dict(lo.get("cover") or {})
+    if action == "shuffle":
+        cv = {"seed": secrets.token_hex(4), "mat": cv.get("mat")}
+    elif action == "material":
+        if not isinstance(mat, int) or not 0 <= mat < len(COVER_MATERIALS):
+            raise UserError("Pick one of the colours.")
+        cv = {"seed": cv.get("seed"), "mat": mat}
+    elif action == "image":
+        try:
+            raw = base64.b64decode(str(data or ""), validate=True)
+        except Exception:
+            raise UserError("Couldn't read that picture.")
+        if len(raw) > 400_000 or raw[:8] != b"\x89PNG\r\n\x1a\n" or raw[12:16] != b"IHDR":
+            raise UserError("That picture is too big or isn't a PNG.")
+        w, h = int.from_bytes(raw[16:20], "big"), int.from_bytes(raw[20:24], "big")
+        if not (8 <= w <= 512 and 8 <= h <= 512):
+            raise UserError("Use a picture between 8 and 512 pixels across.")
+        COVERS_DIR.mkdir(parents=True, exist_ok=True)
+        tmp = COVERS_DIR / f"{lid}.png.tmp"
+        tmp.write_bytes(raw)
+        os.replace(tmp, COVERS_DIR / f"{lid}.png")
+        cv = {"custom": True, "v": secrets.token_hex(3)}
+    elif action == "reset":
+        cv = {}
+        try:
+            (COVERS_DIR / f"{lid}.png").unlink()
+        except OSError:
+            pass
+    else:
+        raise UserError("Unknown picture change.")
+    cv = {k: v for k, v in cv.items() if v is not None}
+    with CFG_LOCK:
+        if lid in CFG["loadouts"]:
+            if cv:
+                CFG["loadouts"][lid]["cover"] = cv
+            else:
+                CFG["loadouts"][lid].pop("cover", None)
+            save_config(CFG)
+    return state()
 
 
 def icon_png(n):
@@ -7511,11 +7594,49 @@ button,input,select{font:inherit;color:inherit}
 .sp-list{overflow:auto;min-height:0;display:flex;flex-direction:column;gap:2px;max-height:34vh;scrollbar-width:thin}
 .sp{display:flex;align-items:center;gap:10px;width:100%;padding:6px 8px;border:0;border-radius:10px;background:none;color:var(--muted);text-align:left;cursor:pointer;font-weight:600;font-size:13.5px;transition:background .15s,color .15s}
 .sp:hover{background:var(--stone-2);color:var(--text)}
-.sp.on{background:var(--stone-2);color:var(--text);box-shadow:inset 0 0 0 1px var(--edge)}
+.sp.on{color:var(--text)}
+:root:not(.fx-packs) .sp.on{background:var(--stone-2);box-shadow:inset 0 0 0 1px var(--edge)}
+:root:not(.fx-packs) #spPill{display:none}
+/* beta: the sliding highlight (and its red line) sits under the buttons, so hovering must never paint over it */
+:root.fx-packs .sp:hover{background:rgb(var(--hi) / .045)}
+:root.fx-packs .sp.on,:root.fx-packs .sp.on:hover{background:transparent;box-shadow:none}
+:root.fx-packs .sp-list{overflow-x:hidden;padding:2px 0 6px}
+.sp-list{position:relative}
+.sp{position:relative;z-index:1}
+#spPill{position:absolute;left:0;right:0;top:0;border-radius:10px;background:var(--stone-2);box-shadow:inset 0 0 0 1px var(--edge),0 6px 16px -10px rgb(0 0 0 / .6);
+  z-index:0;pointer-events:none;transition:transform .32s cubic-bezier(.3,1.2,.4,1),height .25s ease,opacity .2s}
+#spPill::before{content:"";position:absolute;left:0;top:8px;bottom:8px;width:3px;border-radius:0 3px 3px 0;background:var(--accent)}
+.sp.hop img{animation:spHop .55s cubic-bezier(.3,1.6,.5,1)}
+@keyframes spHop{35%{transform:translateY(-4px) rotate(-9deg) scale(1.14)}}
+#inv{transition:opacity .1s ease,transform .1s ease}
+#inv.swap-out{opacity:.4;transform:translateY(4px)}
+#inv.swap-in > *{animation:slotIn .36s cubic-bezier(.2,.9,.3,1) both;animation-delay:calc(var(--i,0) * 16ms)}
+@keyframes slotIn{from{opacity:0;transform:translateY(12px) scale(.96)}}
+.lochip{transition:background .25s,border-color .25s,color .25s,box-shadow .25s,transform .35s cubic-bezier(.34,1.45,.55,1)}
 .sp img{width:26px;height:26px;border-radius:7px;flex:none;image-rendering:pixelated;box-shadow:inset 0 0 0 1px rgb(0 0 0 / .2);transition:transform .3s cubic-bezier(.3,1.5,.5,1)}
 .sp:hover img{transform:rotate(-6deg) scale(1.08)}
+.sp:active{transform:scale(.97)}
+.sp{transition:background .15s,color .15s,transform .12s}
 .sp .nm{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .sp .ct{font-size:11.5px;color:var(--faint);font-weight:650}
+.vol{display:flex;align-items:center;gap:10px;min-width:220px}
+.sound-row{display:flex;align-items:center;gap:18px;margin:14px 0 2px;padding:10px 0;border-top:1px solid var(--stone)}
+.sound-row .opt-l{font-weight:650;color:var(--text);min-width:110px}
+.sound-row .vol{flex:0 1 320px}
+.vol input[type=range]{flex:1;accent-color:var(--accent);height:4px;cursor:pointer}
+.vol span{font-size:12.5px;color:var(--muted);width:38px;text-align:right;font-variant-numeric:tabular-nums}
+.cvedit{margin-top:18px}
+#cvPrev.own,.sp img.own,.lochip .cv.own{image-rendering:auto}
+.cvrow{display:flex;gap:16px;align-items:center}
+#cvPrev{width:76px;height:76px;border-radius:16px;image-rendering:pixelated;box-shadow:inset 0 0 0 1px rgb(0 0 0 / .25),0 10px 24px -14px rgb(0 0 0 / .8);flex:none;object-fit:cover}
+#cvPrev.pop{animation:cvPop .45s cubic-bezier(.3,1.5,.5,1)}
+@keyframes cvPop{40%{transform:scale(1.08) rotate(-4deg)}}
+.cvtools{display:grid;gap:10px;min-width:0}
+.cvsw{display:flex;gap:6px;flex-wrap:wrap}
+.cvsw .sw{width:22px;height:22px;border-radius:7px;border:0;background:var(--c);cursor:pointer;box-shadow:inset 0 0 0 1px rgb(0 0 0 / .25);transition:transform .2s cubic-bezier(.3,1.5,.5,1)}
+.cvsw .sw:hover{transform:scale(1.12)}
+.cvsw .sw.on{box-shadow:0 0 0 2px var(--panel),0 0 0 4px var(--text)}
+.cvbtns{display:flex;gap:6px;flex-wrap:wrap}
 .lochip .cv{width:20px;height:20px;border-radius:6px;image-rendering:pixelated;margin-left:-6px;flex:none}
 /* one setup suggestion at a time, so the Library isn't a wall of banners */
 #nativeBanner:not(.hidden) ~ #shortcutBanner,#nativeBanner:not(.hidden) ~ #linksBanner,#shortcutBanner:not(.hidden) ~ #linksBanner{display:none}
@@ -9020,6 +9141,7 @@ section.enter > :nth-child(n+6){animation-delay:.2s}
           <div class="card-h"><span class="card-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="13.5" cy="6.5" r="1.5"/><circle cx="17.5" cy="10.5" r="1.5"/><circle cx="8.5" cy="7.5" r="1.5"/><circle cx="6.5" cy="12.5" r="1.5"/><path d="M12 2a10 10 0 1 0 0 20c1 0 1.7-.8 1.7-1.7 0-.4-.2-.8-.4-1.1-.3-.3-.4-.7-.4-1.1 0-.9.8-1.7 1.7-1.7H16a6 6 0 0 0 6-6C22 6 17.5 2 12 2z"/></svg></span><div><h3>Appearance</h3><p>Pick a theme. Open More options to fine-tune it.</p></div></div>
           <div class="theme-grid" id="themeGrid" role="radiogroup" aria-label="Themes"></div>
           <p class="secret-count hidden" id="secretCount"></p>
+          <div class="sound-row hidden" id="soundOpt"><span class="opt-l">Sound effects</span><div class="vol"><input type="range" id="sfxVol" min="0" max="100" step="5" aria-label="Sound effects volume"><span id="sfxVolV"></span></div></div>
           <details class="ap-more" id="apMore">
             <summary>More options <span>Light or dark, colour, background, corners, size and animations</span></summary>
             <div class="ap-opts">
@@ -9037,7 +9159,6 @@ section.enter > :nth-child(n+6){animation-delay:.2s}
                 <div class="opt"><span class="opt-l">Sidebar</span><div class="seg optseg" data-opt="side" role="radiogroup" aria-label="Sidebar"><button data-v="glass" role="radio">See-through</button><button data-v="solid" role="radio">Solid</button></div></div>
                 <div class="opt"><span class="opt-l">Size</span><div class="seg optseg" data-opt="size" role="radiogroup" aria-label="Size"><button data-v="90" role="radio" title="Small">S</button><button data-v="100" role="radio" title="Normal">M</button><button data-v="110" role="radio" title="Large">L</button><button data-v="120" role="radio" title="Larger">XL</button></div></div>
                 <div class="opt"><span class="opt-l">Animations</span><div class="seg optseg" data-opt="motion" role="radiogroup" aria-label="Animations"><button data-v="fluid" role="radio" title="Smooth, modern animations">Fluid</button><button data-v="full" role="radio" title="The original animations">Classic</button><button data-v="less" role="radio">Fewer</button><button data-v="off" role="radio">Off</button></div></div>
-                <div class="opt hidden" id="soundOpt"><span class="opt-l">Sounds <span class="beta-tag">Beta</span></span><div class="seg" id="soundSeg" role="radiogroup" aria-label="Sounds"><button data-snd="on" role="radio">On</button><button data-snd="quiet" role="radio">Quiet</button><button data-snd="off" role="radio">Off</button></div></div>
                 <div class="opt reset"><button class="btn quiet sm" id="themeReset">Reset to default</button></div>
               </div>
             </div>
@@ -10183,16 +10304,31 @@ function burst(fromEl) {
 }
 
 /* ---------- loadouts ---------- */
+let loKey = "";
+const coverSrc = l => `/cover/${encodeURIComponent(l.id)}.png?v=${encodeURIComponent(l.cv || "0")}`;
 function renderLoadouts() {
   const los = S.loadouts || [];
+  const steady = feat("packmotion");
+  const key = los.map(l => [l.id, l.name, l.cv].join("\u0001")).join("\u0002");
+  if (steady && key === loKey && $("#loBar [data-lo]")) {
+    // nothing about the loadouts changed: update in place, so a click that lands right now still counts
+    los.forEach(l => {
+      const c = $(`#loBar [data-lo="${CSS.escape(l.id)}"]`); if (!c) return;
+      c.classList.toggle("on", l.id === S.active_loadout);
+      c.title = l.id === S.active_loadout ? "Your current loadout" : "Switch to " + l.name;
+      c.querySelector(".c").textContent = l.count;
+    });
+  } else {
+  loKey = key;
   $("#loBar").innerHTML = los.map(l => `
     <span class="lochip ${l.id === S.active_loadout ? "on" : ""}" data-lo="${esc(l.id)}" role="button" tabindex="0" title="${l.id === S.active_loadout ? "Your current loadout" : "Switch to " + esc(l.name)}">
-      <img class="cv" src="/cover/${encodeURIComponent(l.id)}.png" alt="">${esc(l.name)} <span class="c">${l.count}</span>
+      <img class="cv ${l.custom ? "own" : ""}" src="${coverSrc(l)}" alt="">${esc(l.name)} <span class="c">${l.count}</span>
       <button class="ed" data-loedit="${esc(l.id)}" aria-label="Rename or delete ${esc(l.name)}"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><path d="M4 20h4L19 9l-4-4L4 16v4z"/></svg></button>
     </span>`).join("") + `<span class="lochip add" id="loNew" role="button" tabindex="0">+ New loadout</span>`;
   $$("#loBar [data-lo]").forEach(c => c.onclick = e => { if (!e.target.closest("[data-loedit]")) switchLoadout(c.dataset.lo); });
   $$("#loBar [data-loedit]").forEach(b => b.onclick = e => { e.stopPropagation(); openLoadout(b.dataset.loedit); });
   $("#loNew").onclick = () => openLoadout(null);
+  }
   renderSidePacks();
   const sel = $("#loSel");
   if (sel) {
@@ -10200,21 +10336,105 @@ function renderLoadouts() {
     $("#loHelp").textContent = los.length > 1 ? "Switch to install a different set." : "Make more loadouts in Library, like PvP or Building.";
   }
 }
+let spKey = "";
 function renderSidePacks() {
-  const los = S.loadouts || [];
-  $("#spList").innerHTML = los.map(l => `<button class="sp ${l.id === S.active_loadout ? "on" : ""}" data-sp="${esc(l.id)}" title="${l.id === S.active_loadout ? "Your current loadout" : "Switch to " + esc(l.name)}">
-    <img src="/cover/${encodeURIComponent(l.id)}.png" alt=""><span class="nm">${esc(l.name)}</span><span class="ct">${l.count}</span></button>`).join("");
-  $$("[data-sp]").forEach(b => b.onclick = async () => { await switchLoadout(b.dataset.sp); go("library"); });
+  const los = S.loadouts || [], list = $("#spList");
+  const key = los.map(l => [l.id, l.name, l.cv].join("\u0001")).join("\u0002");
+  if (key !== spKey || !$("#spPill")) {  // only rebuild when the packs themselves change, so the highlight can glide
+    spKey = key;
+    list.innerHTML = `<div id="spPill"></div>` + los.map(l => `<button class="sp" data-sp="${esc(l.id)}">
+      <img class="${l.custom ? "own" : ""}" src="${coverSrc(l)}" alt=""><span class="nm">${esc(l.name)}</span><span class="ct"></span></button>`).join("");
+    $$("[data-sp]").forEach(b => {
+      // beta: pick on press, like a native sidebar, so a quick click is never lost
+      b.onpointerdown = e => { if (feat("packmotion") && e.button === 0 && e.pointerType === "mouse") { b.dataset.pressed = "1"; pickPack(b.dataset.sp); } };
+      b.onclick = () => { if (b.dataset.pressed) { delete b.dataset.pressed; return; } pickPack(b.dataset.sp); };
+    });
+    placePill(false);
+  }
+  los.forEach(l => {
+    const b = list.querySelector(`[data-sp="${CSS.escape(l.id)}"]`); if (!b) return;
+    b.classList.toggle("on", l.id === S.active_loadout);
+    b.title = l.id === S.active_loadout ? "Your current loadout" : "Switch to " + l.name;
+    b.querySelector(".ct").textContent = l.count;
+  });
+  placePill(true);
+}
+function placePill(animate) {
+  const pill = $("#spPill"), on = $(".sp.on");
+  if (!pill) return;
+  if (!on) { pill.style.opacity = 0; return; }
+  if (!animate) pill.style.transition = "none";
+  pill.style.opacity = 1;
+  pill.style.height = on.offsetHeight + "px";
+  pill.style.transform = `translateY(${on.offsetTop}px)`;
+  if (!animate) { void pill.offsetWidth; pill.style.transition = ""; }
+}
+const feat = n => !!(S && (S.features || []).includes(n));
+async function pickPack(id) {
+  if (!feat("packmotion")) { await switchLoadout(id); go("library"); return; }  // public version: as before
+  if (id === S.active_loadout) { if ($("#tab-library").classList.contains("hidden")) go("library"); return; }
+  switchLoadout(id, {go: true});
 }
 $("#spNew").onclick = () => { go("library"); openLoadout(null); };
-async function switchLoadout(id) {
+let switching = null, queued = null;
+async function switchLoadout(id, opts = {}) {
+  if (!feat("packmotion")) {  // public version: as before
+    if (id === S.active_loadout) return;
+    S = await api("/api/loadouts/switch", {id});
+    inameOwn = false;
+    lastResults = []; $("#results").innerHTML = "";
+    renderAll(); renderVersions(getVersion()); updateSteps();
+    const lo = S.loadouts.find(l => l.id === id);
+    toast(`Switched to ${lo ? lo.name : "loadout"}`);
+    return;
+  }
+  if (switching) {  // a click while another switch finishes: remember it instead of ignoring it
+    queued = {id, opts};
+    $$(".sp").forEach(b => b.classList.toggle("on", b.dataset.sp === id)); placePill(true);
+    $$("#loBar [data-lo]").forEach(c => c.classList.toggle("on", c.dataset.lo === id));
+    return;
+  }
   if (id === S.active_loadout) return;
-  S = await api("/api/loadouts/switch", {id});
-  inameOwn = false;
-  lastResults = []; $("#results").innerHTML = "";
-  renderAll(); renderVersions(getVersion()); updateSteps();
-  const lo = S.loadouts.find(l => l.id === id);
-  toast(`Switched to ${lo ? lo.name : "loadout"}`);
+  const me = {};
+  switching = me;
+  // show the choice straight away: the highlight glides, the cover hops, the chip lights up
+  $$(".sp").forEach(b => b.classList.toggle("on", b.dataset.sp === id));
+  placePill(true);
+  const sp = $(`.sp[data-sp="${CSS.escape(id)}"]`);
+  if (sp) { sp.classList.remove("hop"); void sp.offsetWidth; sp.classList.add("hop"); }
+  $$("#loBar [data-lo]").forEach(c => c.classList.toggle("on", c.dataset.lo === id));
+  const onLib = !$("#tab-library").classList.contains("hidden");
+  if (opts.go && !onLib) go("library");
+  else {
+    $("#inv").classList.add("swap-out");
+    if (window.scrollY > 240) window.scrollTo({top: 0, behavior: "smooth"});
+  }
+  const t0 = performance.now();
+  try {
+    const st = await api("/api/loadouts/switch", {id});
+    const wait = 90 - (performance.now() - t0);  // let the old slots fade a touch
+    if (wait > 0) await new Promise(r => setTimeout(r, wait));
+    S = st;
+    inameOwn = false;
+    lastResults = []; $("#results").innerHTML = "";
+    if (queued && queued.id !== id) { S = st; switching = null; const q = queued; queued = null; renderSidePacks(); return switchLoadout(q.id, q.opts); }
+    queued = null;
+    // what you're looking at first, the other pages a moment later
+    renderLoadouts(); renderInventory();
+    setTimeout(() => { if (switching) return; renderHome(); renderDev(); renderCrashes(); renderCatchUp(); renderInstances(); renderNewVersion();
+      renderUpdateBits(); renderAppBits(); renderSettings(); renderLaunchers(); renderVersions(getVersion()); updateSteps(); }, 320);
+    const inv = $("#inv");
+    [...inv.children].forEach((c, i) => c.style.setProperty("--i", Math.min(i, 16)));
+    inv.classList.remove("swap-out", "swap-in"); void inv.offsetWidth; inv.classList.add("swap-in");
+    setTimeout(() => inv.classList.remove("swap-in"), 900);
+  } catch (e) {
+    $("#inv").classList.remove("swap-out");
+    queued = null;
+    renderLoadouts();
+    toast(e.message);
+  } finally {
+    if (switching === me) switching = null;
+  }
 }
 $("#loSel").onchange = e => switchLoadout(e.target.value);
 function openLoadout(id) {
@@ -10223,6 +10443,15 @@ function openLoadout(id) {
     <h2 id="loTitle">Edit loadout</h2>
     <p class="lede">${lo.count} ${lo.count === 1 ? "item" : "items"} in it.</p>
     <div style="margin-top:16px"><label class="field-label" for="loName">Name</label><input id="loName" value="${esc(lo.name)}" maxlength="40"></div>
+    ${feat("covers") ? `<div class="cvedit">
+      <span class="field-label">Picture</span>
+      <div class="cvrow"><img id="cvPrev" class="${lo.custom ? "own" : ""}" src="${coverSrc(lo)}" alt="">
+        <div class="cvtools">
+          <div class="cvsw">${COVER_SWATCH.map((c, i) => `<button class="sw ${lo.mat === i && !lo.custom ? "on" : ""}" data-mat="${i}" style="--c:${c}" title="${COVER_NAMES[i]}" aria-label="${COVER_NAMES[i]}"></button>`).join("")}</div>
+          <div class="cvbtns"><button class="btn sm" id="cvShuffle">Shuffle</button><button class="btn sm" id="cvUpload">Use my own picture</button><button class="btn quiet sm" id="cvReset" ${lo.cv === "0" ? "disabled" : ""}>Reset</button></div>
+        </div></div>
+      <input type="file" id="cvFile" accept="image/png,image/jpeg,image/webp,image/gif" class="hidden">
+    </div>` : ""}
     <div class="foot" style="justify-content:space-between">
       <button class="btn quiet" id="loDel" ${S.loadouts.length < 2 ? "disabled title='You need at least one loadout'" : ""}>Delete loadout</button>
       <span class="actions"><button class="btn quiet" data-close>Cancel</button><button class="btn go" id="loSave">Save</button></span>
@@ -10247,11 +10476,50 @@ function openLoadout(id) {
   };
   $("#loSave").onclick = save;
   $("#loName").onkeydown = e => { if (e.key === "Enter") save(); };
+  if (lo && feat("covers")) wireCoverEditor(lo.id);
   const del = $("#loDel");
   if (del) del.onclick = async () => {
     if (!confirm(`Delete the loadout "${lo.name}"? Your instances stay where they are.`)) return;
     try { S = await api("/api/loadouts/delete", {id}); closeModals(); renderAll(); updateSteps(); toast(`Deleted ${lo.name}`); }
     catch (e) { toast(e.message); }
+  };
+}
+
+/* ---------- pack pictures (beta) ---------- */
+const COVER_SWATCH = ["#567d46", "#b0684a", "#7a5cac", "#509696", "#5c606c", "#c6b280", "#3854a0", "#94403c", "#d6b648", "#46766c"];
+const COVER_NAMES = ["Moss", "Copper", "Amethyst", "Prismarine", "Deepslate", "Birch", "Lapis", "Nether", "Gold", "Warped"];
+function wireCoverEditor(id) {
+  const apply = async (body, btn) => {
+    if (btn) btn.disabled = true;
+    try {
+      S = await api("/api/loadouts/cover", {id, ...body});
+      renderLoadouts();
+      const lo = S.loadouts.find(l => l.id === id);
+      const prev = $("#cvPrev");
+      prev.src = coverSrc(lo); prev.classList.toggle("own", !!lo.custom); prev.classList.remove("pop"); void prev.offsetWidth; prev.classList.add("pop");
+      $$(".cvsw .sw").forEach(b => b.classList.toggle("on", !lo.custom && lo.mat === +b.dataset.mat));
+      $("#cvReset").disabled = lo.cv === "0";
+    } catch (e) { toast(e.message); }
+    if (btn) btn.disabled = false;
+  };
+  $$(".cvsw .sw").forEach(b => b.onclick = () => apply({action: "material", mat: +b.dataset.mat}));
+  $("#cvShuffle").onclick = e => apply({action: "shuffle"}, e.currentTarget);
+  $("#cvReset").onclick = e => apply({action: "reset"}, e.currentTarget);
+  $("#cvUpload").onclick = () => $("#cvFile").click();
+  $("#cvFile").onchange = async () => {
+    const f = $("#cvFile").files[0]; if (!f) return;
+    if (f.size > 15e6) return toast("That picture is too big.");
+    try {
+      // square it, shrink it to 128 px and keep it as a PNG
+      const bmp = await createImageBitmap(f);
+      const side = Math.min(bmp.width, bmp.height), c = document.createElement("canvas");
+      c.width = c.height = 128;
+      const g = c.getContext("2d"); g.imageSmoothingQuality = "high";
+      g.drawImage(bmp, (bmp.width - side) / 2, (bmp.height - side) / 2, side, side, 0, 0, 128, 128);
+      const data = c.toDataURL("image/png").split(",")[1];
+      await apply({action: "image", data}, $("#cvUpload"));
+    } catch (e) { toast("Couldn't read that picture."); }
+    $("#cvFile").value = "";
   };
 }
 
@@ -10297,7 +10565,7 @@ function renderInstances() {
         ${r.export ? `<button class="btn" data-iup="${esc(r.id)}">Build a fresh pack</button>` : `<button class="btn go" data-iup="${esc(r.id)}">Update</button>`}
         ${r.export ? "" : `<button class="btn" data-icheck="${esc(r.id)}">Check for problems</button>`}
         ${(r.last_changes || []).length ? `<button class="btn quiet" data-ichg="${esc(r.id)}">What changed</button>` : ""}
-        ${r.export || (S.features || []).length < 2 ? "" : `<button class="btn quiet" data-itools="${esc(r.id)}">Tools <span class="beta-tag">Beta</span></button>`}
+        ${r.export || !["why", "tm"].some(f => (S.features || []).includes(f)) ? "" : `<button class="btn quiet" data-itools="${esc(r.id)}">Tools <span class="beta-tag">Beta</span></button>`}
         ${r.open ? `<button class="btn quiet" data-iopen="${esc(r.open)}">Show folder</button>` : ""}
         <button class="btn quiet" data-irm="${esc(r.id)}">Remove from list</button>
       </div>
@@ -11777,16 +12045,26 @@ function renderAll() { renderHome(); renderDev(); renderTheme(); renderCrashes()
   settle(); setTimeout(settle, 300);
   hideSplash();
   renderNotesDot();
-  if (!(S.versions || []).length) { setTimeout(refreshVersions, 1500); setTimeout(refreshVersions, 5000); }
-  renderSoundOpt();  // very first start: the list arrives a moment later
+  if (!(S.versions || []).length) { setTimeout(refreshVersions, 1500); setTimeout(refreshVersions, 5000); }  // very first start: the list arrives a moment later
+  renderSoundOpt();
+  document.documentElement.classList.toggle("fx-packs", feat("packmotion"));
+  placePill(false);
 })();
 
-/* ---------- sounds (beta): small clicks and ticks, made on the fly, no sound files ---------- */
+/* ---------- sounds: small clicks and ticks, made on the fly, no sound files ---------- */
 var SFX = (() => {
-  let ctx = null, last = 0, lastEl = null;
-  const level = () => { try { return localStorage.getItem("mh-sound") || "on"; } catch (e) { return "on"; } };
-  const on = () => (S && (S.features || []).includes("sounds")) && level() !== "off";
-  const vol = () => level() === "quiet" ? .45 : 1;
+  let ctx = null, last = 0, lastEl = null, scrolled = 0;
+  ["wheel", "scroll"].forEach(ev => addEventListener(ev, () => { scrolled = performance.now(); }, {passive: true, capture: true}));
+  const level = () => {
+    try {
+      const v = localStorage.getItem("mh-sfx-vol");
+      if (v !== null) return Math.max(0, Math.min(1, +v));
+      const old = localStorage.getItem("mh-sound");
+      return old === "off" ? 0 : old === "quiet" ? .5 : .7;
+    } catch (e) { return .7; }
+  };
+  const on = () => (S && (S.features || []).includes("sounds")) && level() > 0;
+  const vol = () => level() / .7;
   function ac() {
     if (!ctx) { try { ctx = new (window.AudioContext || window.webkitAudioContext)(); } catch (e) { return null; } }
     if (ctx.state === "suspended") ctx.resume().catch(() => {});
@@ -11796,28 +12074,41 @@ var SFX = (() => {
     const c = ac(); if (!c || c.state !== "running") return;
     const t = c.currentTime + delay, o = c.createOscillator(), g = c.createGain();
     o.type = type; o.frequency.setValueAtTime(f1, t); o.frequency.exponentialRampToValueAtTime(f2, t + dur);
-    g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(gain * vol(), t + .004); g.gain.exponentialRampToValueAtTime(.0001, t + dur);
+    g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(gain * vol(), t + .009); g.gain.exponentialRampToValueAtTime(.0001, t + dur);
     o.connect(g).connect(c.destination); o.start(t); o.stop(t + dur + .02);
   }
   const sounds = {
-    hover: () => tone(2100, 1500, .028, .022, "triangle"),
-    click: () => tone(720, 480, .055, .06),
-    pick: () => { tone(560, 520, .05, .05); tone(840, 800, .07, .04, "sine", .045); },
-    add: () => { tone(660, 660, .07, .045); tone(990, 990, .1, .04, "sine", .06); },
-    done: () => { tone(523, 523, .09, .04); tone(659, 659, .09, .04, "sine", .08); tone(784, 784, .16, .04, "sine", .16); },
-    open: () => tone(380, 620, .09, .035),
-    close: () => tone(620, 380, .08, .03),
+    hover: () => tone(1100, 900, .03, .005),
+    soft: () => tone(950, 800, .026, .0028),
+    click: () => tone(520, 400, .05, .014),
+    pick: () => { tone(500, 480, .045, .013); tone(750, 730, .06, .01, "sine", .04); },
+    add: () => { tone(660, 660, .07, .012); tone(990, 990, .1, .01, "sine", .055); },
+    done: () => { tone(523, 523, .08, .011); tone(659, 659, .08, .011, "sine", .075); tone(784, 784, .14, .011, "sine", .15); },
+    open: () => tone(380, 620, .08, .01),
+    close: () => tone(620, 380, .07, .009),
   };
   function play(name, el) {
     if (!on() || !sounds[name]) return;
     const now = performance.now();
-    if (name === "hover") { if (el === lastEl || now - last < 45) return; lastEl = el; last = now; }
+    if (name === "hover" || name === "soft") {
+      if (el === lastEl || now - last < 70 || now - scrolled < 200) return;  // quiet while scrolling
+      lastEl = el; last = now;
+    }
     sounds[name]();
   }
   // browsers only allow sound after the first click or key press
   ["pointerdown", "keydown"].forEach(ev => document.addEventListener(ev, () => { if (on()) ac(); }, {capture: true}));
   const HOVER = ".nav, .sp, .lochip, .seg button, .tab, .dtab, .kpill";
-  document.addEventListener("pointerover", e => { const el = e.target.closest && e.target.closest(HOVER); if (el) play("hover", el); else lastEl = null; });
+  // the right-hand side gets an even softer tick, so browsing pages feels alive without being busy
+  const HOVER_MAIN = "main :is(.btn, .slot, .dcard, .inst, .lopt, .res, .chip, .pal, .card-link, .opt-l, summary, .ren, .ed)";
+  document.addEventListener("pointerover", e => {
+    const t = e.target.closest ? e.target : null; if (!t) return;
+    const el = t.closest(HOVER);
+    if (el) return play("hover", el);
+    const m = t.closest(HOVER_MAIN);
+    if (m && !m.disabled) return play("soft", m);
+    if (!t.closest("button, .slot, .dcard, .inst, .lopt, .res")) lastEl = null;
+  });
   document.addEventListener("click", e => {
     const el = e.target.closest && e.target.closest("button, [role=button], .nav, .sp, a");
     if (!el || el.disabled) return;
@@ -11825,14 +12116,17 @@ var SFX = (() => {
     else if (el.matches(".btn.go")) play("click");
     else play("click");
   }, true);
-  return {play, level, set(v) { try { localStorage.setItem("mh-sound", v); } catch (e) {} if (v !== "off") { ac(); setTimeout(() => sounds.pick(), 30); } }};
+  return {play, level, ac, set(v) { try { localStorage.setItem("mh-sfx-vol", v); } catch (e) {} if (v > 0) { ac(); clearTimeout(this._t); this._t = setTimeout(() => sounds.pick(), 60); } }};
 })();
+
+
 function renderSoundOpt() {
-  const has = (S.features || []).includes("sounds");
-  $("#soundOpt").classList.toggle("hidden", !has);
-  $$("#soundSeg [data-snd]").forEach(b => { const on = b.dataset.snd === SFX.level(); b.classList.toggle("on", on); b.setAttribute("aria-checked", on); });
+  $("#soundOpt").classList.toggle("hidden", !(S.features || []).includes("sounds"));
+  const sv = Math.round(SFX.level() * 100);
+  $("#sfxVol").value = sv; $("#sfxVolV").textContent = sv ? sv + "%" : "Off";
 }
-$$("#soundSeg [data-snd]").forEach(b => b.onclick = () => { SFX.set(b.dataset.snd); renderSoundOpt(); });
+$("#sfxVol").oninput = e => { const v = +e.target.value / 100; SFX.set(v); $("#sfxVolV").textContent = v ? Math.round(v * 100) + "%" : "Off"; };
+
 
 /* ---------- easter eggs ---------- */
 function fxLayer(cls, html, ms) {
