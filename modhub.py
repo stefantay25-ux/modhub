@@ -53,10 +53,14 @@ from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-APP_VERSION = "4.8.92"
+APP_VERSION = "4.8.3"
 FROZEN = bool(getattr(sys, "frozen", False))  # running inside ModHub.exe
 # What's new in each version of ModHub, newest first. Shown after an update, before one, and in Settings.
 APP_CHANGES = [
+    {"version": "4.8.3", "notes": [
+        "Dropdown lists open in ModHub's own style, with a tick on your current choice. Long lists get a search box, and the arrow keys work.",
+        "\"Bring my settings along from\" groups your instances by launcher, so it's easier to find the right one.",
+    ]},
     {"version": "4.8.2", "notes": [
         "A tidier colour picker for pack pictures, in ModHub's own style: drag to pick a shade, slide for the colour, or type a colour code.",
     ]},
@@ -8065,6 +8069,27 @@ details.more > summary:hover{color:var(--text)}
 .pmod .tag{flex:none}
 .carry{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-top:14px;padding:12px 14px;border-radius:12px;background:var(--stone-2);border:1px solid var(--line)}
 .carry select{width:auto;min-width:260px;height:36px}
+/* dropdowns: the closed box, then ModHub's own list */
+select{cursor:pointer;-webkit-appearance:none;appearance:none;padding-right:34px;
+  background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%23a8a3a0' stroke-width='2.6'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E");
+  background-repeat:no-repeat;background-position:right 12px center;transition:border-color .15s,box-shadow .15s}
+select:hover:not(:disabled){border-color:var(--stone-3)}
+select.pick-open{border-color:var(--accent);box-shadow:0 0 0 4px rgb(var(--acc) / .16)}
+select:disabled{opacity:.55;cursor:default}
+.pick-pop{position:fixed;z-index:200;overflow:auto;padding:6px;border-radius:14px;background:var(--stone-2);border:1px solid var(--edge);
+  box-shadow:0 24px 60px -20px rgb(0 0 0 / calc(.95 * var(--shk))),0 0 0 1px rgb(var(--hi) / .03);animation:pkIn .16s ease-out;transform-origin:top;scrollbar-width:thin}
+.pick-pop.up{transform-origin:bottom}
+@keyframes pkIn{from{opacity:0;transform:translateY(-4px) scale(.985)}}
+.pk-search{position:sticky;top:-6px;margin:-6px -6px 6px;padding:8px;background:var(--stone-2);border-bottom:1px solid var(--edge);z-index:1}
+.pk-search input{height:34px;font-size:13.5px}
+.pk-grp{font-size:11.5px;font-weight:700;color:var(--faint);padding:10px 10px 4px;letter-spacing:.01em}
+.pk-grp:first-child,.pk-search + .pk-grp{padding-top:4px}
+.pk-opt{display:flex;align-items:center;gap:10px;padding:8px 10px;border-radius:9px;cursor:pointer;font-size:14px;color:var(--text);white-space:nowrap}
+.pk-opt .pk-t{flex:1;overflow:hidden;text-overflow:ellipsis}
+.pk-opt.act{background:var(--stone-3)}
+.pk-opt.sel{font-weight:650}
+.pk-opt .pk-ck{color:var(--accent);flex:none}
+.pk-opt.off{opacity:.45;cursor:default}
 .chg{padding:14px 0;border-top:1px solid var(--stone-3)}
 .chg:first-of-type{border-top:0}
 .chg-h{display:flex;align-items:center;gap:12px}
@@ -11480,13 +11505,113 @@ async function loadCarry() {
   try {
     const {sources} = await api("/api/settings_sources");
     const want = (S.last || {}).settings_from;
-    sel.innerHTML = sources.map(x => `<option value="${esc(x.path)}" ${x.path === want ? "selected" : ""}>${esc(x.name)} (${esc(x.launcher)})</option>`).join("");
+    const groups = [];
+    sources.forEach(x => { let g = groups.find(g => g.name === x.launcher); if (!g) groups.push(g = {name: x.launcher, items: []}); g.items.push(x); });
+    sel.innerHTML = groups.map(g => `<optgroup label="${esc(g.name)}">${g.items.map(x =>
+      `<option value="${esc(x.path)}" data-name="${esc(x.name)}" ${x.path === want ? "selected" : ""}>${esc(x.name)} (${esc(x.launcher)})</option>`).join("")}</optgroup>`).join("");
     $("#carryBlock").classList.toggle("hidden", !sources.length);
     if (!carryLoaded) $("#carryOn").checked = !!sources.length && (want !== "" || !(S.installs || []).length);
     carryLoaded = true;
   } catch (e) { $("#carryBlock").classList.add("hidden"); }
 }
 $("#carryOn").onchange = () => { $("#carryFrom").disabled = !$("#carryOn").checked; };
+
+/* ---------- dropdowns: ModHub's own list instead of the browser's ---------- */
+const Pick = (() => {
+  let pop = null, cur = null, active = -1, typed = "", typedT = 0;
+  const close = (focus = true) => {
+    if (!pop) return;
+    const sel = cur; pop.remove(); pop = null; cur = null;
+    sel.classList.remove("pick-open"); sel.setAttribute("aria-expanded", "false");
+    if (focus) sel.focus({preventScroll: true});
+  };
+  const items = () => pop ? [...pop.querySelectorAll(".pk-opt:not(.hidden)")] : [];
+  const mark = i => {
+    const list = items(); if (!list.length) return;
+    active = (i + list.length) % list.length;
+    list.forEach((el, k) => el.classList.toggle("act", k === active));
+    list[active].scrollIntoView({block: "nearest"});
+  };
+  const choose = el => {
+    const sel = cur, v = el.dataset.v;
+    close();
+    if (sel.value !== v) { sel.value = v; sel.dispatchEvent(new Event("input", {bubbles: true})); sel.dispatchEvent(new Event("change", {bubbles: true})); }
+  };
+  function place(sel) {
+    const r = sel.getBoundingClientRect(), h = Math.min(pop.scrollHeight, 340);
+    const below = innerHeight - r.bottom - 12, up = below < Math.min(h, 220) && r.top > below;
+    pop.style.minWidth = Math.max(r.width, 200) + "px";
+    pop.style.left = Math.min(r.left, innerWidth - pop.offsetWidth - 10) + "px";
+    pop.style.top = up ? "" : r.bottom + 6 + "px";
+    pop.style.bottom = up ? innerHeight - r.top + 6 + "px" : "";
+    pop.style.maxHeight = Math.max(160, (up ? r.top : below) - 16) + "px";
+    pop.classList.toggle("up", up);
+  }
+  function open(sel) {
+    if (sel.disabled || !sel.options.length) return;
+    close(false);
+    cur = sel;
+    pop = document.createElement("div");
+    pop.className = "pick-pop"; pop.setAttribute("role", "listbox");
+    const many = sel.options.length > 8;
+    const row = o => `<div class="pk-opt ${o.selected ? "sel" : ""} ${o.disabled ? "off" : ""}" role="option" aria-selected="${o.selected}" data-v="${esc(o.value)}" data-t="${esc((o.dataset.name || o.text).toLowerCase())}">
+      <span class="pk-t">${esc(o.dataset.name || o.text)}</span>${o.selected ? '<svg class="pk-ck" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3"><path d="M5 12.5l4.5 4.5L19 7"/></svg>' : ""}</div>`;
+    let html = many ? `<div class="pk-search"><input placeholder="Search" aria-label="Search the list" spellcheck="false"></div>` : "";
+    [...sel.children].forEach(ch => {
+      if (ch.tagName === "OPTGROUP") html += `<div class="pk-grp" data-g>${esc(ch.label)}</div>` + [...ch.children].map(row).join("");
+      else if (ch.tagName === "OPTION") html += row(ch);
+    });
+    pop.innerHTML = html;
+    document.body.appendChild(pop);
+    place(sel);
+    sel.classList.add("pick-open"); sel.setAttribute("aria-expanded", "true");
+    const list = items(); active = Math.max(0, list.findIndex(el => el.classList.contains("sel"))); mark(active);
+    pop.addEventListener("mousedown", e => e.preventDefault());
+    pop.addEventListener("click", e => { const el = e.target.closest(".pk-opt"); if (el && !el.classList.contains("off")) choose(el); });
+    pop.addEventListener("mousemove", e => { const el = e.target.closest(".pk-opt"); if (el) { const k = items().indexOf(el); if (k !== active) mark(k); } });
+    const q = pop.querySelector(".pk-search input");
+    if (q) {
+      setTimeout(() => q.focus(), 0);
+      q.addEventListener("mousedown", e => e.stopPropagation(), true);
+      q.oninput = () => {
+        const t = q.value.trim().toLowerCase();
+        pop.querySelectorAll(".pk-opt").forEach(el => el.classList.toggle("hidden", !!t && !el.dataset.t.includes(t)));
+        pop.querySelectorAll(".pk-grp").forEach(g => { let n = g.nextElementSibling, any = false;
+          while (n && !n.classList.contains("pk-grp")) { if (n.classList.contains("pk-opt") && !n.classList.contains("hidden")) any = true; n = n.nextElementSibling; }
+          g.classList.toggle("hidden", !any); });
+        mark(0);
+      };
+      q.onkeydown = keys;
+    }
+  }
+  function keys(e) {
+    if (!pop) return;
+    if (e.key === "ArrowDown") { e.preventDefault(); mark(active + 1); }
+    else if (e.key === "ArrowUp") { e.preventDefault(); mark(active - 1); }
+    else if (e.key === "Home") { e.preventDefault(); mark(0); }
+    else if (e.key === "End") { e.preventDefault(); mark(-1); }
+    else if (e.key === "Enter") { e.preventDefault(); const el = items()[active]; if (el) choose(el); }
+    else if (e.key === "Escape" || e.key === "Tab") { e.preventDefault(); e.stopPropagation(); close(); }
+    else if (e.key.length === 1 && !pop.querySelector(".pk-search") && !e.ctrlKey && !e.metaKey) {
+      typed += e.key.toLowerCase(); clearTimeout(typedT); typedT = setTimeout(() => typed = "", 700);
+      const k = items().findIndex(el => el.dataset.t.startsWith(typed)); if (k >= 0) mark(k);
+    }
+  }
+  const ok = el => el && el.tagName === "SELECT" && !el.multiple && !(el.size > 1);
+  document.addEventListener("mousedown", e => {
+    const sel = e.target.closest && e.target.closest("select");
+    if (ok(sel) && e.button === 0) { e.preventDefault(); sel.focus({preventScroll: true}); if (cur === sel) close(); else open(sel); return; }
+    if (pop && !pop.contains(e.target)) close(false);
+  }, true);
+  document.addEventListener("keydown", e => {
+    if (pop) { if (!e.target.closest || !e.target.closest(".pk-search")) keys(e); return; }
+    const sel = e.target;
+    if (ok(sel) && (e.key === " " || e.key === "Enter" || (e.altKey && e.key === "ArrowDown") || e.key === "F4")) { e.preventDefault(); open(sel); }
+  }, true);
+  addEventListener("resize", () => close(false));
+  document.addEventListener("scroll", e => { if (pop && !pop.contains(e.target)) close(false); }, true);
+  return {open, close};
+})();
 
 /* ---------- what changed ---------- */
 // a small, safe Markdown reader for mod descriptions and changelogs (no raw HTML ever reaches the page)
