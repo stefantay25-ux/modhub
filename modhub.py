@@ -53,10 +53,15 @@ from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-APP_VERSION = "4.7.95"
+APP_VERSION = "4.8"
 FROZEN = bool(getattr(sys, "frozen", False))  # running inside ModHub.exe
 # What's new in each version of ModHub, newest first. Shown after an update, before one, and in Settings.
 APP_CHANGES = [
+    {"version": "4.8", "notes": [
+        "Switching packs in the sidebar is smooth now: the highlight glides to the pack you pick, and quick clicks are never missed.",
+        "Give each pack its own picture. Edit a loadout to pick a colour, shuffle the pattern, or use a picture of your own.",
+        "Soft sound effects as you move around ModHub. Turn them up, down or off in Settings, under Appearance.",
+    ]},
     {"version": "4.7.1", "notes": [
         "Installs are named after your loadout, so you don't have to type the name twice. You can still type your own under More options.",
     ]},
@@ -2623,8 +2628,8 @@ def mrpack_job(job, lid, gv, loader):
 # =========================================================================== #
 # 4.3 beta: instance tools - why a mod is here, time machine; storage; popular mods
 # =========================================================================== #
-BETA_BUILD = True  # the beta channel's copy turns this on
-FEATURES = {"why", "tm", "storage", "popular", "sounds", "packmotion", "music", "covers"} if BETA_BUILD else set()
+BETA_BUILD = False  # the beta channel's copy turns this on
+FEATURES = ({"why", "tm", "storage", "popular"} if BETA_BUILD else set()) | {"sounds", "packmotion", "covers"}
 
 
 def _feature(name):
@@ -7615,6 +7620,9 @@ button,input,select{font:inherit;color:inherit}
 .sp .nm{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .sp .ct{font-size:11.5px;color:var(--faint);font-weight:650}
 .vol{display:flex;align-items:center;gap:10px;min-width:220px}
+.sound-row{display:flex;align-items:center;gap:18px;margin:14px 0 2px;padding:10px 0;border-top:1px solid var(--stone)}
+.sound-row .opt-l{font-weight:650;color:var(--text);min-width:110px}
+.sound-row .vol{flex:0 1 320px}
 .vol input[type=range]{flex:1;accent-color:var(--accent);height:4px;cursor:pointer}
 .vol span{font-size:12.5px;color:var(--muted);width:38px;text-align:right;font-variant-numeric:tabular-nums}
 .cvedit{margin-top:18px}
@@ -9133,6 +9141,7 @@ section.enter > :nth-child(n+6){animation-delay:.2s}
           <div class="card-h"><span class="card-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="13.5" cy="6.5" r="1.5"/><circle cx="17.5" cy="10.5" r="1.5"/><circle cx="8.5" cy="7.5" r="1.5"/><circle cx="6.5" cy="12.5" r="1.5"/><path d="M12 2a10 10 0 1 0 0 20c1 0 1.7-.8 1.7-1.7 0-.4-.2-.8-.4-1.1-.3-.3-.4-.7-.4-1.1 0-.9.8-1.7 1.7-1.7H16a6 6 0 0 0 6-6C22 6 17.5 2 12 2z"/></svg></span><div><h3>Appearance</h3><p>Pick a theme. Open More options to fine-tune it.</p></div></div>
           <div class="theme-grid" id="themeGrid" role="radiogroup" aria-label="Themes"></div>
           <p class="secret-count hidden" id="secretCount"></p>
+          <div class="sound-row hidden" id="soundOpt"><span class="opt-l">Sound effects</span><div class="vol"><input type="range" id="sfxVol" min="0" max="100" step="5" aria-label="Sound effects volume"><span id="sfxVolV"></span></div></div>
           <details class="ap-more" id="apMore">
             <summary>More options <span>Light or dark, colour, background, corners, size and animations</span></summary>
             <div class="ap-opts">
@@ -9150,8 +9159,6 @@ section.enter > :nth-child(n+6){animation-delay:.2s}
                 <div class="opt"><span class="opt-l">Sidebar</span><div class="seg optseg" data-opt="side" role="radiogroup" aria-label="Sidebar"><button data-v="glass" role="radio">See-through</button><button data-v="solid" role="radio">Solid</button></div></div>
                 <div class="opt"><span class="opt-l">Size</span><div class="seg optseg" data-opt="size" role="radiogroup" aria-label="Size"><button data-v="90" role="radio" title="Small">S</button><button data-v="100" role="radio" title="Normal">M</button><button data-v="110" role="radio" title="Large">L</button><button data-v="120" role="radio" title="Larger">XL</button></div></div>
                 <div class="opt"><span class="opt-l">Animations</span><div class="seg optseg" data-opt="motion" role="radiogroup" aria-label="Animations"><button data-v="fluid" role="radio" title="Smooth, modern animations">Fluid</button><button data-v="full" role="radio" title="The original animations">Classic</button><button data-v="less" role="radio">Fewer</button><button data-v="off" role="radio">Off</button></div></div>
-                <div class="opt hidden" id="soundOpt"><span class="opt-l">Sounds <span class="beta-tag">Beta</span></span><div class="vol"><input type="range" id="sfxVol" min="0" max="100" step="5" aria-label="Sound effects volume"><span id="sfxVolV"></span></div></div>
-                <div class="opt hidden" id="musicOpt"><span class="opt-l">Music <span class="beta-tag">Beta</span></span><div class="vol"><input type="range" id="musVol" min="0" max="100" step="5" aria-label="Music volume"><span id="musVolV"></span></div></div>
                 <div class="opt reset"><button class="btn quiet sm" id="themeReset">Reset to default</button></div>
               </div>
             </div>
@@ -10437,7 +10444,7 @@ function openLoadout(id) {
     <p class="lede">${lo.count} ${lo.count === 1 ? "item" : "items"} in it.</p>
     <div style="margin-top:16px"><label class="field-label" for="loName">Name</label><input id="loName" value="${esc(lo.name)}" maxlength="40"></div>
     ${feat("covers") ? `<div class="cvedit">
-      <span class="field-label">Picture <span class="beta-tag">Beta</span></span>
+      <span class="field-label">Picture</span>
       <div class="cvrow"><img id="cvPrev" class="${lo.custom ? "own" : ""}" src="${coverSrc(lo)}" alt="">
         <div class="cvtools">
           <div class="cvsw">${COVER_SWATCH.map((c, i) => `<button class="sw ${lo.mat === i && !lo.custom ? "on" : ""}" data-mat="${i}" style="--c:${c}" title="${COVER_NAMES[i]}" aria-label="${COVER_NAMES[i]}"></button>`).join("")}</div>
@@ -10558,7 +10565,7 @@ function renderInstances() {
         ${r.export ? `<button class="btn" data-iup="${esc(r.id)}">Build a fresh pack</button>` : `<button class="btn go" data-iup="${esc(r.id)}">Update</button>`}
         ${r.export ? "" : `<button class="btn" data-icheck="${esc(r.id)}">Check for problems</button>`}
         ${(r.last_changes || []).length ? `<button class="btn quiet" data-ichg="${esc(r.id)}">What changed</button>` : ""}
-        ${r.export || (S.features || []).length < 2 ? "" : `<button class="btn quiet" data-itools="${esc(r.id)}">Tools <span class="beta-tag">Beta</span></button>`}
+        ${r.export || !["why", "tm"].some(f => (S.features || []).includes(f)) ? "" : `<button class="btn quiet" data-itools="${esc(r.id)}">Tools <span class="beta-tag">Beta</span></button>`}
         ${r.open ? `<button class="btn quiet" data-iopen="${esc(r.open)}">Show folder</button>` : ""}
         <button class="btn quiet" data-irm="${esc(r.id)}">Remove from list</button>
       </div>
@@ -12044,7 +12051,7 @@ function renderAll() { renderHome(); renderDev(); renderTheme(); renderCrashes()
   placePill(false);
 })();
 
-/* ---------- sounds (beta): small clicks and ticks, made on the fly, no sound files ---------- */
+/* ---------- sounds: small clicks and ticks, made on the fly, no sound files ---------- */
 var SFX = (() => {
   let ctx = null, last = 0, lastEl = null, scrolled = 0;
   ["wheel", "scroll"].forEach(ev => addEventListener(ev, () => { scrolled = performance.now(); }, {passive: true, capture: true}));
@@ -12112,85 +12119,14 @@ var SFX = (() => {
   return {play, level, ac, set(v) { try { localStorage.setItem("mh-sfx-vol", v); } catch (e) {} if (v > 0) { ac(); clearTimeout(this._t); this._t = setTimeout(() => sounds.pick(), 60); } }};
 })();
 
-/* ---------- lobby music (beta): soft, sparse piano notes over a quiet pad, made live ---------- */
-var MUSIC = (() => {
-  let c = null, master = null, verb = null, timer = 0, chordAt = 0, playing = false, step = 0;
-  const level = () => { try { const v = localStorage.getItem("mh-music-vol"); return v === null ? .35 : Math.max(0, Math.min(1, +v)); } catch (e) { return .35; } };
-  const allowed = () => S && (S.features || []).includes("music");
-  // a slow, gentle progression: Cmaj9, Am7, Fmaj7, G6 (as MIDI notes)
-  const CHORDS = [[48, 55, 60, 64, 67, 71, 74], [45, 52, 57, 60, 64, 67, 72], [41, 48, 53, 57, 60, 64, 69], [43, 50, 55, 59, 62, 64, 71]];
-  const hz = m => 440 * Math.pow(2, (m - 69) / 12);
-  function setup() {
-    if (c) return true;
-    c = SFX.ac(); if (!c) return false;
-    master = c.createGain(); master.gain.value = 0;
-    const lp = c.createBiquadFilter(); lp.type = "lowpass"; lp.frequency.value = 2600;
-    verb = c.createConvolver();
-    const len = c.sampleRate * 3.2, buf = c.createBuffer(2, len, c.sampleRate);
-    for (let ch = 0; ch < 2; ch++) { const d = buf.getChannelData(ch); for (let i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / len, 2.6); }
-    verb.buffer = buf;
-    const wet = c.createGain(); wet.gain.value = .55;
-    lp.connect(master); lp.connect(verb); verb.connect(wet); wet.connect(master); master.connect(c.destination);
-    master._in = lp;
-    return true;
-  }
-  function note(m, when, vel, len = 3.6) {  // a soft piano-like note: a few sine partials that fade
-    [[1, 1], [2, .28], [3, .09]].forEach(([mul, g]) => {
-      const o = c.createOscillator(), e = c.createGain();
-      o.type = "sine"; o.frequency.value = hz(m) * mul * (1 + (Math.random() - .5) * .002);
-      e.gain.setValueAtTime(0, when); e.gain.linearRampToValueAtTime(vel * g, when + .015);
-      e.gain.exponentialRampToValueAtTime(.0001, when + len / mul);
-      o.connect(e).connect(master._in); o.start(when); o.stop(when + len / mul + .1);
-    });
-  }
-  function pad(ch, when) {  // a very quiet bed under each chord
-    [ch[0], ch[2]].forEach(m => {
-      const o = c.createOscillator(), e = c.createGain();
-      o.type = "triangle"; o.frequency.value = hz(m);
-      e.gain.setValueAtTime(0, when); e.gain.linearRampToValueAtTime(.018, when + 3); e.gain.linearRampToValueAtTime(0, when + 15);
-      o.connect(e).connect(master._in); o.start(when); o.stop(when + 15.2);
-    });
-  }
-  function tick() {
-    if (!playing) return;
-    const now = c.currentTime, ch = CHORDS[Math.floor(step / 4) % CHORDS.length];
-    if (now >= chordAt) { pad(ch, now + .05); chordAt = now + 14; }
-    const r = Math.random();
-    if (r < .78) {  // mostly single notes from the chord, sometimes two, sometimes a rest
-      const pick = ch.slice(2)[Math.floor(Math.random() * (ch.length - 2))];
-      note(pick, now + .05, .05 + Math.random() * .03);
-      if (r < .2) note(ch[1 + Math.floor(Math.random() * 2)] + 12, now + .05 + .18 + Math.random() * .2, .03);
-    }
-    if (Math.random() < .3) step++;
-    timer = setTimeout(tick, 1400 + Math.random() * 2300);
-  }
-  function fade(to, secs) { if (!c) return; const g = master.gain, t = c.currentTime; g.cancelScheduledValues(t); g.setValueAtTime(g.value, t); g.linearRampToValueAtTime(to, t + secs); }
-  function start() {
-    if (playing || !allowed() || level() <= 0 || document.hidden) return;
-    if (!setup() || c.state !== "running") return;
-    playing = true; chordAt = 0; fade(level() * .9, 4); tick();
-  }
-  function stop(secs = 1.5) { if (!playing) return; playing = false; clearTimeout(timer); fade(0, secs); }
-  ["pointerdown", "keydown"].forEach(ev => document.addEventListener(ev, () => setTimeout(start, 50), {capture: true}));
-  document.addEventListener("visibilitychange", () => document.hidden ? stop(.8) : setTimeout(start, 300));
-  return {
-    level, start, stop,
-    set(v) {
-      try { localStorage.setItem("mh-music-vol", v); } catch (e) {}
-      if (v <= 0) stop(.6); else if (!playing) start(); else fade(v * .9, .4);
-    },
-  };
-})();
+
 function renderSoundOpt() {
-  const has = (S.features || []).includes("sounds"), mus = (S.features || []).includes("music");
-  $("#soundOpt").classList.toggle("hidden", !has);
-  $("#musicOpt").classList.toggle("hidden", !mus);
-  const sv = Math.round(SFX.level() * 100), mv = Math.round(MUSIC.level() * 100);
+  $("#soundOpt").classList.toggle("hidden", !(S.features || []).includes("sounds"));
+  const sv = Math.round(SFX.level() * 100);
   $("#sfxVol").value = sv; $("#sfxVolV").textContent = sv ? sv + "%" : "Off";
-  $("#musVol").value = mv; $("#musVolV").textContent = mv ? mv + "%" : "Off";
 }
 $("#sfxVol").oninput = e => { const v = +e.target.value / 100; SFX.set(v); $("#sfxVolV").textContent = v ? Math.round(v * 100) + "%" : "Off"; };
-$("#musVol").oninput = e => { const v = +e.target.value / 100; MUSIC.set(v); $("#musVolV").textContent = v ? Math.round(v * 100) + "%" : "Off"; };
+
 
 /* ---------- easter eggs ---------- */
 function fxLayer(cls, html, ms) {
