@@ -53,7 +53,7 @@ from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-APP_VERSION = "4.7.93"
+APP_VERSION = "4.7.94"
 FROZEN = bool(getattr(sys, "frozen", False))  # running inside ModHub.exe
 # What's new in each version of ModHub, newest first. Shown after an update, before one, and in Settings.
 APP_CHANGES = [
@@ -2624,7 +2624,7 @@ def mrpack_job(job, lid, gv, loader):
 # 4.3 beta: instance tools - why a mod is here, time machine; storage; popular mods
 # =========================================================================== #
 BETA_BUILD = True  # the beta channel's copy turns this on
-FEATURES = {"why", "tm", "storage", "popular", "sounds", "packmotion"} if BETA_BUILD else set()
+FEATURES = {"why", "tm", "storage", "popular", "sounds", "packmotion", "music", "covers"} if BETA_BUILD else set()
 
 
 def _feature(name):
@@ -4703,7 +4703,8 @@ def apply_caught_up_job(job, key, version):
 
 
 def loadouts_view(cfg):
-    return [{"id": k, "name": v["name"], "count": len(v["favorites"])} for k, v in cfg["loadouts"].items()]
+    return [{"id": k, "name": v["name"], "count": len(v["favorites"]), "cv": _cover_version(v),
+             "mat": (v.get("cover") or {}).get("mat"), "custom": bool((v.get("cover") or {}).get("custom"))} for k, v in cfg["loadouts"].items()]
 
 
 def import_job(job, folder):
@@ -5860,6 +5861,9 @@ def api(path, body):
             if f["source"] == "local" and re.fullmatch(r"[\w-]+", str(f["id"])) and str(f["id"]) not in still_used:
                 shutil.rmtree(LOCAL_DIR / str(f["id"]), ignore_errors=True)
         return {"favorites": CFG["favorites"]}
+    if path == "/api/loadouts/cover":
+        _feature("covers")
+        return set_loadout_cover(str(body.get("id")), str(body.get("action")), body.get("mat"), body.get("data"))
     if path == "/api/loadouts/switch":
         with CFG_LOCK:
             if body.get("id") not in CFG["loadouts"]:
@@ -5903,6 +5907,10 @@ def api(path, body):
             if len(CFG["loadouts"]) == 1:
                 raise UserError("You need at least one loadout.")
             gone = CFG["loadouts"].pop(lid)
+            try:
+                (COVERS_DIR / f"{lid}.png").unlink()
+            except OSError:
+                pass
             if CFG["active_loadout"] == lid:
                 CFG["active_loadout"] = next(iter(CFG["loadouts"]))
                 CFG["favorites"] = CFG["loadouts"][CFG["active_loadout"]]["favorites"]
@@ -6414,7 +6422,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(200, icon_png(192), "image/png")
         m = re.fullmatch(r"/cover/([A-Za-z0-9_-]{1,64})\.png", u.path)
         if m:
-            return self._send(200, cover_png(m.group(1)), "image/png")
+            return self._send(200, loadout_cover(m.group(1)), "image/png")
         if u.path == "/":
             if not self._token_ok(urllib.parse.parse_qs(u.query).get("t", [""])[0]):
                 # A ModHub window with an old key (say, one Edge restored). The browser marks navigations it starts
@@ -6772,11 +6780,11 @@ COVER_MATERIALS = [  # base, dark, light, ore
 _COVERS = {}
 
 
-def cover_png(seed, scale=4):
+def cover_png(seed, scale=4, material=None):
     """A 16x16 block texture, the same for the same loadout every time."""
     import struct
     import zlib
-    key = (seed, scale)
+    key = (seed, scale, material)
     if key in _COVERS:
         return _COVERS[key]
     h = hashlib.sha256(str(seed).encode()).digest()
@@ -6786,7 +6794,8 @@ def cover_png(seed, scale=4):
         nonlocal rnd
         rnd = (rnd * 6364136223846793005 + 1442695040888963407) & ((1 << 64) - 1)
         return (rnd >> 33) % n
-    base, dark, light, ore = COVER_MATERIALS[h[0] % len(COVER_MATERIALS)]
+    mat = material if isinstance(material, int) and 0 <= material < len(COVER_MATERIALS) else h[0] % len(COVER_MATERIALS)
+    base, dark, light, ore = COVER_MATERIALS[mat]
     size = 16
     px = []
     for _y in range(size):
@@ -6811,6 +6820,75 @@ def cover_png(seed, scale=4):
            + chunk(b"IDAT", zlib.compress(rows, 9)) + chunk(b"IEND", b""))
     _COVERS[key] = out
     return out
+
+
+COVERS_DIR = DATA_DIR / "covers"
+
+
+def loadout_cover(lid):
+    """The picture for a loadout: your own picture, or its block texture (maybe reshuffled or recoloured)."""
+    with CFG_LOCK:
+        lo = CFG.get("loadouts", {}).get(lid)
+        cv = dict((lo or {}).get("cover") or {})
+    if cv.get("custom"):
+        f = COVERS_DIR / f"{lid}.png"
+        try:
+            return f.read_bytes()
+        except OSError:
+            pass
+    return cover_png(cv.get("seed") or lid, 4, cv.get("mat"))
+
+
+def _cover_version(lo):
+    cv = lo.get("cover") or {}
+    return hashlib.sha1(json.dumps(cv, sort_keys=True).encode()).hexdigest()[:8] if cv else "0"
+
+
+def set_loadout_cover(lid, action, mat=None, data=None):
+    import base64
+    with CFG_LOCK:
+        lo = CFG["loadouts"].get(lid)
+        if not lo:
+            raise UserError("That loadout doesn't exist.")
+        cv = dict(lo.get("cover") or {})
+    if action == "shuffle":
+        cv = {"seed": secrets.token_hex(4), "mat": cv.get("mat")}
+    elif action == "material":
+        if not isinstance(mat, int) or not 0 <= mat < len(COVER_MATERIALS):
+            raise UserError("Pick one of the colours.")
+        cv = {"seed": cv.get("seed"), "mat": mat}
+    elif action == "image":
+        try:
+            raw = base64.b64decode(str(data or ""), validate=True)
+        except Exception:
+            raise UserError("Couldn't read that picture.")
+        if len(raw) > 400_000 or raw[:8] != b"\x89PNG\r\n\x1a\n" or raw[12:16] != b"IHDR":
+            raise UserError("That picture is too big or isn't a PNG.")
+        w, h = int.from_bytes(raw[16:20], "big"), int.from_bytes(raw[20:24], "big")
+        if not (8 <= w <= 512 and 8 <= h <= 512):
+            raise UserError("Use a picture between 8 and 512 pixels across.")
+        COVERS_DIR.mkdir(parents=True, exist_ok=True)
+        tmp = COVERS_DIR / f"{lid}.png.tmp"
+        tmp.write_bytes(raw)
+        os.replace(tmp, COVERS_DIR / f"{lid}.png")
+        cv = {"custom": True, "v": secrets.token_hex(3)}
+    elif action == "reset":
+        cv = {}
+        try:
+            (COVERS_DIR / f"{lid}.png").unlink()
+        except OSError:
+            pass
+    else:
+        raise UserError("Unknown picture change.")
+    cv = {k: v for k, v in cv.items() if v is not None}
+    with CFG_LOCK:
+        if lid in CFG["loadouts"]:
+            if cv:
+                CFG["loadouts"][lid]["cover"] = cv
+            else:
+                CFG["loadouts"][lid].pop("cover", None)
+            save_config(CFG)
+    return state()
 
 
 def icon_png(n):
@@ -7532,6 +7610,21 @@ button,input,select{font:inherit;color:inherit}
 .sp{transition:background .15s,color .15s,transform .12s}
 .sp .nm{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .sp .ct{font-size:11.5px;color:var(--faint);font-weight:650}
+.vol{display:flex;align-items:center;gap:10px;min-width:220px}
+.vol input[type=range]{flex:1;accent-color:var(--accent);height:4px;cursor:pointer}
+.vol span{font-size:12.5px;color:var(--muted);width:38px;text-align:right;font-variant-numeric:tabular-nums}
+.cvedit{margin-top:18px}
+#cvPrev.own,.sp img.own,.lochip .cv.own{image-rendering:auto}
+.cvrow{display:flex;gap:16px;align-items:center}
+#cvPrev{width:76px;height:76px;border-radius:16px;image-rendering:pixelated;box-shadow:inset 0 0 0 1px rgb(0 0 0 / .25),0 10px 24px -14px rgb(0 0 0 / .8);flex:none;object-fit:cover}
+#cvPrev.pop{animation:cvPop .45s cubic-bezier(.3,1.5,.5,1)}
+@keyframes cvPop{40%{transform:scale(1.08) rotate(-4deg)}}
+.cvtools{display:grid;gap:10px;min-width:0}
+.cvsw{display:flex;gap:6px;flex-wrap:wrap}
+.cvsw .sw{width:22px;height:22px;border-radius:7px;border:0;background:var(--c);cursor:pointer;box-shadow:inset 0 0 0 1px rgb(0 0 0 / .25);transition:transform .2s cubic-bezier(.3,1.5,.5,1)}
+.cvsw .sw:hover{transform:scale(1.12)}
+.cvsw .sw.on{box-shadow:0 0 0 2px var(--panel),0 0 0 4px var(--text)}
+.cvbtns{display:flex;gap:6px;flex-wrap:wrap}
 .lochip .cv{width:20px;height:20px;border-radius:6px;image-rendering:pixelated;margin-left:-6px;flex:none}
 /* one setup suggestion at a time, so the Library isn't a wall of banners */
 #nativeBanner:not(.hidden) ~ #shortcutBanner,#nativeBanner:not(.hidden) ~ #linksBanner,#shortcutBanner:not(.hidden) ~ #linksBanner{display:none}
@@ -9053,7 +9146,8 @@ section.enter > :nth-child(n+6){animation-delay:.2s}
                 <div class="opt"><span class="opt-l">Sidebar</span><div class="seg optseg" data-opt="side" role="radiogroup" aria-label="Sidebar"><button data-v="glass" role="radio">See-through</button><button data-v="solid" role="radio">Solid</button></div></div>
                 <div class="opt"><span class="opt-l">Size</span><div class="seg optseg" data-opt="size" role="radiogroup" aria-label="Size"><button data-v="90" role="radio" title="Small">S</button><button data-v="100" role="radio" title="Normal">M</button><button data-v="110" role="radio" title="Large">L</button><button data-v="120" role="radio" title="Larger">XL</button></div></div>
                 <div class="opt"><span class="opt-l">Animations</span><div class="seg optseg" data-opt="motion" role="radiogroup" aria-label="Animations"><button data-v="fluid" role="radio" title="Smooth, modern animations">Fluid</button><button data-v="full" role="radio" title="The original animations">Classic</button><button data-v="less" role="radio">Fewer</button><button data-v="off" role="radio">Off</button></div></div>
-                <div class="opt hidden" id="soundOpt"><span class="opt-l">Sounds <span class="beta-tag">Beta</span></span><div class="seg" id="soundSeg" role="radiogroup" aria-label="Sounds"><button data-snd="on" role="radio">On</button><button data-snd="quiet" role="radio">Quiet</button><button data-snd="off" role="radio">Off</button></div></div>
+                <div class="opt hidden" id="soundOpt"><span class="opt-l">Sounds <span class="beta-tag">Beta</span></span><div class="vol"><input type="range" id="sfxVol" min="0" max="100" step="5" aria-label="Sound effects volume"><span id="sfxVolV"></span></div></div>
+                <div class="opt hidden" id="musicOpt"><span class="opt-l">Music <span class="beta-tag">Beta</span></span><div class="vol"><input type="range" id="musVol" min="0" max="100" step="5" aria-label="Music volume"><span id="musVolV"></span></div></div>
                 <div class="opt reset"><button class="btn quiet sm" id="themeReset">Reset to default</button></div>
               </div>
             </div>
@@ -10199,16 +10293,31 @@ function burst(fromEl) {
 }
 
 /* ---------- loadouts ---------- */
+let loKey = "";
+const coverSrc = l => `/cover/${encodeURIComponent(l.id)}.png?v=${encodeURIComponent(l.cv || "0")}`;
 function renderLoadouts() {
   const los = S.loadouts || [];
+  const steady = feat("packmotion");
+  const key = los.map(l => [l.id, l.name, l.cv].join("\u0001")).join("\u0002");
+  if (steady && key === loKey && $("#loBar [data-lo]")) {
+    // nothing about the loadouts changed: update in place, so a click that lands right now still counts
+    los.forEach(l => {
+      const c = $(`#loBar [data-lo="${CSS.escape(l.id)}"]`); if (!c) return;
+      c.classList.toggle("on", l.id === S.active_loadout);
+      c.title = l.id === S.active_loadout ? "Your current loadout" : "Switch to " + l.name;
+      c.querySelector(".c").textContent = l.count;
+    });
+  } else {
+  loKey = key;
   $("#loBar").innerHTML = los.map(l => `
     <span class="lochip ${l.id === S.active_loadout ? "on" : ""}" data-lo="${esc(l.id)}" role="button" tabindex="0" title="${l.id === S.active_loadout ? "Your current loadout" : "Switch to " + esc(l.name)}">
-      <img class="cv" src="/cover/${encodeURIComponent(l.id)}.png" alt="">${esc(l.name)} <span class="c">${l.count}</span>
+      <img class="cv ${l.custom ? "own" : ""}" src="${coverSrc(l)}" alt="">${esc(l.name)} <span class="c">${l.count}</span>
       <button class="ed" data-loedit="${esc(l.id)}" aria-label="Rename or delete ${esc(l.name)}"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><path d="M4 20h4L19 9l-4-4L4 16v4z"/></svg></button>
     </span>`).join("") + `<span class="lochip add" id="loNew" role="button" tabindex="0">+ New loadout</span>`;
   $$("#loBar [data-lo]").forEach(c => c.onclick = e => { if (!e.target.closest("[data-loedit]")) switchLoadout(c.dataset.lo); });
   $$("#loBar [data-loedit]").forEach(b => b.onclick = e => { e.stopPropagation(); openLoadout(b.dataset.loedit); });
   $("#loNew").onclick = () => openLoadout(null);
+  }
   renderSidePacks();
   const sel = $("#loSel");
   if (sel) {
@@ -10219,12 +10328,16 @@ function renderLoadouts() {
 let spKey = "";
 function renderSidePacks() {
   const los = S.loadouts || [], list = $("#spList");
-  const key = los.map(l => l.id + "\u0001" + l.name).join("\u0002");
+  const key = los.map(l => [l.id, l.name, l.cv].join("\u0001")).join("\u0002");
   if (key !== spKey || !$("#spPill")) {  // only rebuild when the packs themselves change, so the highlight can glide
     spKey = key;
     list.innerHTML = `<div id="spPill"></div>` + los.map(l => `<button class="sp" data-sp="${esc(l.id)}">
-      <img src="/cover/${encodeURIComponent(l.id)}.png" alt=""><span class="nm">${esc(l.name)}</span><span class="ct"></span></button>`).join("");
-    $$("[data-sp]").forEach(b => b.onclick = () => pickPack(b.dataset.sp));
+      <img class="${l.custom ? "own" : ""}" src="${coverSrc(l)}" alt=""><span class="nm">${esc(l.name)}</span><span class="ct"></span></button>`).join("");
+    $$("[data-sp]").forEach(b => {
+      // beta: pick on press, like a native sidebar, so a quick click is never lost
+      b.onpointerdown = e => { if (feat("packmotion") && e.button === 0 && e.pointerType === "mouse") { b.dataset.pressed = "1"; pickPack(b.dataset.sp); } };
+      b.onclick = () => { if (b.dataset.pressed) { delete b.dataset.pressed; return; } pickPack(b.dataset.sp); };
+    });
     placePill(false);
   }
   los.forEach(l => {
@@ -10319,6 +10432,15 @@ function openLoadout(id) {
     <h2 id="loTitle">Edit loadout</h2>
     <p class="lede">${lo.count} ${lo.count === 1 ? "item" : "items"} in it.</p>
     <div style="margin-top:16px"><label class="field-label" for="loName">Name</label><input id="loName" value="${esc(lo.name)}" maxlength="40"></div>
+    ${feat("covers") ? `<div class="cvedit">
+      <span class="field-label">Picture <span class="beta-tag">Beta</span></span>
+      <div class="cvrow"><img id="cvPrev" class="${lo.custom ? "own" : ""}" src="${coverSrc(lo)}" alt="">
+        <div class="cvtools">
+          <div class="cvsw">${COVER_SWATCH.map((c, i) => `<button class="sw ${lo.mat === i && !lo.custom ? "on" : ""}" data-mat="${i}" style="--c:${c}" title="${COVER_NAMES[i]}" aria-label="${COVER_NAMES[i]}"></button>`).join("")}</div>
+          <div class="cvbtns"><button class="btn sm" id="cvShuffle">Shuffle</button><button class="btn sm" id="cvUpload">Use my own picture</button><button class="btn quiet sm" id="cvReset" ${lo.cv === "0" ? "disabled" : ""}>Reset</button></div>
+        </div></div>
+      <input type="file" id="cvFile" accept="image/png,image/jpeg,image/webp,image/gif" class="hidden">
+    </div>` : ""}
     <div class="foot" style="justify-content:space-between">
       <button class="btn quiet" id="loDel" ${S.loadouts.length < 2 ? "disabled title='You need at least one loadout'" : ""}>Delete loadout</button>
       <span class="actions"><button class="btn quiet" data-close>Cancel</button><button class="btn go" id="loSave">Save</button></span>
@@ -10343,11 +10465,50 @@ function openLoadout(id) {
   };
   $("#loSave").onclick = save;
   $("#loName").onkeydown = e => { if (e.key === "Enter") save(); };
+  if (lo && feat("covers")) wireCoverEditor(lo.id);
   const del = $("#loDel");
   if (del) del.onclick = async () => {
     if (!confirm(`Delete the loadout "${lo.name}"? Your instances stay where they are.`)) return;
     try { S = await api("/api/loadouts/delete", {id}); closeModals(); renderAll(); updateSteps(); toast(`Deleted ${lo.name}`); }
     catch (e) { toast(e.message); }
+  };
+}
+
+/* ---------- pack pictures (beta) ---------- */
+const COVER_SWATCH = ["#567d46", "#b0684a", "#7a5cac", "#509696", "#5c606c", "#c6b280", "#3854a0", "#94403c", "#d6b648", "#46766c"];
+const COVER_NAMES = ["Moss", "Copper", "Amethyst", "Prismarine", "Deepslate", "Birch", "Lapis", "Nether", "Gold", "Warped"];
+function wireCoverEditor(id) {
+  const apply = async (body, btn) => {
+    if (btn) btn.disabled = true;
+    try {
+      S = await api("/api/loadouts/cover", {id, ...body});
+      renderLoadouts();
+      const lo = S.loadouts.find(l => l.id === id);
+      const prev = $("#cvPrev");
+      prev.src = coverSrc(lo); prev.classList.toggle("own", !!lo.custom); prev.classList.remove("pop"); void prev.offsetWidth; prev.classList.add("pop");
+      $$(".cvsw .sw").forEach(b => b.classList.toggle("on", !lo.custom && lo.mat === +b.dataset.mat));
+      $("#cvReset").disabled = lo.cv === "0";
+    } catch (e) { toast(e.message); }
+    if (btn) btn.disabled = false;
+  };
+  $$(".cvsw .sw").forEach(b => b.onclick = () => apply({action: "material", mat: +b.dataset.mat}));
+  $("#cvShuffle").onclick = e => apply({action: "shuffle"}, e.currentTarget);
+  $("#cvReset").onclick = e => apply({action: "reset"}, e.currentTarget);
+  $("#cvUpload").onclick = () => $("#cvFile").click();
+  $("#cvFile").onchange = async () => {
+    const f = $("#cvFile").files[0]; if (!f) return;
+    if (f.size > 15e6) return toast("That picture is too big.");
+    try {
+      // square it, shrink it to 128 px and keep it as a PNG
+      const bmp = await createImageBitmap(f);
+      const side = Math.min(bmp.width, bmp.height), c = document.createElement("canvas");
+      c.width = c.height = 128;
+      const g = c.getContext("2d"); g.imageSmoothingQuality = "high";
+      g.drawImage(bmp, (bmp.width - side) / 2, (bmp.height - side) / 2, side, side, 0, 0, 128, 128);
+      const data = c.toDataURL("image/png").split(",")[1];
+      await apply({action: "image", data}, $("#cvUpload"));
+    } catch (e) { toast("Couldn't read that picture."); }
+    $("#cvFile").value = "";
   };
 }
 
@@ -11883,9 +12044,16 @@ function renderAll() { renderHome(); renderDev(); renderTheme(); renderCrashes()
 var SFX = (() => {
   let ctx = null, last = 0, lastEl = null, scrolled = 0;
   ["wheel", "scroll"].forEach(ev => addEventListener(ev, () => { scrolled = performance.now(); }, {passive: true, capture: true}));
-  const level = () => { try { return localStorage.getItem("mh-sound") || "on"; } catch (e) { return "on"; } };
-  const on = () => (S && (S.features || []).includes("sounds")) && level() !== "off";
-  const vol = () => level() === "quiet" ? .5 : 1;
+  const level = () => {
+    try {
+      const v = localStorage.getItem("mh-sfx-vol");
+      if (v !== null) return Math.max(0, Math.min(1, +v));
+      const old = localStorage.getItem("mh-sound");
+      return old === "off" ? 0 : old === "quiet" ? .5 : .7;
+    } catch (e) { return .7; }
+  };
+  const on = () => (S && (S.features || []).includes("sounds")) && level() > 0;
+  const vol = () => level() / .7;
   function ac() {
     if (!ctx) { try { ctx = new (window.AudioContext || window.webkitAudioContext)(); } catch (e) { return null; } }
     if (ctx.state === "suspended") ctx.resume().catch(() => {});
@@ -11937,14 +12105,88 @@ var SFX = (() => {
     else if (el.matches(".btn.go")) play("click");
     else play("click");
   }, true);
-  return {play, level, set(v) { try { localStorage.setItem("mh-sound", v); } catch (e) {} if (v !== "off") { ac(); setTimeout(() => sounds.pick(), 30); } }};
+  return {play, level, ac, set(v) { try { localStorage.setItem("mh-sfx-vol", v); } catch (e) {} if (v > 0) { ac(); clearTimeout(this._t); this._t = setTimeout(() => sounds.pick(), 60); } }};
+})();
+
+/* ---------- lobby music (beta): soft, sparse piano notes over a quiet pad, made live ---------- */
+var MUSIC = (() => {
+  let c = null, master = null, verb = null, timer = 0, chordAt = 0, playing = false, step = 0;
+  const level = () => { try { const v = localStorage.getItem("mh-music-vol"); return v === null ? .35 : Math.max(0, Math.min(1, +v)); } catch (e) { return .35; } };
+  const allowed = () => S && (S.features || []).includes("music");
+  // a slow, gentle progression: Cmaj9, Am7, Fmaj7, G6 (as MIDI notes)
+  const CHORDS = [[48, 55, 60, 64, 67, 71, 74], [45, 52, 57, 60, 64, 67, 72], [41, 48, 53, 57, 60, 64, 69], [43, 50, 55, 59, 62, 64, 71]];
+  const hz = m => 440 * Math.pow(2, (m - 69) / 12);
+  function setup() {
+    if (c) return true;
+    c = SFX.ac(); if (!c) return false;
+    master = c.createGain(); master.gain.value = 0;
+    const lp = c.createBiquadFilter(); lp.type = "lowpass"; lp.frequency.value = 2600;
+    verb = c.createConvolver();
+    const len = c.sampleRate * 3.2, buf = c.createBuffer(2, len, c.sampleRate);
+    for (let ch = 0; ch < 2; ch++) { const d = buf.getChannelData(ch); for (let i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / len, 2.6); }
+    verb.buffer = buf;
+    const wet = c.createGain(); wet.gain.value = .55;
+    lp.connect(master); lp.connect(verb); verb.connect(wet); wet.connect(master); master.connect(c.destination);
+    master._in = lp;
+    return true;
+  }
+  function note(m, when, vel, len = 3.6) {  // a soft piano-like note: a few sine partials that fade
+    [[1, 1], [2, .28], [3, .09]].forEach(([mul, g]) => {
+      const o = c.createOscillator(), e = c.createGain();
+      o.type = "sine"; o.frequency.value = hz(m) * mul * (1 + (Math.random() - .5) * .002);
+      e.gain.setValueAtTime(0, when); e.gain.linearRampToValueAtTime(vel * g, when + .015);
+      e.gain.exponentialRampToValueAtTime(.0001, when + len / mul);
+      o.connect(e).connect(master._in); o.start(when); o.stop(when + len / mul + .1);
+    });
+  }
+  function pad(ch, when) {  // a very quiet bed under each chord
+    [ch[0], ch[2]].forEach(m => {
+      const o = c.createOscillator(), e = c.createGain();
+      o.type = "triangle"; o.frequency.value = hz(m);
+      e.gain.setValueAtTime(0, when); e.gain.linearRampToValueAtTime(.018, when + 3); e.gain.linearRampToValueAtTime(0, when + 15);
+      o.connect(e).connect(master._in); o.start(when); o.stop(when + 15.2);
+    });
+  }
+  function tick() {
+    if (!playing) return;
+    const now = c.currentTime, ch = CHORDS[Math.floor(step / 4) % CHORDS.length];
+    if (now >= chordAt) { pad(ch, now + .05); chordAt = now + 14; }
+    const r = Math.random();
+    if (r < .78) {  // mostly single notes from the chord, sometimes two, sometimes a rest
+      const pick = ch.slice(2)[Math.floor(Math.random() * (ch.length - 2))];
+      note(pick, now + .05, .05 + Math.random() * .03);
+      if (r < .2) note(ch[1 + Math.floor(Math.random() * 2)] + 12, now + .05 + .18 + Math.random() * .2, .03);
+    }
+    if (Math.random() < .3) step++;
+    timer = setTimeout(tick, 1400 + Math.random() * 2300);
+  }
+  function fade(to, secs) { if (!c) return; const g = master.gain, t = c.currentTime; g.cancelScheduledValues(t); g.setValueAtTime(g.value, t); g.linearRampToValueAtTime(to, t + secs); }
+  function start() {
+    if (playing || !allowed() || level() <= 0 || document.hidden) return;
+    if (!setup() || c.state !== "running") return;
+    playing = true; chordAt = 0; fade(level() * .9, 4); tick();
+  }
+  function stop(secs = 1.5) { if (!playing) return; playing = false; clearTimeout(timer); fade(0, secs); }
+  ["pointerdown", "keydown"].forEach(ev => document.addEventListener(ev, () => setTimeout(start, 50), {capture: true}));
+  document.addEventListener("visibilitychange", () => document.hidden ? stop(.8) : setTimeout(start, 300));
+  return {
+    level, start, stop,
+    set(v) {
+      try { localStorage.setItem("mh-music-vol", v); } catch (e) {}
+      if (v <= 0) stop(.6); else if (!playing) start(); else fade(v * .9, .4);
+    },
+  };
 })();
 function renderSoundOpt() {
-  const has = (S.features || []).includes("sounds");
+  const has = (S.features || []).includes("sounds"), mus = (S.features || []).includes("music");
   $("#soundOpt").classList.toggle("hidden", !has);
-  $$("#soundSeg [data-snd]").forEach(b => { const on = b.dataset.snd === SFX.level(); b.classList.toggle("on", on); b.setAttribute("aria-checked", on); });
+  $("#musicOpt").classList.toggle("hidden", !mus);
+  const sv = Math.round(SFX.level() * 100), mv = Math.round(MUSIC.level() * 100);
+  $("#sfxVol").value = sv; $("#sfxVolV").textContent = sv ? sv + "%" : "Off";
+  $("#musVol").value = mv; $("#musVolV").textContent = mv ? mv + "%" : "Off";
 }
-$$("#soundSeg [data-snd]").forEach(b => b.onclick = () => { SFX.set(b.dataset.snd); renderSoundOpt(); });
+$("#sfxVol").oninput = e => { const v = +e.target.value / 100; SFX.set(v); $("#sfxVolV").textContent = v ? Math.round(v * 100) + "%" : "Off"; };
+$("#musVol").oninput = e => { const v = +e.target.value / 100; MUSIC.set(v); $("#musVolV").textContent = v ? Math.round(v * 100) + "%" : "Off"; };
 
 /* ---------- easter eggs ---------- */
 function fxLayer(cls, html, ms) {
