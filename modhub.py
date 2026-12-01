@@ -53,7 +53,7 @@ from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-APP_VERSION = "4.8.94"
+APP_VERSION = "4.8.95"
 FROZEN = bool(getattr(sys, "frozen", False))  # running inside ModHub.exe
 # What's new in each version of ModHub, newest first. Shown after an update, before one, and in Settings.
 APP_CHANGES = [
@@ -8843,6 +8843,11 @@ details.notes pre{white-space:pre-wrap;font:13px/1.55 var(--body);background:var
 .facts dt{color:var(--faint)} .facts dd{margin:0;min-width:0;overflow-wrap:anywhere}
 .reqs{display:grid;gap:8px;margin:16px 0;padding:14px 16px;background:var(--deep);border-radius:10px;font-size:14px}
 .port-step{margin:16px 0 10px}
+.ai-intro{margin:0 0 18px}
+.ai-intro .ai-top{display:flex;gap:14px;align-items:flex-start;margin-bottom:12px}
+.ai-intro h3{margin:2px 0 4px}
+.ai-intro .help{margin:0}
+#aiKey details.howto{display:block;width:100%}
 .ckey-in{display:flex;gap:8px}
 .ckey-in input{flex:1;font-family:ui-monospace,Consolas,monospace;font-size:13px}
 .ckey-on{display:flex;align-items:center;gap:10px;padding:10px 14px;background:var(--deep);border-radius:10px;font-size:14px;flex-wrap:wrap}
@@ -11079,6 +11084,19 @@ async function loadPorts() {
   const t = portsData.tools;
   const missing = feat("aiport") ? [] : [!t.claude && `<a href="https://claude.com/claude-code" target="_blank" rel="noopener">Claude Code</a>`, !t.git && `<a href="https://git-scm.com/downloads" target="_blank" rel="noopener">Git</a>`].filter(Boolean);
   $("#toolsWarn").innerHTML = missing.length ? `<div class="banner warn" style="margin:0 0 18px"><div class="grow"><b>Porting needs ${missing.length > 1 ? "two programs" : "one program"}</b><p>Install ${missing.join(" and ")}, then restart ModHub.</p></div></div>` : "";
+  if (feat("aiport")) {  // beta: Claude is built in, so set it up right here
+    const st = portsData.claude || {};
+    if (!$("#aiIntro")) $("#toolsWarn").insertAdjacentHTML("afterend", `<section class="card ai-intro" id="aiIntro"></section>`);
+    const intro = $("#aiIntro");
+    if (!intro.dataset.k || intro.dataset.k !== String(st.has_key || st.proxy)) {
+      intro.dataset.k = String(st.has_key || st.proxy);
+      intro.innerHTML = `<div class="ai-top"><div class="card-ico"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M5.6 18.4l2.1-2.1M16.3 7.7l2.1-2.1"/></svg></div>
+        <div><h3>Claude is built into ModHub <span class="beta-tag">Beta</span></h3>
+        <p class="help">${st.has_key || st.proxy ? "You're set up. On the Install page, choose <b>Port with Claude</b> next to any mod that isn't out for your version yet, and follow along here." : "No Claude Code, Git or Java to install. Add your Claude API key once, then choose <b>Port with Claude</b> next to any mod that isn't out for your version yet."}</p></div></div>
+        <div id="aiKey"></div>`;
+      $("#aiKey").appendChild(claudeKeyBox(st, ns => { portsData.claude = ns; intro.dataset.k = ""; loadPorts(); }));
+    }
+  } else if ($("#aiIntro")) $("#aiIntro").remove();
   if (!portsData.ports.length) {
     $("#ports").innerHTML = `<div class="empty">${emptyArt("anvil")}<h3>No ports yet</h3><p>When a mod isn't out for your version, choose <b>Port with Claude</b> in the Install results.</p></div>`;
     return;
