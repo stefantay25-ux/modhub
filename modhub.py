@@ -53,7 +53,7 @@ from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-APP_VERSION = "4.7.94"
+APP_VERSION = "4.7.95"
 FROZEN = bool(getattr(sys, "frozen", False))  # running inside ModHub.exe
 # What's new in each version of ModHub, newest first. Shown after an update, before one, and in Settings.
 APP_CHANGES = [
@@ -7592,6 +7592,10 @@ button,input,select{font:inherit;color:inherit}
 .sp.on{color:var(--text)}
 :root:not(.fx-packs) .sp.on{background:var(--stone-2);box-shadow:inset 0 0 0 1px var(--edge)}
 :root:not(.fx-packs) #spPill{display:none}
+/* beta: the sliding highlight (and its red line) sits under the buttons, so hovering must never paint over it */
+:root.fx-packs .sp:hover{background:rgb(var(--hi) / .045)}
+:root.fx-packs .sp.on,:root.fx-packs .sp.on:hover{background:transparent;box-shadow:none}
+:root.fx-packs .sp-list{overflow-x:hidden;padding:2px 0 6px}
 .sp-list{position:relative}
 .sp{position:relative;z-index:1}
 #spPill{position:absolute;left:0;right:0;top:0;border-radius:10px;background:var(--stone-2);box-shadow:inset 0 0 0 1px var(--edge),0 6px 16px -10px rgb(0 0 0 / .6);
