@@ -53,7 +53,7 @@ from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-APP_VERSION = "4.9.5"
+APP_VERSION = "4.9.6"
 FROZEN = bool(getattr(sys, "frozen", False))  # running inside ModHub.exe
 # What's new in each version of ModHub, newest first. Shown after an update, before one, and in Settings.
 APP_CHANGES = [
@@ -6184,7 +6184,7 @@ def port_remove(pid):
 # =========================================================================== #
 # Updating ModHub itself
 # =========================================================================== #
-_VERSION_RE = re.compile(r'^APP_VERSION\s*=\s*"([0-9][0-9.]*)"', re.M)
+_VERSION_RE = re.compile(r'^APP_VERSION\s*=\s*"([0-9][0-9.]*(?:-beta\.[0-9]+)?)"', re.M)  # betas: 4.9.7-beta.1
 UPDATE_CACHE = {"at": 0, "found": None}
 
 
@@ -6354,6 +6354,11 @@ def find_update(force=False):
     """Look for a newer modhub.py you downloaded, e.g. 'modhub (3).py' in Downloads."""
     if not force and time.time() - UPDATE_CACHE["at"] < 20:
         return UPDATE_CACHE["found"]
+    lb = leave_beta_update()
+    if lb:  # beta switched off: the public version replaces this one
+        found = {"version": lb[0], "path": str(lb[1]), "where": "online", "changes": [], "leave_beta": True}
+        UPDATE_CACHE.update(at=time.time(), found=found)
+        return found
     me = Path(__file__).resolve()
     best = None
     for d in update_search_dirs():
@@ -6415,6 +6420,24 @@ def update_source_url(src):
 UPDATE_FETCHING = threading.Lock()
 
 
+LEAVE_BETA_FILE = UPDATES_DIR / "leave-beta.py"
+
+
+def leaving_beta():
+    """A beta copy whose beta channel was switched off: it should go back to the public version."""
+    return BETA_BUILD and not dev_on("beta") and not PIN_FILE.exists()
+
+
+def leave_beta_update():
+    """The public version downloaded to replace this beta, if there is one."""
+    if not leaving_beta():
+        return None
+    got = read_update_file(LEAVE_BETA_FILE)
+    if got and got[0] != APP_VERSION:
+        return got[0], LEAVE_BETA_FILE
+    return None
+
+
 def check_online_update(quick=False, full=False):
     """Download a newer ModHub from your update source, if there is one. It's installed on the next start.
     quick: answer as soon as the version is known, and download a newer one in the background."""
@@ -6437,7 +6460,16 @@ def check_online_update(quick=False, full=False):
             with urllib.request.urlopen(req, timeout=15) as r:
                 head = r.read(65536).decode("utf-8", "replace")
             hm = _VERSION_RE.search(head)
-            if hm and "ModHub" in head[:400] and version_tuple(hm.group(1)) <= version_tuple(APP_VERSION):
+            leaving = leaving_beta()
+            have_leave = leave_beta_update()
+            if leaving and hm and have_leave and have_leave[0] == hm.group(1):  # already downloaded it
+                result.update(status="downloaded", version=hm.group(1))
+                with CFG_LOCK:
+                    CFG["update_last_check"] = result
+                    save_config(CFG)
+                return result
+            if hm and "ModHub" in head[:400] and not (leaving and hm.group(1) != APP_VERSION) \
+                    and version_tuple(hm.group(1)) <= version_tuple(APP_VERSION):
                 result.update(status="up_to_date", version=hm.group(1))
                 with CFG_LOCK:
                     CFG["update_last_check"] = result
@@ -6479,7 +6511,13 @@ def check_online_update(quick=False, full=False):
         if not got:
             tmp.unlink()
             raise UserError("the file there isn't a working copy of ModHub")
-        if version_tuple(got[0]) > version_tuple(APP_VERSION):
+        if leaving_beta() and got[0] != APP_VERSION:
+            os.replace(tmp, LEAVE_BETA_FILE)  # the public version, to switch back to on the next start
+            for old in UPDATES_DIR.glob("modhub-*.py"):  # betas downloaded earlier aren't wanted any more
+                old.unlink(missing_ok=True)
+            result.update(status="downloaded", version=got[0])
+            print(f"Downloaded ModHub {got[0]} to leave the beta")
+        elif version_tuple(got[0]) > version_tuple(APP_VERSION):
             dest = UPDATES_DIR / f"modhub-{got[0]}.py"
             os.replace(tmp, dest)
             _precompile_for_app(dest, got[1])
@@ -6530,11 +6568,12 @@ def apply_staged_update_on_start():
         return False
     with CFG_LOCK:
         auto = CFG.get("update_auto", True)
-    st = staged_update()
+    lb = leave_beta_update()
+    st = lb or staged_update()
     if not auto or not st:
         return False
     try:
-        new_version = apply_update(str(st[1]))
+        new_version = apply_update(str(st[1]), allow_older=bool(lb))
     except Exception:
         traceback.print_exc()
         return False
@@ -7265,7 +7304,8 @@ def api(path, body):
     if path == "/api/update/status":  # no network: what the last check found
         return {"update": find_update(force=True), "version": APP_VERSION, "update_last_check": CFG.get("update_last_check")}
     if path == "/api/update/apply":
-        new_version = apply_update(body.get("path") or "")
+        lb = leave_beta_update()
+        new_version = apply_update(body.get("path") or "", allow_older=bool(lb and str(lb[1]) == body.get("path")))
         restart_app()
         return {"version": new_version}
     if path == "/api/update/undo":
@@ -13948,7 +13988,7 @@ function tileBg(t, hex) {
 }
 function tileHtml(id, name, sub, t, hex, on, extra = "", tag = "button") {
   const dark = t.mode !== "light";
-  return `<${tag} class="ttile ${on ? "on" : ""} ${dark ? "dk" : "lt"}" data-preset="${id}" role="radio" aria-checked="${on}" title="${esc(sub)}" style="--tbg:${tileBg(t, hex)};--tc:${hex}">
+  return `<${tag} class="ttile ${on ? "on" : ""} ${dark ? "dk" : "lt"}" data-preset="${id}" role="radio" aria-checked="${on}" data-tip="${esc(name)}" data-tip-d="${esc(sub)}" style="--tbg:${tileBg(t, hex)};--tc:${hex}">
     <span class="tbars" aria-hidden="true"><i></i><s></s></span><b>${esc(name)}</b><small>${esc(sub)}</small>${extra}</${tag}>`;
 }
 document.addEventListener("click", e => {
