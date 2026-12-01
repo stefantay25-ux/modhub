@@ -53,10 +53,13 @@ from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-APP_VERSION = "4.8.91"
+APP_VERSION = "4.8.2"
 FROZEN = bool(getattr(sys, "frozen", False))  # running inside ModHub.exe
 # What's new in each version of ModHub, newest first. Shown after an update, before one, and in Settings.
 APP_CHANGES = [
+    {"version": "4.8.2", "notes": [
+        "A tidier colour picker for pack pictures, in ModHub's own style: drag to pick a shade, slide for the colour, or type a colour code.",
+    ]},
     {"version": "4.8.1", "notes": [
         "More ways to style your pack pictures: six patterns, any colour you like, and an emblem such as a sword, a heart or your pack's first letter.",
         "ModHub starts faster: it reuses its compiled code instead of reading itself again, and on Windows the window no longer unpacks a second copy of ModHub.",
@@ -7826,7 +7829,21 @@ button,input,select{font:inherit;color:inherit}
 .cvl{font-size:12.5px;color:var(--muted);font-weight:600}
 .cvsw .sw.any{position:relative;overflow:hidden;background:conic-gradient(from 0deg,#e33,#ec3,#3c5,#3ce,#36e,#c3e,#e33);display:inline-block}
 .cvsw .sw.any.on{background:var(--c)}
-.cvsw .sw.any input{position:absolute;inset:-4px;opacity:0;cursor:pointer;width:calc(100% + 8px);height:calc(100% + 8px)}
+.cvedit{position:relative}
+.cpop{position:absolute;z-index:5;left:92px;top:52px;width:236px;padding:12px;border-radius:14px;background:var(--stone-2);border:1px solid var(--edge);
+  box-shadow:0 22px 50px -18px rgb(0 0 0 / calc(.9 * var(--shk)));display:grid;gap:10px;animation:cpIn .18s ease-out}
+@keyframes cpIn{from{opacity:0;transform:translateY(-4px) scale(.98)}}
+.cp-sv{--h:140;position:relative;height:130px;border-radius:10px;cursor:crosshair;touch-action:none;
+  background:linear-gradient(to top,#000,transparent),linear-gradient(to right,#fff,hsl(var(--h) 100% 50%))}
+.cp-knob{position:absolute;width:14px;height:14px;margin:-7px 0 0 -7px;border-radius:50%;border:2px solid #fff;box-shadow:0 0 0 1px rgb(0 0 0 / .45),0 2px 6px rgb(0 0 0 / .4);pointer-events:none}
+.cp-hue{-webkit-appearance:none;appearance:none;width:100%;height:12px;border-radius:99px;outline-offset:3px;cursor:pointer;
+  background:linear-gradient(to right,#f00,#ff0,#0f0,#0ff,#00f,#f0f,#f00)}
+.cp-hue::-webkit-slider-thumb{-webkit-appearance:none;width:16px;height:16px;border-radius:50%;background:#fff;border:0;box-shadow:0 0 0 1px rgb(0 0 0 / .45),0 2px 6px rgb(0 0 0 / .4)}
+.cp-hue::-moz-range-thumb{width:16px;height:16px;border-radius:50%;background:#fff;border:0}
+.cp-row{display:flex;align-items:center;gap:8px}
+.cp-prev{width:30px;height:30px;border-radius:8px;flex:none;box-shadow:inset 0 0 0 1px rgb(0 0 0 / .3)}
+.cp-row input{flex:1;min-width:0;height:32px;font-family:ui-monospace,Consolas,monospace;font-size:13px;text-transform:uppercase;padding:0 9px}
+.cvsw .sw.any{border:0;padding:0}
 .cvpat{display:flex;flex-wrap:wrap;gap:4px}
 .cvpat button{border:1px solid var(--stone-3);background:none;color:var(--muted);border-radius:8px;padding:4px 9px;font-size:12.5px;font-weight:600;cursor:pointer}
 .cvpat button:hover{color:var(--text)}
@@ -10651,7 +10668,12 @@ function openLoadout(id) {
       <span class="field-label">Picture</span>
       <div class="cvrow"><img id="cvPrev" class="${lo.custom ? "own" : ""}" src="${coverSrc(lo)}" alt="">
         <div class="cvtools">
-          <div class="cvline"><span class="cvl">Colour</span><div class="cvsw">${COVER_SWATCH.map((c, i) => `<button class="sw" data-mat="${i}" style="--c:${c}" title="${COVER_NAMES[i]}" aria-label="${COVER_NAMES[i]}"></button>`).join("")}<label class="sw any" title="Any colour"><input type="color" id="cvHex" aria-label="Any colour"></label></div></div>
+          <div class="cvline"><span class="cvl">Colour</span><div class="cvsw">${COVER_SWATCH.map((c, i) => `<button class="sw" data-mat="${i}" style="--c:${c}" title="${COVER_NAMES[i]}" aria-label="${COVER_NAMES[i]}"></button>`).join("")}<button class="sw any" id="cvAny" title="Any colour" aria-label="Pick any colour" aria-expanded="false"></button></div></div>
+          <div class="cpop hidden" id="cvPop" role="dialog" aria-label="Pick a colour">
+            <div class="cp-sv" id="cpSv"><span class="cp-knob" id="cpKnob"></span></div>
+            <input type="range" class="cp-hue" id="cpHue" min="0" max="359" aria-label="Hue">
+            <div class="cp-row"><span class="cp-prev" id="cpPrev"></span><input id="cpHex" maxlength="7" spellcheck="false" aria-label="Colour code"><button class="btn sm go" id="cpDone">Done</button></div>
+          </div>
           <div class="cvline"><span class="cvl">Pattern</span><div class="cvpat">${COVER_PATTERNS.map(([k, n]) => `<button data-pat="${k}">${n}</button>`).join("")}</div></div>
           <div class="cvline"><span class="cvl">Emblem</span><div class="cvem" id="cvEm"></div></div>
           <div class="cvbtns"><button class="btn sm" id="cvShuffle">Shuffle</button><button class="btn sm" id="cvUpload">Use my own picture</button><button class="btn quiet sm" id="cvReset">Reset</button></div>
@@ -10704,7 +10726,7 @@ function wireCoverEditor(id) {
     prev.src = coverSrc(lo); prev.classList.toggle("own", !!lo.custom);
     $$(".cvsw .sw[data-mat]").forEach(b => b.classList.toggle("on", !lo.custom && !cv.hex && cv.mat === +b.dataset.mat));
     $(".cvsw .any").classList.toggle("on", !lo.custom && !!cv.hex);
-    if (cv.hex) { $("#cvHex").value = cv.hex; $(".cvsw .any").style.setProperty("--c", cv.hex); }
+    if (cv.hex) $(".cvsw .any").style.setProperty("--c", cv.hex);
     $$(".cvpat [data-pat]").forEach(b => b.classList.toggle("on", !lo.custom && (cv.pattern || "ore") === b.dataset.pat));
     $("#cvEm").innerHTML = COVER_EMBLEMS.map(([k, n]) => `<button data-em="${k}" class="${!lo.custom && (cv.emblem || "none") === k ? "on" : ""}" title="${n}" aria-label="${n}">
       <img src="/cover-preview.png?id=${encodeURIComponent(id)}&emblem=${k}&v=${encodeURIComponent(lo.cv)}" alt=""></button>`).join("");
@@ -10723,8 +10745,7 @@ function wireCoverEditor(id) {
   };
   show();
   $$(".cvsw .sw[data-mat]").forEach(b => b.onclick = () => apply({action: "set", opts: {mat: +b.dataset.mat}}));
-  let hexT = 0;
-  $("#cvHex").oninput = e => { const v = e.target.value; $(".cvsw .any").style.setProperty("--c", v); clearTimeout(hexT); hexT = setTimeout(() => apply({action: "set", opts: {hex: v}}), 160); };
+  wireColourPicker(hex => apply({action: "set", opts: {hex}}), () => ((S.loadouts.find(l => l.id === id) || {}).cover || {}).hex);
   $$(".cvpat [data-pat]").forEach(b => b.onclick = () => apply({action: "set", opts: {pattern: b.dataset.pat}}));
   $("#cvShuffle").onclick = e => apply({action: "shuffle"}, e.currentTarget);
   $("#cvReset").onclick = e => apply({action: "reset"}, e.currentTarget);
@@ -10744,6 +10765,57 @@ function wireCoverEditor(id) {
     } catch (e) { toast("Couldn't read that picture."); }
     $("#cvFile").value = "";
   };
+}
+
+/* a small colour picker that matches ModHub, instead of the browser's own */
+const hsv2hex = (h, s, v) => {
+  const f = n => { const k = (n + h / 60) % 6; return v - v * s * Math.max(0, Math.min(k, 4 - k, 1)); };
+  return "#" + [f(5), f(3), f(1)].map(x => Math.round(x * 255).toString(16).padStart(2, "0")).join("");
+};
+const hex2hsv = hex => {
+  const [r, g, b] = [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16) / 255);
+  const mx = Math.max(r, g, b), mn = Math.min(r, g, b), d = mx - mn;
+  let h = 0;
+  if (d) h = mx === r ? ((g - b) / d) % 6 : mx === g ? (b - r) / d + 2 : (r - g) / d + 4;
+  return [(h * 60 + 360) % 360, mx ? d / mx : 0, mx];
+};
+function wireColourPicker(onPick, current) {
+  const pop = $("#cvPop"), sv = $("#cpSv"), knob = $("#cpKnob"), hue = $("#cpHue"), hexIn = $("#cpHex"), any = $("#cvAny");
+  let h = 140, sa = .6, va = .75, t = 0;
+  const hex = () => hsv2hex(h, sa, va);
+  const draw = (fromText) => {
+    sv.style.setProperty("--h", h);
+    knob.style.left = sa * 100 + "%"; knob.style.top = (1 - va) * 100 + "%";
+    hue.value = Math.round(h);
+    $("#cpPrev").style.background = hex();
+    if (!fromText) hexIn.value = hex();
+    any.style.setProperty("--c", hex()); any.classList.add("on");
+  };
+  const send = () => { clearTimeout(t); t = setTimeout(() => onPick(hex()), 140); };
+  const open = () => {
+    const cur = current();
+    if (cur && /^#[0-9a-f]{6}$/i.test(cur)) [h, sa, va] = hex2hsv(cur);
+    pop.classList.remove("hidden"); any.setAttribute("aria-expanded", "true"); draw(); setTimeout(() => hexIn.focus(), 30);
+  };
+  const close = () => { pop.classList.add("hidden"); any.setAttribute("aria-expanded", "false"); };
+  any.onclick = e => { e.stopPropagation(); pop.classList.contains("hidden") ? open() : close(); };
+  const pick = e => {
+    const r = sv.getBoundingClientRect();
+    sa = Math.max(0, Math.min(1, (e.clientX - r.left) / r.width));
+    va = 1 - Math.max(0, Math.min(1, (e.clientY - r.top) / r.height));
+    draw(); send();
+  };
+  sv.onpointerdown = e => { sv.setPointerCapture(e.pointerId); pick(e); sv.onpointermove = pick; };
+  sv.onpointerup = sv.onpointercancel = () => { sv.onpointermove = null; };
+  hue.oninput = () => { h = +hue.value; draw(); send(); };
+  hexIn.oninput = () => {
+    let v = hexIn.value.trim(); if (v && v[0] !== "#") v = "#" + v;
+    if (/^#[0-9a-f]{6}$/i.test(v)) { [h, sa, va] = hex2hsv(v); draw(true); send(); }
+  };
+  $("#cpDone").onclick = close;
+  pop.onkeydown = e => { if (e.key === "Escape") { e.stopPropagation(); close(); any.focus(); } if (e.key === "Enter") close(); };
+  pop.onclick = e => e.stopPropagation();
+  $("#loBody").addEventListener("click", () => { if (!pop.classList.contains("hidden")) close(); });
 }
 
 /* ---------- instances ---------- */
