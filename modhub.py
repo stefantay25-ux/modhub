@@ -53,7 +53,7 @@ from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-APP_VERSION = "4.7.91"
+APP_VERSION = "4.7.92"
 FROZEN = bool(getattr(sys, "frozen", False))  # running inside ModHub.exe
 # What's new in each version of ModHub, newest first. Shown after an update, before one, and in Settings.
 APP_CHANGES = [
@@ -2624,7 +2624,7 @@ def mrpack_job(job, lid, gv, loader):
 # 4.3 beta: instance tools - why a mod is here, time machine; storage; popular mods
 # =========================================================================== #
 BETA_BUILD = True  # the beta channel's copy turns this on
-FEATURES = {"why", "tm", "storage", "popular", "sounds"} if BETA_BUILD else set()
+FEATURES = {"why", "tm", "storage", "popular", "sounds", "packmotion"} if BETA_BUILD else set()
 
 
 def _feature(name):
@@ -7511,7 +7511,21 @@ button,input,select{font:inherit;color:inherit}
 .sp-list{overflow:auto;min-height:0;display:flex;flex-direction:column;gap:2px;max-height:34vh;scrollbar-width:thin}
 .sp{display:flex;align-items:center;gap:10px;width:100%;padding:6px 8px;border:0;border-radius:10px;background:none;color:var(--muted);text-align:left;cursor:pointer;font-weight:600;font-size:13.5px;transition:background .15s,color .15s}
 .sp:hover{background:var(--stone-2);color:var(--text)}
-.sp.on{background:var(--stone-2);color:var(--text);box-shadow:inset 0 0 0 1px var(--edge)}
+.sp.on{color:var(--text)}
+:root:not(.fx-packs) .sp.on{background:var(--stone-2);box-shadow:inset 0 0 0 1px var(--edge)}
+:root:not(.fx-packs) #spPill{display:none}
+.sp-list{position:relative}
+.sp{position:relative;z-index:1}
+#spPill{position:absolute;left:0;right:0;top:0;border-radius:10px;background:var(--stone-2);box-shadow:inset 0 0 0 1px var(--edge),0 6px 16px -10px rgb(0 0 0 / .6);
+  z-index:0;pointer-events:none;transition:transform .45s cubic-bezier(.3,1.3,.4,1),height .3s ease,opacity .2s}
+#spPill::before{content:"";position:absolute;left:0;top:8px;bottom:8px;width:3px;border-radius:0 3px 3px 0;background:var(--accent)}
+.sp.hop img{animation:spHop .55s cubic-bezier(.3,1.6,.5,1)}
+@keyframes spHop{35%{transform:translateY(-4px) rotate(-9deg) scale(1.14)}}
+#inv{transition:opacity .16s ease,transform .16s ease,filter .16s ease}
+#inv.swap-out{opacity:.25;transform:translateY(6px) scale(.995);filter:blur(1.5px)}
+#inv.swap-in > *{animation:slotIn .46s cubic-bezier(.2,.9,.3,1) both;animation-delay:calc(var(--i,0) * 22ms)}
+@keyframes slotIn{from{opacity:0;transform:translateY(12px) scale(.96)}}
+.lochip{transition:background .25s,border-color .25s,color .25s,box-shadow .25s,transform .35s cubic-bezier(.34,1.45,.55,1)}
 .sp img{width:26px;height:26px;border-radius:7px;flex:none;image-rendering:pixelated;box-shadow:inset 0 0 0 1px rgb(0 0 0 / .2);transition:transform .3s cubic-bezier(.3,1.5,.5,1)}
 .sp:hover img{transform:rotate(-6deg) scale(1.08)}
 .sp .nm{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -10200,21 +10214,88 @@ function renderLoadouts() {
     $("#loHelp").textContent = los.length > 1 ? "Switch to install a different set." : "Make more loadouts in Library, like PvP or Building.";
   }
 }
+let spKey = "";
 function renderSidePacks() {
-  const los = S.loadouts || [];
-  $("#spList").innerHTML = los.map(l => `<button class="sp ${l.id === S.active_loadout ? "on" : ""}" data-sp="${esc(l.id)}" title="${l.id === S.active_loadout ? "Your current loadout" : "Switch to " + esc(l.name)}">
-    <img src="/cover/${encodeURIComponent(l.id)}.png" alt=""><span class="nm">${esc(l.name)}</span><span class="ct">${l.count}</span></button>`).join("");
-  $$("[data-sp]").forEach(b => b.onclick = async () => { await switchLoadout(b.dataset.sp); go("library"); });
+  const los = S.loadouts || [], list = $("#spList");
+  const key = los.map(l => l.id + "\u0001" + l.name).join("\u0002");
+  if (key !== spKey || !$("#spPill")) {  // only rebuild when the packs themselves change, so the highlight can glide
+    spKey = key;
+    list.innerHTML = `<div id="spPill"></div>` + los.map(l => `<button class="sp" data-sp="${esc(l.id)}">
+      <img src="/cover/${encodeURIComponent(l.id)}.png" alt=""><span class="nm">${esc(l.name)}</span><span class="ct"></span></button>`).join("");
+    $$("[data-sp]").forEach(b => b.onclick = () => pickPack(b.dataset.sp));
+    placePill(false);
+  }
+  los.forEach(l => {
+    const b = list.querySelector(`[data-sp="${CSS.escape(l.id)}"]`); if (!b) return;
+    b.classList.toggle("on", l.id === S.active_loadout);
+    b.title = l.id === S.active_loadout ? "Your current loadout" : "Switch to " + l.name;
+    b.querySelector(".ct").textContent = l.count;
+  });
+  placePill(true);
+}
+function placePill(animate) {
+  const pill = $("#spPill"), on = $(".sp.on");
+  if (!pill) return;
+  if (!on) { pill.style.opacity = 0; return; }
+  if (!animate) pill.style.transition = "none";
+  pill.style.opacity = 1;
+  pill.style.height = on.offsetHeight + "px";
+  pill.style.transform = `translateY(${on.offsetTop}px)`;
+  if (!animate) { void pill.offsetWidth; pill.style.transition = ""; }
+}
+const feat = n => !!(S && (S.features || []).includes(n));
+async function pickPack(id) {
+  if (!feat("packmotion")) { await switchLoadout(id); go("library"); return; }  // public version: as before
+  if (id === S.active_loadout) { if ($("#tab-library").classList.contains("hidden")) go("library"); return; }
+  switchLoadout(id, {go: true});
 }
 $("#spNew").onclick = () => { go("library"); openLoadout(null); };
-async function switchLoadout(id) {
-  if (id === S.active_loadout) return;
-  S = await api("/api/loadouts/switch", {id});
-  inameOwn = false;
-  lastResults = []; $("#results").innerHTML = "";
-  renderAll(); renderVersions(getVersion()); updateSteps();
-  const lo = S.loadouts.find(l => l.id === id);
-  toast(`Switched to ${lo ? lo.name : "loadout"}`);
+let switching = null;
+async function switchLoadout(id, opts = {}) {
+  if (!feat("packmotion")) {  // public version: as before
+    if (id === S.active_loadout) return;
+    S = await api("/api/loadouts/switch", {id});
+    inameOwn = false;
+    lastResults = []; $("#results").innerHTML = "";
+    renderAll(); renderVersions(getVersion()); updateSteps();
+    const lo = S.loadouts.find(l => l.id === id);
+    toast(`Switched to ${lo ? lo.name : "loadout"}`);
+    return;
+  }
+  if (id === S.active_loadout || switching) return;
+  switching = id;
+  // show the choice straight away: the highlight glides, the cover hops, the chip lights up
+  $$(".sp").forEach(b => b.classList.toggle("on", b.dataset.sp === id));
+  placePill(true);
+  const sp = $(`.sp[data-sp="${CSS.escape(id)}"]`);
+  if (sp) { sp.classList.remove("hop"); void sp.offsetWidth; sp.classList.add("hop"); }
+  $$("#loBar [data-lo]").forEach(c => c.classList.toggle("on", c.dataset.lo === id));
+  const onLib = !$("#tab-library").classList.contains("hidden");
+  if (opts.go && !onLib) go("library");
+  else {
+    $("#inv").classList.add("swap-out");
+    if (window.scrollY > 240) window.scrollTo({top: 0, behavior: "smooth"});
+  }
+  const t0 = performance.now();
+  try {
+    const st = await api("/api/loadouts/switch", {id});
+    const wait = 150 - (performance.now() - t0);  // let the old slots finish fading
+    if (wait > 0) await new Promise(r => setTimeout(r, wait));
+    S = st;
+    inameOwn = false;
+    lastResults = []; $("#results").innerHTML = "";
+    renderAll(); renderVersions(getVersion()); updateSteps();
+    const inv = $("#inv");
+    [...inv.children].forEach((c, i) => c.style.setProperty("--i", Math.min(i, 16)));
+    inv.classList.remove("swap-out", "swap-in"); void inv.offsetWidth; inv.classList.add("swap-in");
+    setTimeout(() => inv.classList.remove("swap-in"), 900);
+  } catch (e) {
+    $("#inv").classList.remove("swap-out");
+    renderLoadouts();
+    toast(e.message);
+  } finally {
+    switching = null;
+  }
 }
 $("#loSel").onchange = e => switchLoadout(e.target.value);
 function openLoadout(id) {
@@ -11777,13 +11858,16 @@ function renderAll() { renderHome(); renderDev(); renderTheme(); renderCrashes()
   settle(); setTimeout(settle, 300);
   hideSplash();
   renderNotesDot();
-  if (!(S.versions || []).length) { setTimeout(refreshVersions, 1500); setTimeout(refreshVersions, 5000); }
-  renderSoundOpt();  // very first start: the list arrives a moment later
+  if (!(S.versions || []).length) { setTimeout(refreshVersions, 1500); setTimeout(refreshVersions, 5000); }  // very first start: the list arrives a moment later
+  renderSoundOpt();
+  document.documentElement.classList.toggle("fx-packs", feat("packmotion"));
+  placePill(false);
 })();
 
 /* ---------- sounds (beta): small clicks and ticks, made on the fly, no sound files ---------- */
 var SFX = (() => {
-  let ctx = null, last = 0, lastEl = null;
+  let ctx = null, last = 0, lastEl = null, scrolled = 0;
+  ["wheel", "scroll"].forEach(ev => addEventListener(ev, () => { scrolled = performance.now(); }, {passive: true, capture: true}));
   const level = () => { try { return localStorage.getItem("mh-sound") || "on"; } catch (e) { return "on"; } };
   const on = () => (S && (S.features || []).includes("sounds")) && level() !== "off";
   const vol = () => level() === "quiet" ? .45 : 1;
@@ -11800,24 +11884,37 @@ var SFX = (() => {
     o.connect(g).connect(c.destination); o.start(t); o.stop(t + dur + .02);
   }
   const sounds = {
-    hover: () => tone(2100, 1500, .028, .022, "triangle"),
-    click: () => tone(720, 480, .055, .06),
-    pick: () => { tone(560, 520, .05, .05); tone(840, 800, .07, .04, "sine", .045); },
-    add: () => { tone(660, 660, .07, .045); tone(990, 990, .1, .04, "sine", .06); },
-    done: () => { tone(523, 523, .09, .04); tone(659, 659, .09, .04, "sine", .08); tone(784, 784, .16, .04, "sine", .16); },
-    open: () => tone(380, 620, .09, .035),
-    close: () => tone(620, 380, .08, .03),
+    hover: () => tone(1500, 1150, .024, .011),
+    soft: () => tone(1200, 980, .02, .006),
+    click: () => tone(620, 440, .05, .03),
+    pick: () => { tone(540, 510, .045, .028); tone(810, 780, .06, .022, "sine", .04); },
+    add: () => { tone(660, 660, .06, .026); tone(990, 990, .09, .022, "sine", .055); },
+    done: () => { tone(523, 523, .08, .024); tone(659, 659, .08, .024, "sine", .075); tone(784, 784, .14, .024, "sine", .15); },
+    open: () => tone(380, 620, .08, .02),
+    close: () => tone(620, 380, .07, .018),
   };
   function play(name, el) {
     if (!on() || !sounds[name]) return;
     const now = performance.now();
-    if (name === "hover") { if (el === lastEl || now - last < 45) return; lastEl = el; last = now; }
+    if (name === "hover" || name === "soft") {
+      if (el === lastEl || now - last < 70 || now - scrolled < 200) return;  // quiet while scrolling
+      lastEl = el; last = now;
+    }
     sounds[name]();
   }
   // browsers only allow sound after the first click or key press
   ["pointerdown", "keydown"].forEach(ev => document.addEventListener(ev, () => { if (on()) ac(); }, {capture: true}));
   const HOVER = ".nav, .sp, .lochip, .seg button, .tab, .dtab, .kpill";
-  document.addEventListener("pointerover", e => { const el = e.target.closest && e.target.closest(HOVER); if (el) play("hover", el); else lastEl = null; });
+  // the right-hand side gets an even softer tick, so browsing pages feels alive without being busy
+  const HOVER_MAIN = "main :is(.btn, .slot, .dcard, .inst, .lopt, .res, .chip, .pal, .card-link, .opt-l, summary, .ren, .ed)";
+  document.addEventListener("pointerover", e => {
+    const t = e.target.closest ? e.target : null; if (!t) return;
+    const el = t.closest(HOVER);
+    if (el) return play("hover", el);
+    const m = t.closest(HOVER_MAIN);
+    if (m && !m.disabled) return play("soft", m);
+    if (!t.closest("button, .slot, .dcard, .inst, .lopt, .res")) lastEl = null;
+  });
   document.addEventListener("click", e => {
     const el = e.target.closest && e.target.closest("button, [role=button], .nav, .sp, a");
     if (!el || el.disabled) return;
