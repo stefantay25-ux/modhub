@@ -53,7 +53,7 @@ from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-APP_VERSION = "4.9.3"
+APP_VERSION = "4.9.94"
 FROZEN = bool(getattr(sys, "frozen", False))  # running inside ModHub.exe
 # What's new in each version of ModHub, newest first. Shown after an update, before one, and in Settings.
 APP_CHANGES = [
@@ -2648,7 +2648,7 @@ def mrpack_job(job, lid, gv, loader):
 # =========================================================================== #
 # 4.3 beta: instance tools - why a mod is here, time machine; storage; popular mods
 # =========================================================================== #
-BETA_BUILD = False  # the beta channel's copy turns this on
+BETA_BUILD = True  # the beta channel's copy turns this on
 FEATURES = ({"why", "tm", "storage", "popular", "quickstart"} if BETA_BUILD else set()) | {"sounds", "packmotion", "covers", "modport"}
 
 
