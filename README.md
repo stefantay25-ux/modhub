@@ -50,7 +50,7 @@ Pick a theme or make your own colour.
 <img src=".github/readme/themes.webp" width="800" alt="Choosing a theme in ModHub">
 
 ### And more
-- Moves your mods to a new Minecraft version, and ports open-source mods that aren't out for it yet
+- Moves your mods to a new Minecraft version, and adds mods the day they come out for it
 - Updates every mod in one click
 - Loadouts with their own covers, so each pack looks the part
 - Shares modpacks with a link
