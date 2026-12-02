@@ -53,7 +53,7 @@ from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-APP_VERSION = "4.9.10"
+APP_VERSION = "4.9.11"
 FROZEN = bool(getattr(sys, "frozen", False))  # running inside ModHub.exe
 # What's new in each version of ModHub, newest first. Shown after an update, before one, and in Settings.
 APP_CHANGES = [
@@ -9454,7 +9454,7 @@ select{cursor:pointer;-webkit-appearance:none;appearance:none;padding-right:34px
 select:hover:not(:disabled){border-color:var(--stone-3)}
 select.pick-open{border-color:var(--accent);box-shadow:0 0 0 4px rgb(var(--acc) / .16)}
 select:disabled{opacity:.55;cursor:default}
-.pick-pop{position:fixed;z-index:200;overflow:auto;padding:6px;border-radius:14px;background:var(--stone-2);border:1px solid var(--edge);
+.pick-pop{position:fixed;z-index:200;overflow:auto;overscroll-behavior:contain;padding:6px;border-radius:14px;background:var(--stone-2);border:1px solid var(--edge);
   box-shadow:0 24px 60px -20px rgb(0 0 0 / calc(.95 * var(--shk))),0 0 0 1px rgb(var(--hi) / .03);animation:pkIn .16s ease-out;transform-origin:top;scrollbar-width:thin}
 .pick-pop.up{transform-origin:bottom}
 @keyframes pkIn{from{opacity:0;transform:translateY(-4px) scale(.985)}}
@@ -13325,6 +13325,11 @@ const Pick = (() => {
     cur = sel;
     pop = document.createElement("div");
     pop.className = "pick-pop"; pop.setAttribute("role", "listbox");
+    // Scrolling stays inside the list: at its ends, the page mustn't scroll (which would also close the list)
+    pop.addEventListener("wheel", e => {
+      const atTop = pop.scrollTop <= 0, atEnd = pop.scrollTop + pop.clientHeight >= pop.scrollHeight - 1;
+      if ((e.deltaY < 0 && atTop) || (e.deltaY > 0 && atEnd)) e.preventDefault();
+    }, {passive: false});
     const many = sel.options.length > 8;
     const row = o => `<div class="pk-opt ${o.selected ? "sel" : ""} ${o.disabled ? "off" : ""}" role="option" aria-selected="${o.selected}" data-v="${esc(o.value)}" data-t="${esc((o.dataset.name || o.text).toLowerCase())}">
       <span class="pk-t">${esc(o.dataset.name || o.text)}</span>${o.selected ? '<svg class="pk-ck" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3"><path d="M5 12.5l4.5 4.5L19 7"/></svg>' : ""}</div>`;
@@ -13381,7 +13386,7 @@ const Pick = (() => {
     if (ok(sel) && (e.key === " " || e.key === "Enter" || (e.altKey && e.key === "ArrowDown") || e.key === "F4")) { e.preventDefault(); open(sel); }
   }, true);
   addEventListener("resize", () => close(false));
-  document.addEventListener("scroll", e => { if (pop && !pop.contains(e.target)) close(false); }, true);
+  document.addEventListener("scroll", e => { if (pop && e.target !== pop && !pop.contains(e.target)) close(false); }, true);
   return {open, close};
 })();
 
