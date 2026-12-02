@@ -53,7 +53,7 @@ from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-APP_VERSION = "4.9.12-beta.1"
+APP_VERSION = "4.9.12"
 FROZEN = bool(getattr(sys, "frozen", False))  # running inside ModHub.exe
 # What's new in each version of ModHub, newest first. Shown after an update, before one, and in Settings.
 APP_CHANGES = [
@@ -9261,7 +9261,8 @@ details.howto .help{margin:6px 0 12px}
 .linkish{background:none;border:0;padding:0;font:inherit;color:var(--muted);text-decoration:underline;text-underline-offset:2px;text-decoration-color:rgb(var(--hi) / .25);cursor:pointer}
 .linkish:hover{color:var(--text);text-decoration-color:currentColor}
 .cc-back{margin:8px 0 0}
-.ai-intro.ai-quiet{background:none;border:0;box-shadow:none;padding:0;margin:0 0 14px}
+.ai-intro.ai-quiet{background:none;border:0;box-shadow:none;padding:0;margin:-20px 0 24px}
+#toolsWarn:not(:empty) + .ai-intro.ai-quiet{margin-top:-4px}
 .ai-intro.ai-quiet .eng-sw{margin:0}
 .field-label{display:block;font-weight:650;font-size:13.5px;margin-bottom:7px}
 .help{color:var(--faint);font-size:13px;margin-top:7px}
