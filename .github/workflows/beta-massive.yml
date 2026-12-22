@@ -1,0 +1,34 @@
+name: Beta Massive
+# Test builds of ModHub 5.0. They stay on this page as artifacts and are never published as a release.
+on:
+  push:
+    branches: [beta]
+    paths: ["beta-massive/**", ".github/workflows/beta-massive.yml"]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 parity/rules.py && cargo test --locked && cargo build --locked && python3 parity/compare.py | tee /tmp/out && ! grep -q '^DIFF' /tmp/out
+        shell: bash
+        working-directory: beta-massive
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { runner: windows-latest, name: windows, file: modhub.exe }
+          - { runner: macos-latest, name: mac, file: modhub }
+          - { runner: ubuntu-22.04, name: linux, file: modhub }
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: cargo build --release --locked
+        working-directory: beta-massive
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ModHub-Beta-Massive-${{ matrix.name }}
+          path: beta-massive/target/release/${{ matrix.file }}
