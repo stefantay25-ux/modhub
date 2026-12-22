@@ -14,7 +14,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
         with: { distribution: temurin, java-version: 21 }
-      - run: python3 parity/rules.py && cargo test --locked && cargo build --locked && python3 parity/compare.py | tee /tmp/out && ! grep -q '^DIFF' /tmp/out
+      - run: pip install pillow && python3 parity/rules.py && cargo test --locked && cargo build --locked && python3 parity/compare.py | tee /tmp/out && ! grep -q '^DIFF' /tmp/out
         shell: bash
         working-directory: beta-massive
       - run: python3 parity/features.py
