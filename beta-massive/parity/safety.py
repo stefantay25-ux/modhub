@@ -9,7 +9,7 @@ shutil.rmtree(T, ignore_errors=True); T.mkdir(); ThreadingHTTPServer.handle_erro
 NET = ThreadingHTTPServer(("127.0.0.1", 7760), F.H); threading.Thread(target=NET.serve_forever, daemon=True).start()
 def check(what, good, more=""):
     global n; n += 1
-    if not good: bad.append(what); print("FAIL", what, "|", str(more)[:600])
+    if not good: bad.append(what); print("FAIL", what, "|", str(more)[:600], flush=True)
 def fav(p, **k): return dict(source="modrinth", id=p, slug=F.P[p]["slug"], name=F.P[p]["title"], icon="", desc="", url="https://modrinth.com/x", kind="mod", **k)
 def local(i, f): return dict(source="local", id=i, name=i, kind="mod", files=[{"version": "any", "file": f}])
 def jar(files):
@@ -176,4 +176,4 @@ if shutil.which("java"):
         fn = names(m)[0]; os.rename(m / fn, m / "modmenu-9.jar"); (m / ".modhub.json").write_text('{"modrinth:MM": "modmenu-9.jar"}'); (m / "modmenu-9.jar").write_bytes(F.jar(F.fm("modmenu", "9.0"))); held = open(m / "modmenu-9.jar", "rb"); r = a.ask("/api/instances/update", {"id": rec["id"]})
         check("a mod Windows has locked isn't called fixed", [p["status"] for p in r["problems"]] == ["open"] and "in use" in r["problems"][0]["tip"] and set(names(m)) == {fn, "modmenu-9.jar"}, (r["problems"], names(m))); held.close(); r = a.ask("/api/instances/update", {"id": rec["id"]}); check("and is gone as soon as it's free", names(m) == [fn] and r["problems"] == [], (names(m), r["problems"]))
     a.stop()
-print(f"{n - len(bad)} of {n} safety checks passed"); os._exit(bool(bad))
+print(f"{n - len(bad)} of {n} safety checks passed", flush=True); os._exit(bool(bad))
