@@ -83,7 +83,7 @@ def ask(path, body=None, raw=None, headers=None):
         time.sleep(.03)
     return v
 def port(pid, loader="fabric"):
-    r = ask("/api/port/start_builtin", {"key": "modrinth:" + pid, "version": GV, "loader": loader})
+    r = ask("/api/port/start_builtin", {"agree": True, "key": "modrinth:" + pid, "version": GV, "loader": loader})
     if "error" in r: return r
     for _ in range(600):
         p = next(p for p in ask("/api/ports")["ports"] if p["id"] == r["id"])
@@ -113,7 +113,7 @@ try:
     check("the key never goes into the chat", "A" * 39 not in t)
     F.P["LOST"]["license"] = {"id": "ARR"}; check("all rights reserved is respected", "rights" in port("LOST").get("error", ""))
     # a port gets installed, and taken out again when it crashes
-    prism = H / ".local/share/PrismLauncher/instances"; prism.mkdir(parents=True); g = prism / "P/.minecraft"; (g / "saves/World").mkdir(parents=True); (g / "saves/World/level.dat").write_text("world")
+    prism = H / ".local/share/PrismLauncher/instances"; prism.mkdir(parents=True); g = prism / "P/.minecraft"; (g / "saves/World").mkdir(parents=True); (g / "saves/World/level.dat").write_text("world"); (prism / "P/modhub-instance.json").write_text("{}")  # one ModHub made earlier
     r = ask("/api/install", {"version": GV, "loader": "fabric", "launcher": "prism", "name": "P", "loadout": "p"}); it = next(i for i in r["items"] if i["id"] == "FINE"); check("a port fills the gap", it["status"] == "ready" and it.get("ported"), it)
     check("worlds are backed up first", [zipfile.ZipFile(x).namelist() for x in (D / "world-backups").rglob("*.zip")] == [["World/level.dat"]])
     (g / "crash-reports").mkdir(); f = g / "crash-reports/crash-1.txt"; f.write_text("---- Minecraft Crash Report ----\nSuspected Mods: Fine (fine)\n"); os.utime(f, (time.time() + 9,) * 2); ask("/api/crashes/scan")

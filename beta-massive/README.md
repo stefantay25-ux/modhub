@@ -14,3 +14,4 @@ Installing from it does write into your real launchers, the same as the normal M
     cargo build && python3 parity/compare.py
     python3 parity/features.py     # the parts that are new in 5.0
     python3 parity/page.py         # clicks through the page (needs Playwright)
+    python3 parity/safety.py       # nothing of the player's is lost, and installs are never left half done

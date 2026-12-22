@@ -33,7 +33,7 @@ fn kinds() -> [&'static str; 4] {
     ["json", "toml", "properties", "json5"]
 }
 /// The settings as they were before ModHub first changed them.
-fn original(iid: &str, rel: &str) -> PathBuf {
+pub fn original(iid: &str, rel: &str) -> PathBuf {
     let id = &crate::net::hex(&<sha1::Sha1 as sha1::Digest>::digest(iid))[..12];
     data_dir().join("config-backups").join(id).join(rel)
 }

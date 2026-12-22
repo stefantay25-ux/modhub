@@ -1,6 +1,6 @@
 //! Checking that mods work together, by the same rules Fabric and Forge use when the game starts.
 use crate::config::{cfg, text};
-use crate::files::{loose_json, now_iso, read_json, sha1_of, write_json, zread};
+use crate::files::{loose_json, now_iso, read_json, sha1_of, write_json, zread, copy_whole, mods_toml, safe_filename};
 use crate::jobs::Job;
 use crate::modrinth::{latest_for, list, primary_file, search_loaders};
 use crate::net::{download, enc, get, json as ask, query, MODRINTH};
@@ -236,27 +236,18 @@ fn read_meta<R: Read + Seek>(z: &mut zip::ZipArchive<R>, out: &mut Meta, depth: 
     for toml in ["META-INF/neoforge.mods.toml", "META-INF/mods.toml"] {
         let Some(t) = read_text(z, toml) else { continue };
         let jar_ver = read_text(z, "META-INF/MANIFEST.MF").and_then(|m| re!(r"(?m)^Implementation-Version:\s*(\S+)").captures(&m).map(|c| c[1].to_string())).unwrap_or_default();
-        let mod_id = |b: &str| re!(r#"(?m)^\s*modId\s*=\s*"([^"]+)""#).captures(b).map(|c| c[1].to_string());
-        for (i, block) in re!(r"(?m)^\s*\[\[mods\]\]\s*$").split(&t).skip(1).enumerate() {
-            let Some(id) = mod_id(block) else { continue };
-            let mut v = re!(r#"(?m)^\s*version\s*=\s*"([^"]+)""#).captures(block).map(|c| c[1].to_string()).unwrap_or_default();
-            if v.contains("${") {
-                v = jar_ver.clone();
-            }
+        let m = mods_toml(&t);
+        for (i, (id, v, name)) in m.mods.into_iter().enumerate() {
+            let v = if v.contains("${") { jar_ver.clone() } else { v };
             out.id(&id, &v);
             if depth == 0 && i == 0 && out.main.is_none() {
-                out.name = re!(r#"(?m)^\s*displayName\s*=\s*"([^"]+)""#).captures(block).map(|c| c[1].to_string()).unwrap_or(id.clone());
+                out.name = if name.is_empty() { id.clone() } else { name };
                 out.main = Some(id);
                 out.version = v;
             }
         }
         if depth == 0 {
-            for blk in re!(r"(?m)^\s*\[\[dependencies\.[^\]]+\]\]\s*$").split(&t).skip(1) {
-                let Some(on) = mod_id(blk) else { continue };
-                let rng = re!(r#"(?m)^\s*versionRange\s*=\s*"([^"]*)""#).captures(blk).map(|c| c[1].to_string()).unwrap_or_default();
-                let typ = re!(r#"(?m)^\s*type\s*=\s*"([^"]+)""#).captures(blk).map(|c| c[1].to_lowercase());
-                let optional = re!(r"(?m)^\s*mandatory\s*=\s*(true|false)").captures(blk).is_some_and(|c| &c[1] == "false");
-                let typ = typ.unwrap_or(if optional { "optional" } else { "required" }.into());
+            for (on, rng, typ) in m.deps {
                 if typ == "required" || typ == "incompatible" {
                     out.deps.push(Dep { on, pred: json!(rng), style: "maven", breaks: typ == "incompatible" });
                 }
@@ -345,6 +336,10 @@ fn loads_on(formats: &[&str], loader: &str, gv: &str) -> bool {
 pub fn check_mods(folder: &Path, gv: &str, loader: &str) -> Vec<Value> {
     let mut metas: Vec<Meta> = jars_in(folder).iter().map(|j| jar_meta(j)).collect();
     let mut out = vec![];
+    // Sinytra Connector runs Fabric mods on Forge and NeoForge, and works out what they need by itself
+    if matches!(loader, "forge" | "neoforge") && metas.iter().any(|m| m.ids.iter().any(|x| matches!(x.0.as_str(), "connector" | "connectormod")) || m.file.to_lowercase().starts_with("connector-")) {
+        metas.retain(|m| m.formats.is_empty() || loads_on(&m.formats, loader, gv));
+    }
     metas.retain(|m| {
         if m.formats.is_empty() || loads_on(&m.formats, loader, gv) {
             return true;
@@ -511,12 +506,14 @@ fn resolve_clash(job: &Job, folder: &Path, pr: &mut Value, gv: &str, loader: &st
     let (name_a, name_b, on, on_file) = (text(&pr["mod"]), text(&pr["on_name"]), text(&pr["on"]), text(&pr["on_file"]));
     let side = |is_on, (pid, key): (String, Option<String>), file: String, name: &str| Side { on: is_on, pid, key, file, name: name.into(), cur_date: "".into(), cur_ver: "".into(), deps: 0 };
     let mut sides = vec![];
-    if let Some(f) = find_project(folder, &on_file, &on, manifest) {
+    // a mod you put there yourself stays as it is: only ModHub's own files are swapped
+    let ours = |f: &(String, Option<String>)| !managed || f.1.is_some();
+    if let Some(f) = find_project(folder, &on_file, &on, manifest).filter(ours) {
         sides.push(side(true, f, on_file.clone(), &name_b));
     }
     let (a_file, a_id) = (text(&pr["file"]), text(&pr["mod_id"]));
     if a_file != on_file && !a_id.is_empty() && folder.join(&a_file).exists() {
-        if let Some(f) = find_project(folder, &a_file, &a_id, manifest) {
+        if let Some(f) = find_project(folder, &a_file, &a_id, manifest).filter(ours) {
             if sides.first().is_none_or(|b| b.pid != f.0) {
                 sides.push(side(false, f, a_file, &name_a));
             }
@@ -643,13 +640,23 @@ pub fn fix_problems(job: &Job, folder: &Path, mut problems: Vec<Value>, gv: &str
     let mut manifest = read_json(&mpath).and_then(|v| v.as_object().cloned()).unwrap_or_default();
     let loaders = search_loaders(loader);
     let ln = loader_name(loader);
+    let later = crate::safe::leftovers(folder);
+    // files ModHub put there. Anything else is the player's: say what's wrong, and let them choose
+    let ours = |m: &Map<String, Value>, f: &str| !managed || m.values().any(|v| v == f) || later.iter().any(|l| l == f);
+    const YOURS: &str = "You added this one yourself, so ModHub left it alone.";
+    const IN_USE: &str = "The file is still in use. Close Minecraft, then press Fix problems again.";
     let Ok(tmp) = tempfile::Builder::new().prefix("modhub-fix-").tempdir() else { return problems };
     for pr in &mut problems {
         pr["status"] = json!("open");
         let name = text(&pr["mod"]);
         let key_of = |m: &Map<String, Value>, f: &str| m.iter().find(|(_, v)| *v == f).map(|x| x.0.clone());
         match pr["type"].as_str().unwrap_or("") {
-            "needs_version" | "conflict" => resolve_clash(job, folder, pr, gv, loader, &mut manifest, tmp.path(), managed),
+            "needs_version" | "conflict" => {
+                resolve_clash(job, folder, pr, gv, loader, &mut manifest, tmp.path(), managed);
+                if pr["status"] == "open" && [&pr["file"], &pr["on_file"]].iter().any(|f| f.is_string() && !ours(&manifest, &text(f))) {
+                    pr["tip"] = json!("One of these is a file you added yourself, so ModHub left it alone. Update it, or turn one of them off.");
+                }
+            }
             "duplicate" => {
                 let copies: Vec<String> = list(&pr["copies"]).iter().map(text).collect();
                 let keep = copies.iter().find(|c| key_of(&manifest, c).is_some()).cloned().unwrap_or_else(|| {
@@ -663,30 +670,41 @@ pub fn fix_problems(job: &Job, folder: &Path, mut problems: Vec<Value>, gv: &str
                     }
                     copies[best].clone()
                 });
-                for c in copies.iter().filter(|c| **c != keep) {
-                    off(folder, c);
+                let extra: Vec<&String> = copies.iter().filter(|c| **c != keep).collect();
+                let stuck = extra.iter().filter(|c| ours(&manifest, c)).filter(|c| !off(folder, c)).count();
+                if stuck > 0 {
+                    pr["tip"] = json!(IN_USE);
+                } else if extra.iter().any(|c| !ours(&manifest, c)) {
+                    pr["tip"] = json!("You added one of these yourself, so ModHub left both. Choose which one to turn off.");
+                } else {
+                    fixed(job, pr, format!("Turned off the extra copy of {name}, kept {keep}."), &name);
                 }
-                fixed(job, pr, format!("Turned off the extra copy of {name}, kept {keep}."), &name);
             }
             "wrong_loader" => {
                 let file = text(&pr["file"]);
+                if !ours(&manifest, &file) {
+                    pr["tip"] = json!(YOURS);
+                    continue;
+                }
                 job.log(format!("Looking for the {ln} version of {name}..."));
                 let v = project_by_hash(&folder.join(&file)).and_then(|pid| latest_for(&pid, &loaders, gv, &Value::Null).ok().flatten());
                 match v.as_ref().and_then(primary_file) {
                     Some(f) => {
                         let new = text(&f["filename"]);
-                        if download(f["url"].as_str().unwrap_or(""), &folder.join(&new), f["hashes"]["sha1"].as_str()).is_ok() {
+                        let taken = new != file && folder.join(&new).exists() && !ours(&manifest, &new);
+                        if !taken && download(f["url"].as_str().unwrap_or(""), &folder.join(&new), f["hashes"]["sha1"].as_str()).is_ok() {
                             if let (true, Some(k)) = (managed, key_of(&manifest, &file)) {
                                 manifest.insert(k, json!(new));
                             }
-                            if new != file {
-                                let _ = fs::remove_file(folder.join(&file));
+                            if new != file && !crate::safe::remove(folder, &file) {
+                                pr["tip"] = json!(IN_USE);
+                                continue;
                             }
                             fixed(job, pr, format!("Swapped {name} for its {ln} version."), &name);
                         }
                     }
                     None if off(folder, &file) => fixed(job, pr, format!("Turned off {name}: there's no {ln} version of it yet."), &name),
-                    None => {}
+                    None => pr["tip"] = json!(IN_USE),
                 }
             }
             "missing" => {
@@ -696,7 +714,16 @@ pub fn fix_problems(job: &Job, folder: &Path, mut problems: Vec<Value>, gv: &str
                 let v = proj["id"].as_str().and_then(|id| latest_for(id, &loaders, gv, &Value::Null).ok().flatten());
                 if let Some(f) = v.as_ref().and_then(primary_file) {
                     let new = text(&f["filename"]);
-                    if download(f["url"].as_str().unwrap_or(""), &folder.join(&new), f["hashes"]["sha1"].as_str()).is_ok() {
+                    // a page with the right address can still be a different mod: look inside before adding it
+                    let same = |s: &str| s.to_lowercase().replace('_', "-");
+                    let cand = tmp.path().join(&new);
+                    let right = safe_filename(&new).is_ok_and(|s| s == new) && download(f["url"].as_str().unwrap_or(""), &cand, f["hashes"]["sha1"].as_str()).is_ok()
+                        && jar_meta(&cand).ids.iter().any(|x| same(&x.0) == same(&on));
+                    if !right {
+                        job.log(format!("  the mod Modrinth has under that name isn't {on}, so it wasn't added"));
+                    } else if folder.join(&new).exists() && !ours(&manifest, &new) {
+                        pr["tip"] = json!(YOURS);
+                    } else if copy_whole(&cand, &folder.join(&new)).is_ok() {
                         if managed {
                             manifest.insert(format!("modrinth:{}", text(&proj["id"])), json!(new));
                         }
@@ -716,6 +743,11 @@ pub fn fix_problems(job: &Job, folder: &Path, mut problems: Vec<Value>, gv: &str
     let left = check_mods(folder, gv, loader);
     let open: BTreeSet<Key> = left.iter().map(by_file_key).collect();
     for pr in &mut problems {
+        // never say it's fixed when it's still there
+        if pr["status"] == "fixed" && open.contains(&by_file_key(pr)) {
+            pr["status"] = json!("open");
+            pr.as_object_mut().unwrap().shift_remove("fix");
+        }
         if pr["status"] == "open" && !open.contains(&by_file_key(pr)) {
             pr["status"] = json!("fixed");
             if pr["fix"].is_null() {
@@ -735,6 +767,9 @@ pub fn fix_problems(job: &Job, folder: &Path, mut problems: Vec<Value>, gv: &str
 
 pub fn check_and_fix(job: &Job, folder: &Path, gv: &str, loader: &str, managed: bool) -> Vec<Value> {
     job.log("Checking that your mods work together...");
+    if managed {
+        crate::safe::sweep(folder);
+    }
     let mut problems = check_mods(folder, gv, loader);
     if !problems.is_empty() {
         problems = fix_problems(job, folder, problems, gv, loader, managed);
@@ -774,7 +809,8 @@ mod tests {
     /// Answers worked out by the Python version: `parity/rules.py` writes them.
     #[test]
     fn same_answers_as_python() {
-        let t = fs::read_to_string("parity/rules.jsonl").expect("run parity/rules.py first");
+        // written by parity/rules.py, which needs the Python version next to it
+        let Ok(t) = fs::read_to_string("parity/rules.jsonl") else { return eprintln!("skipped: no parity/rules.jsonl") };
         let mut n = 0;
         for l in t.lines() {
             let v: Value = serde_json::from_str(l).unwrap();

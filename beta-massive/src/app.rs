@@ -125,6 +125,7 @@ fn native(url: &str) {
         .with_navigation_handler(move |u: String| { let ok = u.starts_with(&home) || u.starts_with("about:") || u.starts_with("blob:"); if !ok { outside(&u) } ok })
         .with_new_window_req_handler(move |u: String, _| { outside(&u); wry::NewWindowResponse::Deny })
         .build(&win);
+    let closing = std::sync::Arc::new(AtomicBool::new(false));
     let view = match view {
         Ok(v) => v,
         Err(e) => return log(&format!("The window's web engine couldn't start: {e}")),
@@ -136,14 +137,24 @@ fn native(url: &str) {
         let _keep = &view;
         *flow = ControlFlow::Wait;
         match ev {
-            Event::UserEvent(()) => { win.set_minimized(false); win.set_focus(); }
-            Event::WindowEvent { event: WindowEvent::CloseRequested, .. } => { win.set_visible(false); shutdown() }
+            Event::UserEvent(()) => { closing.store(false, Ordering::SeqCst); win.set_visible(true); win.set_minimized(false); win.set_focus(); }
+            Event::WindowEvent { event: WindowEvent::CloseRequested, .. } => {
+                // the window goes right away; ModHub itself waits until your mods are whole. Opening it again brings the window back
+                win.set_visible(false);
+                if !closing.swap(true, Ordering::SeqCst) {
+                    let c = closing.clone();
+                    std::thread::spawn(move || if crate::safe::settle(WAIT, || c.load(Ordering::SeqCst)) { shutdown() });
+                }
+            }
             _ => {}
         }
     });
 }
 
+/// The longest ModHub stays around to finish putting mods in place.
+pub const WAIT: Duration = Duration::from_secs(900);
 pub fn shutdown() -> ! {
+    crate::safe::settle(WAIT, || true);
     let _ = fs::remove_file(data_dir().join("port"));
     drop(cfg()); // let a save that's under way finish
     std::process::exit(0)
@@ -151,6 +162,7 @@ pub fn shutdown() -> ! {
 pub fn restart() {
     std::thread::spawn(|| {
         std::thread::sleep(Duration::from_millis(1200));
+        crate::safe::settle(WAIT, || true);
         let _ = fs::remove_file(data_dir().join("port"));
         if let Ok(e) = std::env::current_exe() {
             let _ = Command::new(e).arg("--after-restart").spawn();
@@ -213,11 +225,28 @@ fn mine() -> (Vec<PathBuf>, Vec<PathBuf>) {
     f.retain(|p| p.exists());
     (f, vec![data_dir()].into_iter().filter(|p| p.exists()).collect())
 }
+/// What can't be downloaded again: backups of your worlds and settings, and mods you added as files.
+fn only_yours() -> Vec<(&'static str, PathBuf)> {
+    [("world-backups", "World backups"), ("files", "Mods you added yourself"), ("config-backups", "Mod settings from before ModHub"), ("library-backups", "Modpack lists")].into_iter()
+        .map(|(d, n)| (n, data_dir().join(d))).filter(|(_, p)| { let mut v = vec![]; crate::install::walk(p, &mut v); !v.is_empty() }).collect()
+}
+fn kept_folder() -> PathBuf {
+    let base = Some(home().join("Documents")).filter(|p| p.is_dir()).unwrap_or(home());
+    (1..).map(|i| base.join(if i == 1 { "Kept from ModHub".to_string() } else { format!("Kept from ModHub {i}") })).find(|p| !p.exists()).unwrap()
+}
 pub fn uninstall_preview() -> Value {
     let (f, d) = mine();
-    json!({"files": f, "folders": d, "data": data_dir(), "links": !cfg!(target_os = "macos")})
+    let k = only_yours();
+    json!({"files": f, "folders": d, "data": data_dir(), "links": !cfg!(target_os = "macos"), "kept": k.iter().map(|x| x.0).collect::<Vec<_>>(), "kept_in": kept_folder()})
 }
 pub fn uninstall() -> Res<Value> {
+    if !crate::safe::settle(Duration::from_secs(60), || true) {
+        return err("ModHub is still putting mods in place. Try again when that's done.");
+    }
+    let to = kept_folder();
+    for (n, p) in only_yours() {
+        copy_dir(&p, &to.join(n)).map_err(|e| UserError(format!("ModHub couldn't move your {} somewhere safe, so nothing was removed. ({e})", n.to_lowercase())))?;
+    }
     let (files, dirs) = mine();
     share::unregister();
     let later: Vec<PathBuf> = files.into_iter().filter(|f| fs::remove_file(f).is_err()).collect();
@@ -483,12 +512,12 @@ pub fn publish_notice(b: &Value) -> Res<Value> {
 }
 
 /// World backups, made before a port goes into an instance you've already played.
-pub fn backup_worlds(job: &Job, game: &Path) {
+pub fn backup_worlds(job: &Job, game: &Path) -> bool {
     let saves = game.join("saves");
     let mut files = vec![];
     crate::install::walk(&saves, &mut files);
     if files.is_empty() {
-        return;
+        return true;
     }
     job.log("Backing up your worlds first...");
     let go = || -> Res<()> {
@@ -517,7 +546,7 @@ pub fn backup_worlds(job: &Job, game: &Path) {
         Ok(())
     };
     match go() {
-        Ok(()) => job.log("Your worlds are backed up."),
-        Err(e) => job.log(format!("Couldn't back up your worlds: {e}")),
+        Ok(()) => { job.log("Your worlds are backed up."); true }
+        Err(e) => { job.log(format!("Couldn't back up your worlds: {e}")); false }
     }
 }

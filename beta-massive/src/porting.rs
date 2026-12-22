@@ -665,6 +665,10 @@ impl Tools<'_> {
         let mut c = if cfg!(windows) { let mut c = Command::new("cmd"); c.arg("/c").arg(&wrapper); c } else { Command::new(&wrapper) };
         let path = std::env::join_paths(std::iter::once(home.join("bin")).chain(std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()))).unwrap_or_default();
         let log = tempfile::NamedTempFile::new()?;
+        // nothing from your own setup that a build doesn't need, like tokens other programs keep there
+        const NEEDS: &[&str] = &["HOME", "USER", "LOGNAME", "USERPROFILE", "USERNAME", "HOMEDRIVE", "HOMEPATH", "SYSTEMROOT", "SYSTEMDRIVE", "WINDIR", "COMSPEC", "PATHEXT", "TEMP", "TMP", "TMPDIR", "APPDATA", "LOCALAPPDATA",
+            "PROGRAMDATA", "PROGRAMFILES", "PROGRAMFILES(X86)", "PROGRAMW6432", "ALLUSERSPROFILE", "PUBLIC", "PROCESSOR_ARCHITECTURE", "NUMBER_OF_PROCESSORS", "OS", "LANG", "LC_ALL", "HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "JAVA_TOOL_OPTIONS"];
+        c.env_clear().envs(std::env::vars_os().filter(|(k, _)| k.to_str().is_some_and(|k| NEEDS.contains(&k.to_uppercase().as_str()))));
         c.args(task.split(' ')).args(["--console=plain", "--no-daemon", "--stacktrace"]).current_dir(&self.folder).env("JAVA_HOME", &home).env("PATH", path).env("GRADLE_OPTS", "-Dorg.gradle.daemon=false")
             .stdin(Stdio::null()).stdout(log.reopen()?).stderr(log.reopen()?);
         #[cfg(unix)]

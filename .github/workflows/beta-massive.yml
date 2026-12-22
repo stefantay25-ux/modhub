@@ -17,7 +17,7 @@ jobs:
       - run: pip install pillow && python3 parity/rules.py && cargo test --locked && cargo build --locked && python3 parity/compare.py | tee /tmp/out && ! grep -q '^DIFF' /tmp/out
         shell: bash
         working-directory: beta-massive
-      - run: python3 parity/features.py
+      - run: python3 parity/safety.py && python3 parity/features.py
         working-directory: beta-massive
       - run: pip install playwright && playwright install --with-deps chromium && python3 parity/page.py
         working-directory: beta-massive

@@ -181,3 +181,29 @@ function palSettings(add) {
   (S.installs || []).filter(r => !r.export).forEach(r => add("Installed", `Mod settings in ${r.name}`, () => { go("installed packs"); after(() => openTools(r.id, "cfg")); }, {ico: navIcon("settings"), s: `Minecraft ${r.version}`}));
   add("Actions", "Give feedback", () => $("#fbBtn").click(), {ico: ICON.file});
 }
+
+/* ---------- 5.0: an install that was cut off, or a damaged library ---------- */
+function careCards(X) {
+  const cut = (S.unfinished || []).map(u => {
+    const busy = u.working || !u.error;
+    return `<div class="catch rise" data-uf="${esc(u.id)}"><div class="ico">${busy ? `<span class="spin"></span>` : "!"}</div>
+      <div class="grow"><b>${busy ? "Finishing" : "Couldn't finish"} ${esc(u.name)}</b><p>${busy ? "ModHub was closed partway through, so it's putting the rest in place. Close Minecraft if it's open." : esc(u.error)}</p></div>
+      ${busy ? "" : `<button class="btn go sm" data-ufgo>Try again</button><button class="x" data-ufx title="Dismiss" aria-label="Dismiss">${X}</button>`}</div>`;
+  }).join("");
+  const n = S.library_note;
+  return cut + (n ? `<div class="catch rise" data-ln><div class="ico">!</div><div class="grow"><b>${n.found ? "ModHub got your modpacks back" : "Your saved modpacks couldn't be read"}</b>
+    <p>${n.found ? `The file they're saved in was damaged, so ModHub went back to the copy from ${esc(n.from.replace(/-(\d\d)$/, ":$1"))}. Check that nothing's missing.` : "The file was damaged. ModHub kept it, and what you've installed still works. If you have a backup, restore it in Settings."}</p></div>
+    <button class="x" data-lnx title="Dismiss" aria-label="Dismiss">${X}</button></div>` : "");
+}
+let ufTimer = null;
+function wireCareCards() {
+  const again = async f => { try { await f(); } catch (e) { toast(e.message); } S = await api("/api/state"); renderCatchUp(); renderHome(); };
+  $$("[data-uf]").forEach(c => {
+    const go = c.querySelector("[data-ufgo]"), x = c.querySelector("[data-ufx]"), id = c.dataset.uf;
+    if (go) go.onclick = () => { go.disabled = true; go.innerHTML = `<span class="spin"></span>`; again(async () => follow((await api("/api/unfinished/finish", {id})).job)); };
+    if (x) x.onclick = () => again(() => api("/api/unfinished/dismiss", {id}));
+  });
+  const ln = $("[data-lnx]"); if (ln) ln.onclick = () => again(() => api("/api/library_note/dismiss"));
+  clearTimeout(ufTimer);
+  if ((S.unfinished || []).some(u => u.working || !u.error)) ufTimer = setTimeout(() => again(async () => {}), 2000);
+}

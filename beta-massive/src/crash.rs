@@ -219,7 +219,7 @@ fn roll_back(job: &Job, rec: &Value, culprits: &[Value], dir: &Path) -> Vec<Stri
             continue;
         }
         if new != file {
-            let _ = fs::remove_file(dir.join(&file));
+            crate::safe::remove(dir, &file);
         }
         let mut m = read_json(&dir.join(MANIFEST)).unwrap_or(json!({}));
         m[&key] = json!(new);
@@ -244,6 +244,10 @@ fn roll_back(job: &Job, rec: &Value, culprits: &[Value], dir: &Path) -> Vec<Stri
 pub fn autofix(job: &Job, iid: &str, t: &str) -> Res<Value> {
     let rec = instance(iid).ok().filter(|r| !text(&r["path"]).is_empty()).ok_or(UserError("ModHub can't change that instance.".into()))?;
     let dir = PathBuf::from(text(&rec["path"]));
+    let _held = crate::safe::hold(job, iid);
+    if running_in(dir.parent().unwrap_or(&dir)) {
+        return err("Minecraft is open, and it keeps its mods in use. Close it, then try again.");
+    }
     let (gv, loader) = (text(&rec["version"]), text(&rec["loader"]));
     let actions = parse_errors(t, &dir);
     let d = diagnose(t, &dir);
@@ -259,6 +263,10 @@ pub fn autofix(job: &Job, iid: &str, t: &str) -> Res<Value> {
     for a in actions.iter().filter(|a| a["type"] == "remove") {
         let on = low(&a["on"]);
         if sorted.contains(&on) || !dir.join(text(&a["file"])).exists() {
+            continue;
+        }
+        // a mod you added yourself is only turned off by you
+        if !read_json(&dir.join(MANIFEST)).is_some_and(|m| m.as_object().is_some_and(|m| m.values().any(|v| *v == a["file"]))) {
             continue;
         }
         let wrong = check_mods(&dir, &gv, &loader).iter().map(about).any(|k| k.1 == on || k.2 == on);
@@ -284,7 +292,7 @@ pub fn autofix(job: &Job, iid: &str, t: &str) -> Res<Value> {
 }
 
 fn short(ps: &[Value]) -> Vec<Value> {
-    ps.iter().map(|p| json!({"message": p["message"], "file": p["file"], "mod": p["mod"]})).collect()
+    ps.iter().map(|p| { let mut o = json!({"message": p["message"], "file": p["file"], "mod": p["mod"]}); for k in ["tip", "copies"] { if !p[k].is_null() { o[k] = p[k].clone(); } } o }).collect()
 }
 fn outcome(fixed: usize, still: usize) -> &'static str {
     if fixed == 0 { "failed" } else if still == 0 { "fixed" } else { "partly" }
@@ -312,9 +320,22 @@ pub fn start_autofix(iid: &str, t: String) -> Value {
 
 /// Is the game open? (Then ModHub leaves its files alone.)
 pub fn minecraft_running() -> bool {
+    !running().is_empty()
+}
+/// Is the game open in this folder? If a game doesn't say which folder it uses, it could be this one.
+pub fn running_in(game: &Path) -> bool {
+    let g = game.to_string_lossy().to_lowercase();
+    running().iter().any(|l| l.contains(&g) || !l.contains("--gamedir"))
+}
+fn running() -> Vec<String> {
+    if cfg!(debug_assertions) {
+        if let Ok(t) = std::env::var("MODHUB_TEST_RUNNING") {
+            return fs::read_to_string(t).unwrap_or_default().lines().map(str::to_lowercase).collect(); // tests: a pretend list of open games
+        }
+    }
     let mut c = if cfg!(windows) { let mut c = Command::new("tasklist"); c.args(["/V", "/FO", "CSV", "/NH"]); c } else { let mut c = Command::new("ps"); c.args(["-axo", "command"]); c };
-    let Ok(o) = quiet(&mut c).output() else { return false };
-    String::from_utf8_lossy(&o.stdout).to_lowercase().lines().any(|l| if cfg!(windows) { (l.contains("javaw.exe") || l.contains("java.exe")) && l.contains("minecraft") } else { l.contains("java") && (l.contains("minecraft") || l.contains("net.fabricmc")) })
+    let Ok(o) = quiet(&mut c).output() else { return vec![] };
+    String::from_utf8_lossy(&o.stdout).to_lowercase().lines().filter(|l| !l.contains("gradle")).filter(|l| if cfg!(windows) { (l.contains("javaw.exe") || l.contains("java.exe")) && l.contains("minecraft") } else { l.contains("java") && (l.contains("minecraft") || l.contains("net.fabricmc")) }).map(String::from).collect()
 }
 
 fn stamp(p: &Path) -> f64 {
@@ -331,6 +352,17 @@ pub fn head(s: &str, n: usize) -> &str {
     &s[..(0..=n.min(s.len())).rev().find(|i| s.is_char_boundary(*i)).unwrap_or(0)]
 }
 
+/// Did this run of the game end in an error? Plenty of harmless problems are logged while playing, so an error only
+/// counts if the game didn't close normally after it, and the milder ones only right at the end.
+fn ended_badly(log: &str) -> bool {
+    let Some(at) = MARKERS.iter().filter_map(|m| log.rfind(m)).max() else { return false };
+    if log.rfind("Stopping!").is_some_and(|s| s > at) {
+        return false;
+    }
+    let mild = |m: &str| m.starts_with("Mixin");
+    MARKERS.iter().any(|m| !mild(m) && log.contains(m)) || log[at..].lines().count() < 120
+}
+
 /// The newest crash report, or the game log if the last run ended in an error.
 fn newest_crash(game: &Path, after: f64) -> Option<(PathBuf, String)> {
     let mut c: Vec<PathBuf> = fs::read_dir(game.join("crash-reports")).into_iter().flatten().flatten().map(|e| e.path())
@@ -344,7 +376,7 @@ fn newest_crash(game: &Path, after: f64) -> Option<(PathBuf, String)> {
         let Some(t) = read_lossy(&f) else { continue };
         if f.ends_with("latest.log") {
             let t = tail(&t, 60000);
-            if MARKERS.iter().any(|m| t.contains(m)) {
+            if ended_badly(t) {
                 return Some((f.clone(), t.into()));
             }
             continue;
@@ -356,6 +388,9 @@ fn newest_crash(game: &Path, after: f64) -> Option<(PathBuf, String)> {
 
 pub fn scan() {
     let recs: Vec<Value> = list(&cfg().0["installs"]).iter().filter(|r| !is_export(r)).cloned().collect();
+    if recs.is_empty() || minecraft_running() {
+        return; // nothing to say, or change, until the game is closed
+    }
     for r in recs {
         let mods = PathBuf::from(text(&r["path"]));
         let since = chrono::DateTime::parse_from_rfc3339(&text(&r["updated"])).map(|t| t.timestamp() as f64).unwrap_or(0.0);
@@ -423,6 +458,7 @@ pub fn precheck() {
             set_checked(&text(&r["id"]), &sig);
             continue;
         }
+        let Ok(_held) = crate::safe::try_hold(&text(&r["id"])) else { continue };
         let j = Job::default();
         j.log(format!("{}'s mods changed. Checking them before you play...", text(&r["name"])));
         let ps = check_and_fix(&j, &dir, &text(&r["version"]), &text(&r["loader"]), true);

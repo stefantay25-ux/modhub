@@ -5,7 +5,7 @@ use crate::files::*;
 use crate::jobs::Job;
 use crate::modrinth::*;
 use crate::net::{download, enc, get, MODRINTH};
-use crate::{err, loader_name, pmap, re, Res, UserError, LOADERS};
+use crate::{err, loader_name, pmap, re, safe, Res, UserError, LOADERS};
 use serde_json::{json, Map, Value};
 use std::collections::{HashMap, HashSet};
 use std::fs;
@@ -229,9 +229,22 @@ enum Did {
 /// Put these items into a folder and tidy up the versions they replace. Returns the folder's record of what's whose.
 fn place(job: &Job, folder: &Path, items: &mut [Value], which: &[usize], managed: bool, from: f64, to: f64) -> Res<(Map<String, Value>, Vec<usize>)> {
     fs::create_dir_all(folder)?;
+    safe::sweep(folder);
     let (mut manifest, mut versions) = if managed { (map_at(&folder.join(MANIFEST)), map_at(&folder.join(VERSIONS))) } else { Default::default() };
     let done = AtomicUsize::new(0);
     let all: &[Value] = items;
+    let known: HashSet<String> = manifest.values().map(text).chain(safe::leftovers(folder)).collect();
+    // a file with the same name that ModHub didn't put there is yours: keep it, under another name
+    let aside = |target: &Path| -> std::io::Result<()> {
+        let n = target.file_name().unwrap_or_default().to_string_lossy().into_owned();
+        if !managed || !target.exists() || known.contains(&n) {
+            return Ok(());
+        }
+        let to = (1..).map(|i| folder.join(if i == 1 { format!("{n}.before-modhub") } else { format!("{n}.before-modhub-{i}") })).find(|p| !p.exists()).unwrap();
+        fs::rename(target, &to)?;
+        job.log(format!("    kept your own {n} as {}", to.file_name().unwrap().to_string_lossy()));
+        Ok(())
+    };
     let did = pmap(which, AT_ONCE, |&i| {
         let it = &all[i];
         let (f, name, ver) = (&it["file"], text(&it["name"]), text(&it["version"]));
@@ -242,7 +255,7 @@ fn place(job: &Job, folder: &Path, items: &mut [Value], which: &[usize], managed
                 job.log(format!("  = {name} ({label}, already there)"));
                 Did::Had
             } else {
-                match fs::copy(src, &target) {
+                match aside(&target).and_then(|_| copy_whole(Path::new(src), &target)) {
                     Ok(_) => { job.log(format!("  + {name} ({label})")); Did::Put }
                     Err(e) => Did::Failed(format!("copying it failed: {e}")),
                 }
@@ -254,7 +267,7 @@ fn place(job: &Job, folder: &Path, items: &mut [Value], which: &[usize], managed
             job.log(format!("  = {name} (already there)"));
             Did::Had
         } else {
-            match download(f["url"].as_str().unwrap_or(""), &target, f["sha1"].as_str()) {
+            match aside(&target).map_err(UserError::from).and_then(|_| download(f["url"].as_str().unwrap_or(""), &target, f["sha1"].as_str())) {
                 Ok(()) => {
                     job.log(if ver.to_lowercase().starts_with(&name.to_lowercase()) { format!("  + {ver}") } else { format!("  + {name} {ver}") });
                     Did::Put
@@ -293,8 +306,12 @@ fn place(job: &Job, folder: &Path, items: &mut [Value], which: &[usize], managed
         }
         if let Some(o) = old.filter(|o| *o != file && !o.contains(['/', '\\']) && o != ".." && folder.join(o).exists()) {
             // only ModHub's own older copy, and only if nothing else in this install uses that name
-            if !manifest.iter().any(|(k, v)| *k != key && *v == o.as_str()) && fs::remove_file(folder.join(&o)).is_ok() {
-                job.log(format!("    removed older copy {o}"));
+            if !manifest.iter().any(|(k, v)| *k != key && *v == o.as_str()) {
+                if safe::remove(folder, &o) {
+                    job.log(format!("    removed older copy {o}"));
+                } else {
+                    job.log(format!("    ! {o} is still in use, so it couldn't be removed yet"));
+                }
             }
         }
         manifest.insert(key.clone(), json!(file));
@@ -322,7 +339,7 @@ fn take_out(job: &Job, mods: &Path, before: &[Value], items: &[Value]) {
             let Some(f) = m.shift_remove(k).map(|f| text(&f)) else { continue };
             v.shift_remove(k);
             hit = true;
-            if safe_filename(&f).is_ok_and(|s| s == f) && !m.values().any(|x| *x == f.as_str()) && fs::remove_file(dir.join(&f)).is_ok() {
+            if safe_filename(&f).is_ok_and(|s| s == f) && !m.values().any(|x| *x == f.as_str()) && dir.join(&f).exists() && safe::remove(&dir, &f) {
                 job.log(format!("  - {f} (not in the modpack any more)"));
                 job.changed(re!(r"\.(jar|zip)$").replace(&f, "").as_ref());
             }
@@ -350,7 +367,7 @@ fn install_mods(job: &Job, mods: &Path, items: &mut [Value], managed: bool) -> R
         match ids.iter().find_map(|id| seen.get(id).copied()) {
             Some(k) if items[k]["file"]["filename"] != items[i]["file"]["filename"] && path.exists() => {
                 let kept = text(&items[k]["name"]);
-                let _ = fs::remove_file(&path);
+                safe::remove(mods, &text(&items[i]["file"]["filename"]));
                 items[i]["status"] = json!("duplicate");
                 note(&mut items[i], format!("same mod as {kept}, kept that one"));
                 manifest.shift_remove(&text(&items[i]["key"]));
@@ -534,6 +551,29 @@ pub fn prism_instances(cfg: &Value) -> Res<PathBuf> {
     Ok(base.join(inst)) // an absolute folder replaces the base
 }
 
+/// Marks a Prism instance ModHub made, so it never takes over one of yours.
+const PRISM_MARK: &str = "modhub-instance.json";
+/// The name to use in Prism: another one if you already have an instance called that.
+fn prism_name(cfg: &Value, name: &str) -> String {
+    let Ok(root) = prism_instances(cfg) else { return name.into() };
+    let free = |n: &str| {
+        let d = root.join(safe_name(n));
+        !d.exists() || d.join(PRISM_MARK).exists() || list(&cfg["installs"]).iter().any(|r| r["id"] == format!("prism:{}", n.to_lowercase()).as_str())
+    };
+    std::iter::once(name.to_string()).chain((2..).map(|i| format!("{name} ({i})"))).find(|n| free(n)).unwrap()
+}
+/// Opening a world in another Minecraft can change it for good, so it's backed up before the version moves.
+fn guard_worlds(job: &Job, game: &Path, old: &str, new: &str) -> Res<()> {
+    if old.is_empty() || old == new || !game.join("saves").is_dir() {
+        return Ok(());
+    }
+    job.log(format!("This one moves from Minecraft {old} to {new}."));
+    if !crate::app::backup_worlds(job, game) {
+        return err("ModHub couldn't back up your worlds, so it didn't change the Minecraft version. Check that there's enough space, then try again.");
+    }
+    Ok(())
+}
+
 fn prism(c: &mut Ctx) -> Res<PathBuf> {
     let root = prism_instances(&c.cfg)?;
     let (gv, loader) = (c.gv.as_str(), c.loader.as_str());
@@ -553,7 +593,31 @@ fn prism(c: &mut Ctx) -> Res<PathBuf> {
     }
     comps.push(json!({"uid": uid, "version": lv}));
     let inst = root.join(safe_name(&c.name));
-    write_json(&inst.join("mmc-pack.json"), &json!({"formatVersion": 1, "components": comps}))?;
+    // an instance that's already there keeps everything you've added to it; only Minecraft and the loader move
+    let mut pack = read_json(&inst.join("mmc-pack.json")).filter(|p| p["components"].is_array()).unwrap_or(json!({"formatVersion": 1, "components": []}));
+    let have = pack["components"].as_array_mut().unwrap();
+    let old = have.iter().find(|x| x["uid"] == "net.minecraft").map(|x| text(&x["version"])).unwrap_or_default();
+    guard_worlds(c.job, &inst.join(".minecraft"), &old, &c.gv)?;
+    guard_worlds(c.job, &inst.join("minecraft"), &old, &c.gv)?;
+    const LOADER_UIDS: [&str; 5] = ["net.fabricmc.fabric-loader", "org.quiltmc.quilt-loader", "net.minecraftforge", "net.neoforged", "net.fabricmc.intermediary"];
+    have.retain(|x| !LOADER_UIDS.iter().any(|u| x["uid"] == *u) || comps.iter().any(|y| y["uid"] == x["uid"]));
+    for y in comps {
+        match have.iter_mut().find(|x| x["uid"] == y["uid"]) {
+            Some(x) => {
+                // a newer loader that you chose yourself stays
+                let keep = x["uid"] == uid && old == c.gv && crate::version_tuple(&text(&x["version"])) > crate::version_tuple(&text(&y["version"]));
+                if !keep && x["version"] != y["version"] {
+                    x["version"] = y["version"].clone();
+                    for k in ["cachedName", "cachedVersion", "cachedRequires"] {
+                        x.as_object_mut().unwrap().shift_remove(k);
+                    }
+                }
+            }
+            None => have.push(y),
+        }
+    }
+    write_json(&inst.join("mmc-pack.json"), &pack)?;
+    write_json(&inst.join(PRISM_MARK), &json!({"made_with": "ModHub"}))?;
     let ini = inst.join("instance.cfg");
     if !ini.exists() {
         fs::write(ini, format!("[General]\nConfigVersion=1.2\nInstanceType=OneSix\nname={}\niconKey=default\n", c.title))?;
@@ -693,6 +757,14 @@ pub fn folder_sig(folder: &Path) -> String {
 }
 
 pub fn install(job: &Job, req: &Value, remember: bool) -> Res<Value> {
+    let mut begun = None;
+    let r = put_in(job, req, remember, &mut begun);
+    if let (Err(e), Some(id)) = (&r, &begun) {
+        safe::failed(id, &e.0); // some files may have changed already: offer to finish it
+    }
+    r
+}
+fn put_in(job: &Job, req: &Value, remember: bool, begun: &mut Option<String>) -> Res<Value> {
     let s = |k: &str| text(&req[k]).trim().to_string();
     let (gv, loader, launcher) = (s("version"), s("loader"), s("launcher"));
     if gv.is_empty() {
@@ -702,9 +774,8 @@ pub fn install(job: &Job, req: &Value, remember: bool) -> Res<Value> {
         return err("Pick a mod loader.");
     }
     let Some(l) = LAUNCHERS.iter().find(|l| l.id == launcher) else { return err("Pick a launcher.") };
-    let (snap, lid, lname, favs) = {
+    let (lid, lname) = {
         let mut c = cfg();
-        let snap = c.0.clone();
         if remember {
             if crate::api::newest_release().as_deref() == Some(&gv) {
                 c.0["seen_newest"] = json!(gv);
@@ -718,14 +789,28 @@ pub fn install(job: &Job, req: &Value, remember: bool) -> Res<Value> {
             c.save()?;
         }
         let lid = Some(s("loadout")).filter(|l| c.loadouts().contains_key(l)).unwrap_or(c.active());
-        let lo = &c.loadouts()[&lid];
-        (snap, lid.clone(), text(&lo["name"]), list(&lo["favorites"]).to_vec())
+        let n = text(&c.loadouts()[&lid]["name"]);
+        (lid, n)
+    };
+    let name = Some(s("name")).filter(|n| !n.is_empty()).unwrap_or_else(|| if lname == "My mods" { format!("ModHub {gv}") } else { format!("{lname} {gv}") });
+    let wanted = name;
+    let name = if launcher == "prism" { prism_name(&cfg().0.clone(), &wanted) } else { wanted.clone() };
+    let title = Some(s("title").chars().take(40).collect::<String>()).filter(|t| !t.is_empty() && name == wanted).unwrap_or(name.clone());
+    // one change at a time in each place; what you've picked is read after the last one is done
+    let iid = install_id(l, &s("folder"), &name);
+    let _held = safe::hold(job, &iid);
+    let (snap, favs) = {
+        let c = cfg();
+        (c.0.clone(), c.loadouts().get(&lid).map(|l| list(&l["favorites"]).to_vec()).unwrap_or_default())
     };
     if favs.is_empty() {
         return err(format!("The modpack \"{lname}\" is empty. Add some mods on My mods first."));
     }
-    let name = Some(s("name")).filter(|n| !n.is_empty()).unwrap_or_else(|| if lname == "My mods" { format!("ModHub {gv}") } else { format!("{lname} {gv}") });
-    let title = Some(s("title").chars().take(40).collect::<String>()).filter(|t| !t.is_empty()).unwrap_or(name.clone());
+    let before = list(&snap["installs"]).iter().find(|r| r["id"] == iid.as_str()).cloned().unwrap_or(Value::Null);
+    let there = if l.folder { expand(&s("folder")) } else { PathBuf::from(text(&before["path"])) };
+    if !crate::compat::jars_in(&there).is_empty() && crate::crash::running_in(there.parent().unwrap_or(&there)) {
+        return err("Minecraft is open, and it keeps its mods in use. Close it, then try again.");
+    }
     let mut c = Ctx { job, cfg: snap, gv: gv.clone(), loader: loader.clone(), name, title, folder: s("folder"), open: PathBuf::new(), message: String::new(), stage: None, lv: String::new() };
     job.log(format!("Installing {lname} for Minecraft {gv} ({loader}) -> {}", l.name));
     let u0 = job.updates().len();
@@ -742,7 +827,6 @@ pub fn install(job: &Job, req: &Value, remember: bool) -> Res<Value> {
         return err(format!("Nothing in \"{lname}\" has a {gv} {loader} version yet. Nothing was installed."));
     }
     job.progress(0.48);
-    let iid = install_id(l, &c.folder, &c.name);
     let home = if l.export { imported(&c.cfg, &launcher, &iid, &gv, &loader) } else { None };
     let export_now = l.export && home.is_none();
     let mods = match launcher.as_str() {
@@ -764,6 +848,20 @@ pub fn install(job: &Job, req: &Value, remember: bool) -> Res<Value> {
             p
         }
     };
+    if c.name != wanted {
+        c.message += &format!(" You already had an instance called \"{wanted}\", so ModHub left that one alone.");
+    }
+    if !export_now {
+        if launcher != "prism" && before["path"] == json!(mods) {
+            guard_worlds(job, mods.parent().unwrap_or(&mods), &text(&before["version"]), &gv)?;
+        }
+        let mut again = req.clone();
+        for (k, v) in [("loadout", &lid), ("name", &c.name), ("title", &c.title)] {
+            again[k] = json!(v);
+        }
+        safe::begin(&iid, &c.title, &again);
+        *begun = Some(iid.clone());
+    }
     let mut brought = vec![];
     if !s("settings_from").is_empty() && launcher != "lunar" {
         match copy_settings(job, Path::new(&s("settings_from")), mods.parent().unwrap_or(&mods)) {
@@ -796,6 +894,7 @@ pub fn install(job: &Job, req: &Value, remember: bool) -> Res<Value> {
     job.log(format!("Done! {added} installed."));
     let updates = job.updates()[u0..].to_vec();
     record(&c, l, &iid, export_now, &lid, &lname, &mods, &items, &updates)?;
+    safe::finished(&iid);
     Ok(json!({"items": items, "message": c.message, "open": c.open, "changes": job.changes(), "install_id": iid, "problems": problems,
               "export": export_now, "brought": brought, "updates": updates}))
 }
@@ -821,7 +920,7 @@ fn record(c: &Ctx, l: &Launcher, iid: &str, export: bool, lid: &str, lname: &str
     r["keys"] = json!(items.iter().map(|i| &i["key"]).collect::<Vec<_>>());
     // what you had picked, so ModHub can tell when your modpack has changed since
     r["picked"] = json!(list(&g.0["loadouts"][lid]["favorites"]).iter().map(|f| format!("{}:{}", text(&f["source"]), text(&f["id"]))).collect::<Vec<_>>());
-    r["disabled"] = old.get("disabled").cloned().unwrap_or(json!([]));
+    r["disabled"] = json!(still_off(&old));
     let sig = folder_sig(mods);
     if !export && !sig.is_empty() {
         r["checked_sig"] = json!(sig);
@@ -956,9 +1055,16 @@ fn imported(c: &Value, launcher: &str, iid: &str, gv: &str, loader: &str) -> Opt
     Some(p)
 }
 
+/// The mods you turned off here. One whose file is back under its own name has been turned on again.
+pub fn still_off(r: &Value) -> Vec<Value> {
+    let dir = PathBuf::from(text(&r["path"]));
+    let m = map_at(&dir.join(MANIFEST));
+    list(&r["disabled"]).iter().filter(|k| !k.as_str().and_then(|k| m.get(k)).is_some_and(|f| dir.join(text(f)).is_file())).cloned().collect()
+}
+
 pub fn request(r: &Value) -> Value {
     json!({"version": r["version"], "loader": r["loader"], "launcher": r["launcher"], "name": r["key_name"].as_str().filter(|s| !s.is_empty()).unwrap_or(r["name"].as_str().unwrap_or("")),
-           "title": r["name"], "folder": r["folder"], "loadout": r["loadout"], "skip": list(&r["disabled"])})
+           "title": r["name"], "folder": r["folder"], "loadout": r["loadout"], "skip": still_off(r)})
 }
 
 pub fn update_one(job: &Job, iid: &str) -> Res<Value> {

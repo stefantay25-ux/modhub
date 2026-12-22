@@ -2817,15 +2817,18 @@ async function openPortModhub(item, gv, ldr) {
       <p class="help">Small updates usually take a few minutes. Mods built on parts of the game that changed a lot take longer, and some can't be ported; ModHub stops and says why. Ports are for your own use only.</p>
       <p class="help">Have a paid Claude plan? You can also <button class="linkish" id="useCC">port with Claude Code</button>, with a guide to setting it up.</p>
     </details>
+    ${info.repo ? `<div class="banner warn" style="margin:14px 0"><div class="grow"><b>Only port mods you trust</b><p>To build this mod, your computer runs code from its author, ${esc(new URL(info.repo).pathname.split("/")[1] || "the author")}. That code can do anything you can on this computer, just like running a program you downloaded.</p>
+      <label class="check" style="margin:10px 0 0"><input type="checkbox" id="portOk"> I trust this mod's author</label></div></div>` : ""}
     <div id="portOut"></div>
     <details class="notes" style="margin-top:14px"><summary>Already have an updated jar? Add it instead</summary>
       <div class="picker" style="margin-top:10px"><input id="jarPath" placeholder="Choose the .jar file"><button class="btn" data-browse="#jarPath" data-kind="file" data-title="Choose the updated mod jar">Browse</button><button class="btn go" id="addJar">Add</button></div>
     </details>
     <div class="foot">
       <button class="btn quiet" data-close>Cancel</button>
-      <button class="btn go" id="portGo" ${info.repo ? "" : "disabled"}>Start porting</button>
+      <button class="btn go" id="portGo" disabled>Start porting</button>
     </div>`;
-  $("#portKey").appendChild(aiKeyBox(st, ns => { st = ns; $("#portGo").disabled = !info.repo; }));
+  $("#portKey").appendChild(aiKeyBox(st, ns => { st = ns; }));
+  if ($("#portOk")) $("#portOk").onchange = e => { $("#portGo").disabled = !e.target.checked; };
   $("#useCC").onclick = async () => { await setEngine("claude_code"); openPort(item, gv, ldr); };
   $("#addJar").onclick = async () => {
     try {
@@ -2836,7 +2839,7 @@ async function openPortModhub(item, gv, ldr) {
   $("#portGo").onclick = async () => {
     const b = $("#portGo"); b.disabled = true; b.innerHTML = `<span class="spin"></span> Downloading the source`;
     try {
-      const {job} = await api("/api/port/start_builtin", {key: item.key, version: gv, loader: ldr});
+      const {job} = await api("/api/port/start_builtin", {key: item.key, version: gv, loader: ldr, agree: $("#portOk").checked});
       await follow(job);
       closeModals(); toast(`ModHub is porting ${info.name}. Follow along here.`); go("ports");
     } catch (e) {
@@ -2900,6 +2903,8 @@ async function openPort(item, gv, ldr) {
     </div>
     ${!t.claude || !t.git ? ccGuide(t, true) : ""}
     <p class="help">Small updates usually take a few minutes. Mods built on parts of the game that changed a lot can take much longer, and some can't be ported. Ports are for your own use only.</p>
+    ${info.repo ? `<div class="banner warn" style="margin:14px 0"><div class="grow"><b>Only port mods you trust</b><p>To build this mod, your computer runs code from its author, ${esc(new URL(info.repo).pathname.split("/")[1] || "the author")}. That code can do anything you can on this computer, just like running a program you downloaded.</p>
+      <label class="check" style="margin:10px 0 0"><input type="checkbox" id="portOk"> I trust this mod's author</label></div></div>` : ""}
     <div id="portOut"></div>
     <details class="notes" style="margin-top:14px"><summary>Already have an updated jar? Add it instead</summary>
       <div class="picker" style="margin-top:10px"><input id="jarPath" placeholder="Choose the .jar file"><button class="btn" data-browse="#jarPath" data-kind="file" data-title="Choose the updated mod jar">Browse</button><button class="btn go" id="addJar">Add</button></div>
@@ -3761,14 +3766,19 @@ function drawSync() {
       <div><h4>Copy to</h4>${places.filter(p => p.id !== SYNC.src).map(p => `<label class="sync-row"><input type="checkbox" data-to="${esc(p.id)}" ${SYNC.to.has(p.id) ? "checked" : ""}><span class="grow"><b>${esc(p.name)}</b><small>${esc(p.sub)}</small></span></label>`).join("")}</div>
     </div>
     <div class="actions"><button class="btn go" id="syncGo">Copy now</button></div>
-    <div class="sync-auto"><label class="check"><input type="checkbox" id="syncAuto" ${d.auto ? "checked" : ""}> <span><b>Keep them in sync</b><small>When you change a key or mod setting in ${d.auto && members.size ? "any of these" : "the installed packs above"}, ModHub copies it to the others after you quit the game.</small></span></label></div>`;
-  $("#syncFoot").textContent = d.last ? `Last synced ${timeAgo(d.last.at)}: ${d.last.from} to ${d.last.to.length ? d.last.to.join(", ") : "nowhere"}.` : "ModHub keeps a copy of each original settings file.";
+    <div class="sync-auto"><label class="check"><input type="checkbox" id="syncAuto" ${d.auto ? "checked" : ""}> <span><b>Keep them in sync</b><small>When you change a key or mod setting in ${d.auto && members.size ? "any of these" : "the installed packs above"}, ModHub copies just that one to the others after you quit the game.</small></span></label></div>`;
+  $("#syncFoot").textContent = d.last ? `Last synced ${timeAgo(d.last.at)}: ${d.last.from} to ${d.last.to.length ? d.last.to.join(", ") : "nowhere"}.` : "Before anything is replaced, ModHub keeps a copy of it.";
   const what = () => ({keys: $("#swKeys").checked, configs: $("#swCfg").checked});
   $$("[name=syncSrc]").forEach(r => r.onchange = () => { SYNC.src = r.value; SYNC.to = new Set(); drawSync(); });
   $$("[data-to]").forEach(c => c.onchange = () => { c.checked ? SYNC.to.add(c.dataset.to) : SYNC.to.delete(c.dataset.to); });
-  const saveSet = async () => { try { SYNC.data = await api("/api/keysync/set", {auto: $("#syncAuto").checked, members: [SYNC.src, ...SYNC.to], what: what()}); } catch (e) { toast(e.message); } };
+  const saveSet = async () => { try { SYNC.data = await api("/api/keysync/set", {auto: $("#syncAuto").checked, members: [SYNC.src, ...SYNC.to], what: what(), source: SYNC.src}); return true; } catch (e) { toast(e.message); return false; } };
   $("#swKeys").onchange = $("#swCfg").onchange = saveSet;
-  $("#syncAuto").onchange = async () => { await saveSet(); drawSync(); toast($("#syncAuto") && SYNC.data.auto ? "Keybinds and mod settings will stay in sync" : "Syncing turned off"); };
+  $("#syncAuto").onchange = async () => {
+    const on = $("#syncAuto").checked, from = places.find(p => p.id === SYNC.src) || {};
+    if (on && !SYNC.to.size) { $("#syncAuto").checked = false; return toast("Tick at least one place to copy to"); }
+    if (on && !(await askConfirm(`The places you ticked get ${from.name}'s settings now. ModHub keeps a copy of what they had.`, {title: `Start from ${from.name}?`, ok: "Keep in sync"}))) { $("#syncAuto").checked = false; return; }
+    const ok = await saveSet(); drawSync(); if (ok) toast(SYNC.data.auto ? "They'll stay in sync from now on" : "Syncing turned off");
+  };
   $("#syncGo").onclick = async () => {
     const b = $("#syncGo"), to = [...SYNC.to];
     if (!to.length) return toast("Tick at least one place to copy to");
@@ -3797,7 +3807,7 @@ $("#uninstGo").onclick = async () => {
     try {
       const p = await api("/api/uninstall/preview");
       const list = [...p.files, ...p.folders].map(x => `<li><code>${esc(x)}</code></li>`).join("");
-      $("#uninstBody").insertAdjacentHTML("beforeend", `<div class="uninst-list"><p class="help">This removes:</p><ul>${list}${p.links ? "<li>The link setup for modhub:// and .modhub</li>" : ""}</ul><p class="help">Then ModHub closes, and the last files go a few seconds later. There's nothing else to delete.</p></div>`);
+      $("#uninstBody").insertAdjacentHTML("beforeend", `<div class="uninst-list"><p class="help">This removes:</p><ul>${list}${p.links ? "<li>The link setup for modhub:// and .modhub</li>" : ""}</ul>${(p.kept || []).length ? `<p class="help"><b>These are kept for you</b> in <code>${esc(p.kept_in)}</code>: ${esc(p.kept.join(", ").toLowerCase())}.</p>` : ""}<p class="help">Then ModHub closes, and the last files go a few seconds later.</p></div>`);
     } catch (e) { return toast(e.message); }
     b.dataset.sure = "1"; b.textContent = "Yes, remove ModHub"; return;
   }
@@ -3862,13 +3872,14 @@ function drawMods() {
       ${TOOLS.open === m.file ? `<div class="wm-b"><p>${modWhy(m)}</p>
         <div class="wm-cols"><div><h5>It needs</h5>${m.needs_files.length ? m.needs_files.map(f => `<button class="chip" data-jump="${esc(f)}">${esc(n(f))}</button>`).join("") : `<span class="help">Nothing else</span>`}</div>
         <div><h5>Needed by</h5>${m.needed_by.length ? m.needed_by.map(f => `<button class="chip" data-jump="${esc(f)}">${esc(n(f))}</button>`).join("") : `<span class="help">No other mods</span>`}</div></div>
-        ${m.unneeded ? `<button class="btn sm" data-modoff="${esc(m.file)}">Turn it off</button>` : ""}</div>` : ""}
+        ${!m.on ? `<button class="btn sm go" data-modon="${esc(m.file)}">Turn it on</button>` : m.unneeded ? `<button class="btn sm" data-modoff="${esc(m.file)}">Turn it off</button>` : ""}</div>` : ""}
     </div>`).join("")}</div>`;
   $("#toolsFoot").textContent = "Click a mod to see why it's there.";
   const qi = $("#modQ"); qi.oninput = () => { TOOLS.modQ = qi.value; const pos = qi.selectionStart; drawMods(); const x = $("#modQ"); x.focus(); x.setSelectionRange(pos, pos); };
   $$(".wm-h").forEach(b => b.onclick = () => { const f = b.parentElement.dataset.why; TOOLS.open = TOOLS.open === f ? null : f; drawMods(); });
   $$("[data-jump]").forEach(b => b.onclick = () => { TOOLS.open = b.dataset.jump; TOOLS.modQ = ""; drawMods(); const el = $(`[data-why="${CSS.escape(b.dataset.jump)}"]`); if (el) el.scrollIntoView({block: "nearest", behavior: "smooth"}); });
-  $$("[data-modoff]").forEach(b => b.onclick = async () => { try { TOOLS.mods = (await api("/api/instance/mod_off", {id: TOOLS.id, file: b.dataset.modoff})).mods; TOOLS.open = null; drawMods(); toast("Turned it off. You can turn it back on by renaming the file"); } catch (e) { toast(e.message); } });
+  $$("[data-modoff]").forEach(b => b.onclick = async () => { try { TOOLS.mods = (await api("/api/instance/mod_off", {id: TOOLS.id, file: b.dataset.modoff})).mods; TOOLS.open = null; drawMods(); toast("Turned off. You can turn it on again from this list"); } catch (e) { toast(e.message); } });
+  $$("[data-modon]").forEach(b => b.onclick = async () => { try { TOOLS.mods = (await api("/api/instance/mod_on", {id: TOOLS.id, file: b.dataset.modon})).mods; TOOLS.open = null; drawMods(); toast("Turned on again"); } catch (e) { toast(e.message); } });
 }
 
 /* time machine */
@@ -4055,11 +4066,11 @@ function renderCatchUp() {
   // mods for the same version share one row, so ten at once don't fill the page
   const list = [], X = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>`;
   (S.caught_up || []).forEach(c => { const g = list.find(x => x.version === c.version && !!x.auto_added === !!c.auto_added); if (g) g.all.push(c); else list.push({...c, all: [c]}); });
-  const navI = $(".nav[data-tab=home]"), some = list.length || (S.packs || []).some(p => p.update) || (S.live_packs || []).some(l => l.role === "follow" && l.pending && !l.pending.later);
+  const navI = $(".nav[data-tab=home]"), some = list.length || S.library_note || (S.unfinished || []).length || (S.packs || []).some(p => p.update) || (S.live_packs || []).some(l => l.role === "follow" && l.pending && !l.pending.later);
   let dot = navI.querySelector(".msg-dot");
   if (some && !dot) navI.insertAdjacentHTML("beforeend", `<span class="dot-new msg-dot" title="Something new for you"></span>`);
   if (!some && dot) dot.remove();
-  $("#catchUp").innerHTML = packCards() + liveCards() + list.map(c => {
+  $("#catchUp").innerHTML = careCards(X) + packCards() + liveCards() + list.map(c => {
     const has = (S.installs || []).some(r => r.version === c.version && !r.export);
     const many = c.all.length > 1, names = c.all.slice(0, 4).map(x => x.name).join(", ") + (c.all.length > 4 ? ` and ${c.all.length - 4} more` : "");
     const title = many ? `${c.all.length} mods are out for Minecraft ${esc(c.version)}` : `${esc(c.name)} is out for Minecraft ${esc(c.version)}`;
@@ -4068,7 +4079,7 @@ function renderCatchUp() {
       ${c.auto_added ? "" : `<button class="btn go sm" data-capply>${has ? (many ? "Add them" : "Add it") : "Install"}</button>`}
       <button class="x" data-cdismiss title="Dismiss" aria-label="Dismiss">${X}</button></div>`;
   }).join("");
-  wirePackCards();
+  wirePackCards(); wireCareCards();
   $$("#catchUp .live-catch").forEach(el => {
     const lid = el.dataset.lid;
     el.querySelector("[data-lgo]").onclick = ev => applyLive(lid, ev.currentTarget);
@@ -4109,12 +4120,14 @@ function showProblems(problems, ctx = {}) {
   const canTurnOff = ctx.instanceId && !ctx.export;
   const row = (p, i) => {
     const btns = [];
-    if (p.status === "open" && canTurnOff) {
+    if (p.status === "open" && canTurnOff && p.type === "duplicate") (p.copies || []).forEach((f, k) => btns.push(`<button class="btn sm" data-off="${i}" data-file="${esc(f)}">Turn off ${esc((p.versions || [])[k] ? `version ${p.versions[k].split("+")[0]}` : f)}</button>`));
+    else if (p.status === "open" && canTurnOff) {
       btns.push(`<button class="btn sm" data-off="${i}" data-file="${esc(p.file)}">Turn off ${esc(p.mod)}</button>`);
       if (p.type === "conflict" && p.on_file) btns.push(`<button class="btn sm" data-off="${i}" data-file="${esc(p.on_file)}">Turn off ${esc(p.on_name)}</button>`);
     }
     if (p.status === "open" && p.type === "missing") btns.push(`<a class="btn sm quiet" href="https://modrinth.com/mods?q=${encodeURIComponent(p.on)}" target="_blank" rel="noopener">Look for ${esc(p.on)}</a>`);
-    const tip = p.status === "fixed" ? esc(p.fix || "Fixed.")
+    const tip = p.status === "fixed" ? esc(p.fix || "Fixed.") : p.tip ? esc(p.tip)
+      : p.type === "duplicate" ? "Minecraft only needs one. Turn one of them off."
       : p.type === "conflict" ? "These two can't run together right now. Turn one off, or wait for an update."
       : p.type === "minecraft" ? "Turn it off for now, or wait for an update for this version."
       : p.type === "missing" ? "ModHub couldn't find it on Modrinth. Add it yourself, or turn this mod off."
@@ -4139,7 +4152,7 @@ function showProblems(problems, ctx = {}) {
       await api("/api/problems/turn_off", {id: ctx.instanceId, file: b.dataset.file});
       rowEl.className = "prob off";
       rowEl.querySelector(".ic").textContent = "–";
-      rowEl.querySelector(".actions").innerHTML = `<span class="help" style="margin:0">Turned off ${esc(b.textContent.replace("Turn off ", ""))} in this installed pack. ModHub won't add it back here.</span>`;
+      rowEl.querySelector(".actions").innerHTML = `<span class="help" style="margin:0">Turned off ${esc(b.textContent.replace("Turn off ", ""))} here. To turn it on again, open Installed, More, See the mods inside.</span>`;
       toast("Turned off");
     } catch (e) { toast(e.message); b.disabled = false; }
   });
@@ -4196,8 +4209,8 @@ function openCrash(id) {
   const fx = c.autofix || {};
   const culprits = fx.status ? [] : (c.culprits || []);
   const fixedRows = (fx.fixed || []).map(t => `<div class="prob fixed done"><div class="ic">✓</div><div class="grow"><b>${esc(t)}</b></div></div>`).join("");
-  const stillRows = (fx.still || []).map(p => `<div class="prob open"><div class="ic">!</div><div class="grow"><b>${esc(p.message)}</b>
-      ${p.file ? `<div class="actions"><button class="btn sm" data-coff="${esc(p.file)}">Turn off ${esc(p.mod || "this mod")}</button></div>` : ""}</div></div>`).join("");
+  const stillRows = (fx.still || []).map(p => `<div class="prob open"><div class="ic">!</div><div class="grow"><b>${esc(p.message)}</b>${p.tip ? `<p>${esc(p.tip)}</p>` : ""}
+      ${(p.copies || []).length ? `<div class="actions">${p.copies.map(f => `<button class="btn sm" data-coff="${esc(f)}">Turn off ${esc(f)}</button>`).join("")}</div>` : p.file ? `<div class="actions"><button class="btn sm" data-coff="${esc(p.file)}">Turn off ${esc(p.mod || "this mod")}</button></div>` : ""}</div></div>`).join("");
   $("#crashBody").innerHTML = `
     <h2 id="crashTitle">${esc(fx.status === "fixed" ? `ModHub fixed ${c.instance}` : c.title)}</h2>
     <p class="lede">${esc(c.instance)}, Minecraft ${esc(c.version)} with ${LOADER_NAMES[c.loader] || esc(c.loader)}. ${esc(c.kind === "precheck"
@@ -5644,7 +5657,7 @@ $("#shareFileIn").onchange = async e => {
 function showSharePreview(p) {
   const active = (S.loadouts || []).find(l => l.id === S.active_loadout) || {name: "your modpack"};
   const n = p.items.length + (p.own || []).length;
-  $("#sharePrev").innerHTML = `<h4 class="share-h">${esc(p.name)}</h4><p class="help">${plural(n, "item", "items")}${p.missing ? `. ${plural(p.missing, "mod couldn't", "mods couldn't")} be found on Modrinth and won't be added` : ""}.</p>
+  $("#sharePrev").innerHTML = `<h4 class="share-h">${esc(p.name)}</h4><p class="help">${plural(n, "item", "items")}${p.missing ? `. ${plural(p.missing, "mod couldn't", "mods couldn't")} be found on Modrinth and won't be added` : ""}. ModHub adds the mods, in versions that fit the Minecraft you pick. Settings files from the pack aren't included.</p>
     <div class="sp-list">${p.items.map(m => `<div class="hrow">${ico(m)}<div class="body"><div class="t">${esc(m.name)}</div></div></div>`).join("")}${(p.own || []).map(f => `<div class="hrow"><div class="ico">+</div><div class="body"><div class="t">${esc(f)}</div><div class="s">Included file</div></div></div>`).join("")}</div>
     ${p.live ? `<div class="live-note"><span class="live-dot"></span><span><b>This is a live pack.</b> When your friend changes it, ModHub offers you the update. To follow it, add it as a new modpack.</span></div>` : ""}
     <div class="sp-mode"><label class="check"><input type="radio" name="spMode" value="new" checked> Add as a new modpack called <input id="spName" value="${esc(p.name)}" maxlength="40" style="margin-left:6px;width:200px"></label>
@@ -5654,7 +5667,7 @@ function showSharePreview(p) {
     try {
       const mode = ($("input[name=spMode]:checked") || {}).value || "new";
       const r = await api("/api/share/import", {token: p.token, mode, name: $("#spName").value.trim()});
-      const {added, own, modpack, ...st} = r; S = st; renderAll(); closeModals(); go("library");
+      const {added, own, loadout, ...st} = r; S = st; renderAll(); closeModals(); go("library");
       toast(`Added ${plural(added + own, "item", "items")} to ${loadout}` + (r.following ? ". You're following it." : ""));
     } catch (e) { toast(e.message); }
   };

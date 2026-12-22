@@ -4,7 +4,7 @@ use crate::files::*;
 use crate::install::{self, LAUNCHERS};
 use crate::modrinth::{self as mr, list};
 use crate::net::{enc, get, json as ask, json_tries, MODRINTH};
-use crate::{app, care, compat, covers, crash, err, jobs, library, pmap, porting, re, share, tweaks, version_tuple, Res, APP_VERSION, LOADERS, REPO};
+use crate::{app, care, compat, covers, crash, err, jobs, library, pmap, porting, re, safe, share, tweaks, version_tuple, Res, APP_VERSION, LOADERS, REPO};
 use serde_json::{json, Map, Value};
 use sha1::{Digest, Sha1};
 use std::fs;
@@ -156,6 +156,11 @@ fn changelog() -> &'static Value {
             "New and updated mods on Home, for the version you play.",
             "ModHub in more languages, and new accessibility options, in Settings.",
             "Give feedback from the sidebar.",
+            "Forge and NeoForge packs install properly now. Before, ModHub could mistake different mods for the same one and leave most of them out.",
+            "Mods, settings and Prism instances you made yourself are left alone. If one of them causes a problem, ModHub tells you and you choose.",
+            "ModHub waits for Minecraft to close before it changes your mods. If ModHub is closed partway through an install, it finishes it next time.",
+            "Worlds are backed up before their Minecraft version moves, and your modpacks have backups of their own.",
+            "No more crash messages about harmless lines in the game's log.",
             "Clearer everywhere: one simple name for each thing, a Home page that shows your next step, and Install in three questions."
         ]}));
         c
@@ -240,6 +245,8 @@ fn state() -> Res<Value> {
     for (k, v) in vv.as_object().unwrap() {
         s[k] = v.clone();
     }
+    s["library_note"] = o["library_note"].clone();
+    s["unfinished"] = safe::view();
     Ok(s)
 }
 
@@ -580,7 +587,27 @@ fn instance_mods(iid: &str) -> Res<Value> {
     Ok(json!({"mods": mods, "instance": r["name"]}))
 }
 
+/// Turn a mod on again, and let updates look after it like before.
+fn turn_on(iid: &str, file: &str) -> Res<Value> {
+    let _held = safe::try_hold(iid)?;
+    let r = install::instance(iid)?;
+    let dir = PathBuf::from(text(&r["path"]));
+    let name = file.rsplit(['/', '\\']).next().unwrap_or("");
+    let Some(on) = name.strip_suffix(".disabled").filter(|n| n.to_lowercase().ends_with(".jar") && dir.join(name).is_file()) else { return err("That mod isn't in there any more.") };
+    if dir.join(on).exists() {
+        return err(format!("There's already a file called {on} in there."));
+    }
+    fs::rename(dir.join(name), dir.join(on))?;
+    let mut c = cfg();
+    if let Some(rec) = c.0["installs"].as_array_mut().unwrap().iter_mut().find(|r| r["id"] == iid) {
+        rec["disabled"] = json!(install::still_off(rec));
+    }
+    c.save()?;
+    Ok(json!({"ok": true, "file": on}))
+}
+
 pub fn turn_off(iid: &str, file: &str) -> Res<Value> {
+    let _held = safe::try_hold(iid)?;
     let r = install::instance(iid).ok().filter(|r| !text(&r["path"]).is_empty());
     let Some(r) = r else { return err("ModHub can't change that instance.") };
     let dir = PathBuf::from(text(&r["path"]));
@@ -590,7 +617,9 @@ pub fn turn_off(iid: &str, file: &str) -> Res<Value> {
         return err("That mod isn't in there any more.");
     }
     let key = read_json(&dir.join(install::MANIFEST)).and_then(|m| m.as_object()?.iter().find(|(_, v)| *v == name).map(|x| x.0.clone()));
-    fs::rename(&p, dir.join(format!("{name}.disabled")))?;
+    if fs::rename(&p, dir.join(format!("{name}.disabled"))).is_err() {
+        return err("That mod is still in use. Close Minecraft, then try again.");
+    }
     let mut c = cfg();
     if let (Some(k), Some(rec)) = (key, c.0["installs"].as_array_mut().unwrap().iter_mut().find(|r| r["id"] == iid)) {
         let mut d = list(&rec["disabled"]).to_vec();
@@ -673,6 +702,7 @@ pub fn background() {
             let _ = mod_updates(&jobs::Job::default());
         }
     });
+    std::thread::spawn(safe::resume);
     share::register();
     let _ = fs::remove_dir_all(data_dir().join("shared")); // files from packs that were opened but never added
 }
@@ -973,6 +1003,10 @@ pub fn call(path: &str, b: &Value) -> Res<Value> {
                 if !dir.is_dir() {
                     return err(format!("{}'s mods folder is gone.", text(&r["name"])));
                 }
+                let _held = safe::hold(j, &i);
+                if crash::running_in(dir.parent().unwrap_or(&dir)) {
+                    return err("Minecraft is open, and it keeps its mods in use. Close it, then try again.");
+                }
                 let p = compat::check_and_fix(j, &dir, &text(&r["version"]), &text(&r["loader"]), true);
                 Ok(json!({"problems": p, "install_id": i, "instance": r["name"]}))
             }))
@@ -983,6 +1017,10 @@ pub fn call(path: &str, b: &Value) -> Res<Value> {
         }
         "/api/instance/mods" => instance_mods(&s("id")),
         "/api/instance/mod_off" => { turn_off(&s("id"), &s("file"))?; instance_mods(&s("id")) }
+        "/api/instance/mod_on" => { turn_on(&s("id"), &s("file"))?; instance_mods(&s("id")) }
+        "/api/unfinished/finish" => safe::finish(&s("id")),
+        "/api/unfinished/dismiss" => { safe::finished(&s("id")); state() }
+        "/api/library_note/dismiss" => { change(|c| { c.0.as_object_mut().unwrap().shift_remove("library_note"); Ok(()) })?; state() }
         "/api/problems/turn_off" => turn_off(&s("id"), &s("file")),
         "/api/mods/updates" => Ok(jobs::start(mod_updates)),
         "/api/mods/updates/apply" => {
@@ -1106,14 +1144,15 @@ pub fn call(path: &str, b: &Value) -> Res<Value> {
         "/api/storage" => Ok(jobs::start(care::storage)),
         "/api/storage/clean" => Ok(care::clean(&list(&b["keys"]).iter().map(text).collect::<Vec<_>>())),
         "/api/keysync" => Ok(care::sync_view()),
-        "/api/keysync/copy" => care::sync_copy(&s("source"), &list(&b["targets"]).iter().map(text).collect::<Vec<_>>(), false, &b["what"]),
+        "/api/keysync/copy" => care::sync_copy(&s("source"), &list(&b["targets"]).iter().map(text).collect::<Vec<_>>(), &b["what"]),
         "/api/keysync/set" => care::sync_set(b),
         "/api/popular" => Ok(json!({"mods": care::popular(&s("version"), loader())?, "sharing": cfg().0["pop_share"] == true})),
         "/api/popular/share" => { change(|c| { c.0["pop_share"] = json!(b["on"] == true); Ok(()) })?; state() }
         "/api/instances/rename" => install::rename(&s("id"), &s("name")).and_then(|m| merge(json!({ "message": m }))),
         "/api/port/info" => porting::info(&s("key"), &s("version"), loader()),
         "/api/port/start" => Ok(porting::start_job(b, true)),
-        "/api/port/start_builtin" => Ok(porting::start_job(b, false)),
+        // building a mod runs its author's code on this computer, so it only starts once you've agreed to that
+        "/api/port/start_builtin" => if b["agree"] == true { Ok(porting::start_job(b, false)) } else { err("Tick the box first: porting runs code from this mod's author on your computer.") },
         "/api/ports" => Ok(porting::view()),
         "/api/port/stop" => Ok(porting::stop(&s("id"))),
         "/api/port/continue" => porting::resume(&s("id")),
@@ -1181,6 +1220,7 @@ pub fn call(path: &str, b: &Value) -> Res<Value> {
         "/api/dev/downloads" => app::downloads(),
         "/api/dev/versions" => app::versions(),
         "/api/dev/versions/unpin" => Ok(json!({"pinned": false})),
+        "/api/dev/tick" if cfg!(debug_assertions) => { if s("what") == "sync" { care::sync_tick() } else { care::tm_tick() } Ok(json!({})) } // tests: don't wait for the clock
         "/api/dev/debug" => app::debug(&s("action")),
         "/api/dev/notice" => app::publish_notice(b),
         "/api/quit" => {

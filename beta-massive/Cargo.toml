@@ -1,6 +1,6 @@
 [package]
 name = "modhub"
-version = "5.0.0-beta.4"
+version = "5.0.0-beta.5"
 edition = "2021"
 description = "All your Minecraft mods in one place."
 license-file = "LICENSE"

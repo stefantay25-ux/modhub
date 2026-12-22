@@ -7,7 +7,6 @@ use std::collections::BTreeSet;
 use std::fs;
 use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::sync::OnceLock;
 
 /// Compile a pattern once.
 #[macro_export]
@@ -44,6 +43,18 @@ pub fn write_atomic(p: &Path, data: &[u8], private: bool) -> std::io::Result<()>
         readable(tmp.path());
     }
     tmp.persist(p).map_err(|e| e.error)?;
+    Ok(())
+}
+
+/// Copy a file so that the new one appears whole, as a file of its own. (Writing over the old one would also change
+/// the time machine's copy, which can be the very same file on disk.)
+pub fn copy_whole(from: &Path, to: &Path) -> std::io::Result<()> {
+    let dir = to.parent().unwrap_or(Path::new("."));
+    fs::create_dir_all(dir)?;
+    let mut tmp = tempfile::NamedTempFile::new_in(dir)?;
+    std::io::copy(&mut fs::File::open(from)?, &mut tmp)?;
+    readable(tmp.path());
+    tmp.persist(to).map_err(|e| e.error)?;
     Ok(())
 }
 
@@ -125,7 +136,68 @@ pub fn loose_json(s: &str) -> Option<Value> {
     serde_json::from_str(&out).ok()
 }
 
-/// The in-game id(s) a jar declares: how the same mod from two places is spotted.
+/// The parts of a Forge or NeoForge `mods.toml` that ModHub needs. Read properly first; a file that isn't quite valid is
+/// read block by block instead.
+#[derive(Default, Debug)]
+pub struct ModsToml {
+    /// id, version, name
+    pub mods: Vec<(String, String, String)>,
+    /// needs, version range, kind ("required", "optional", "incompatible", ...)
+    pub deps: Vec<(String, String, String)>,
+}
+pub fn mods_toml(t: &str) -> ModsToml {
+    use toml_edit::{Item, TableLike};
+    let mut out = ModsToml::default();
+    let s = |t: &dyn TableLike, k: &str| t.get(k).and_then(Item::as_str).unwrap_or("").trim().to_string();
+    let kind = |typ: String, must: bool| if typ.is_empty() { if must { "required" } else { "optional" }.to_string() } else { typ.to_lowercase() };
+    fn tables(i: &Item) -> Vec<&dyn TableLike> {
+        if let Some(a) = i.as_array_of_tables() {
+            a.iter().map(|t| t as &dyn TableLike).collect()
+        } else if let Some(a) = i.as_array() {
+            a.iter().filter_map(|v| v.as_inline_table().map(|t| t as &dyn TableLike)).collect()
+        } else {
+            vec![]
+        }
+    }
+    if let Ok(d) = t.trim_start_matches('\u{feff}').parse::<toml_edit::DocumentMut>() {
+        for m in d.get("mods").map(tables).unwrap_or_default() {
+            let id = s(m, "modId");
+            if !id.is_empty() {
+                out.mods.push((id, s(m, "version"), s(m, "displayName")));
+            }
+        }
+        for (_, l) in d.get("dependencies").and_then(Item::as_table_like).into_iter().flat_map(|t| t.iter()) {
+            for x in tables(l) {
+                let on = s(x, "modId");
+                if !on.is_empty() {
+                    out.deps.push((on, s(x, "versionRange"), kind(s(x, "type"), x.get("mandatory").and_then(Item::as_bool) != Some(false))));
+                }
+            }
+        }
+        if !out.mods.is_empty() {
+            return out;
+        }
+    }
+    let mut out = ModsToml::default();
+    let val = |b: &str, k: &str| Regex::new(&format!(r#"(?m)^\s*{k}\s*=\s*["']([^"']*)["']"#)).unwrap().captures(b).map(|c| c[1].trim().to_string()).unwrap_or_default();
+    // each block runs from its [[heading]] to the next one
+    let heads: Vec<(usize, usize, String)> = re!(r"(?m)^\s*\[\[?\s*([^\]\n]+?)\s*\]\]?[^\n]*$").captures_iter(t).map(|c| { let m = c.get(0).unwrap(); (m.start(), m.end(), c[1].to_string()) }).collect();
+    for (i, (_, from, head)) in heads.iter().enumerate() {
+        let b = &t[*from..heads.get(i + 1).map(|h| h.0).unwrap_or(t.len())];
+        let id = val(b, "modId");
+        if id.is_empty() {
+            continue;
+        }
+        if head == "mods" {
+            out.mods.push((id, val(b, "version"), val(b, "displayName")));
+        } else if head.starts_with("dependencies") {
+            out.deps.push((id, val(b, "versionRange"), kind(val(b, "type"), !re!(r"(?m)^\s*mandatory\s*=\s*false").is_match(b))));
+        }
+    }
+    out
+}
+
+/// The in-game id a jar goes by, for each loader it's made for: how the same mod from two places is spotted.
 pub fn read_mod_ids(jar: &Path) -> BTreeSet<String> {
     let mut ids = BTreeSet::new();
     let Some(mut z) = fs::File::open(jar).ok().and_then(|f| zip::ZipArchive::new(f).ok()) else { return ids };
@@ -135,11 +207,10 @@ pub fn read_mod_ids(jar: &Path) -> BTreeSet<String> {
     if let Some(id) = zread(&mut z, "quilt.mod.json").and_then(|t| loose_json(&t)).and_then(|v| v["quilt_loader"]["id"].as_str().map(String::from)) {
         ids.insert(id);
     }
-    static MODID: OnceLock<Regex> = OnceLock::new();
-    let re = MODID.get_or_init(|| Regex::new(r#"(?m)^\s*modId\s*=\s*"([^"]+)""#).unwrap());
     for toml in ["META-INF/neoforge.mods.toml", "META-INF/mods.toml"] {
         if let Some(t) = zread(&mut z, toml) {
-            ids.extend(re.captures_iter(&t).map(|c| c[1].to_string()));
+            // only the mod itself: every Forge mod also lists "forge" and "minecraft" as things it needs
+            ids.extend(mods_toml(&t).mods.into_iter().next().map(|m| m.0));
             break;
         }
     }

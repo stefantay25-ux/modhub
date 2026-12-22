@@ -117,6 +117,10 @@ pub fn tm_snapshot(r: &Value, label: Option<String>) -> Res<()> {
     fs::create_dir_all(tm_dir().join("blobs"))?;
     for (n, f) in cur.as_object().unwrap() {
         let to = blob(f);
+        // (a copy that no longer matches is replaced)
+        if to.exists() && fs::metadata(&to).map(|m| m.len()).ok() != fs::metadata(dir.join(n)).map(|m| m.len()).ok() {
+            let _ = fs::remove_file(&to);
+        }
         if !to.exists() {
             // a link takes no extra space, but only where nothing edits the original in place; mods are always replaced whole
             if fs::hard_link(dir.join(n), &to).is_err() {
@@ -161,6 +165,7 @@ pub fn tm_view(iid: &str) -> Res<Value> {
 }
 pub fn tm_restore(job: &Job, iid: &str, at: &str) -> Res<Value> {
     let r = rec(iid)?;
+    let _held = crate::safe::hold(job, iid);
     if minecraft_running() {
         return err("Close Minecraft first, then go back.");
     }
@@ -315,24 +320,8 @@ fn configs(game: &Path) -> BTreeMap<String, String> {
     v.into_iter().filter(|f| fs::metadata(f).is_ok_and(|m| m.len() <= 2_000_000) && !["tmp", "lock", "bak"].iter().any(|e| f.extension().is_some_and(|x| x == *e)))
         .filter_map(|f| Some((f.strip_prefix(&root).ok()?.to_string_lossy().replace('\\', "/"), sha(&f)?))).collect()
 }
-fn mark(m: &BTreeMap<String, String>) -> String {
-    if m.is_empty() { String::new() } else { crate::net::hex(&Sha1::digest(crate::api::py_json(&json!(m))))[..16].into() }
-}
 fn wanted(ks: &Value) -> (bool, bool) {
     if ks["what"].is_object() { (ks["what"]["keys"] == true, ks["what"]["configs"] == true) } else { (true, true) }
-}
-fn sync_state(p: &Place, what: (bool, bool)) -> String {
-    let mut parts = vec![];
-    if what.0 {
-        parts.push(mark(&keys_of(&p.dir.join("options.txt"))));
-    }
-    if what.1 {
-        parts.push(mark(&configs(&p.dir)));
-    }
-    if parts.iter().all(String::is_empty) { String::new() } else { parts.join("|") }
-}
-fn hashes(ps: &[Place], what: (bool, bool)) -> Value {
-    json!(ps.iter().map(|p| (p.id.clone(), sync_state(p, what))).collect::<BTreeMap<_, _>>())
 }
 pub fn sync_view() -> Value {
     let ks = cfg().0["keysync"].clone();
@@ -365,43 +354,84 @@ fn ks_mut(c: &mut Value) -> &mut Value {
     }
     &mut c["keysync"]
 }
-pub fn sync_copy(source: &str, targets: &[String], auto: bool, what: &Value) -> Res<Value> {
+
+/// What every synced place looked like last time: `{place: {"keys": {...}, "files": {name: fingerprint}}}`.
+fn sync_file() -> PathBuf {
+    data_dir().join("sync-state.json")
+}
+type Side = (BTreeMap<String, String>, BTreeMap<String, String>);
+fn side(p: &Place, what: (bool, bool)) -> Side {
+    (if what.0 { keys_of(&p.dir.join("options.txt")) } else { Default::default() }, if what.1 { configs(&p.dir) } else { Default::default() })
+}
+fn sync_remember(ps: &[&Place], what: (bool, bool)) {
+    let v: Map<String, Value> = ps.iter().map(|p| { let (k, f) = side(p, what); (p.id.clone(), json!({"keys": k, "files": f})) }).collect();
+    let _ = write_atomic(&sync_file(), json!(v).to_string().as_bytes(), false);
+}
+/// Before a settings file is replaced: keep the very first version (Reset in Mod settings brings it back), and the last few.
+fn keep_settings(p: &Place, rel: &str, when: &str) -> Res<()> {
+    let from = p.dir.join("config").join(rel);
+    if !from.exists() {
+        return Ok(());
+    }
+    let first = crate::tweaks::original(&p.id, rel);
+    if !first.exists() {
+        copy_whole(&from, &first)?;
+    }
+    let dir = data_dir().join("sync-backups").join(crate::net::hex(&Sha1::digest(&p.id))[..12].to_string());
+    copy_whole(&from, &dir.join(when).join("config").join(rel))?;
+    let mut old: Vec<PathBuf> = fs::read_dir(&dir)?.flatten().map(|e| e.path()).filter(|p| p.is_dir()).collect();
+    old.sort();
+    for o in old.iter().rev().skip(5) {
+        let _ = fs::remove_dir_all(o);
+    }
+    Ok(())
+}
+/// Put these keys and settings files into one place. Returns how many files changed.
+fn sync_put(t: &Place, keys: &BTreeMap<String, String>, files: &[(&Place, String)], when: &str) -> Res<usize> {
+    if !keys.is_empty() {
+        write_keys(&t.dir.join("options.txt"), keys)?;
+    }
+    for (from, rel) in files {
+        keep_settings(t, rel, when)?;
+        copy_whole(&from.dir.join("config").join(rel), &t.dir.join("config").join(rel))?;
+    }
+    Ok(files.len())
+}
+fn stamp_now() -> String {
+    chrono::Local::now().format("%Y-%m-%d %H-%M-%S").to_string()
+}
+fn sync_done(from: &str, to: &[String], auto: bool, keys: bool, files: usize) -> Res<()> {
+    let mut c = cfg();
+    let ks = ks_mut(&mut c.0);
+    ks["last"] = json!({"from": from, "to": to, "at": now_iso(), "reason": if auto { "auto" } else { "manual" }, "keys": keys, "files": files});
+    c.save()
+}
+pub fn sync_copy(source: &str, targets: &[String], what: &Value) -> Res<Value> {
     if minecraft_running() {
         return err("Close Minecraft first: it rewrites its settings when it quits, which would undo this.");
     }
-    let what = if what.is_object() { (what["keys"] == true, what["configs"] == true) } else { wanted(&cfg().0["keysync"]) };
+    let ks = cfg().0["keysync"].clone();
+    let what = if what.is_object() { (what["keys"] == true, what["configs"] == true) } else { wanted(&ks) };
     if what == (false, false) {
         return err("Choose keybinds, mod settings, or both.");
     }
     let ps = places();
     let Some(src) = ps.iter().find(|p| p.id == source) else { return err("Pick where your keybinds and settings are set up.") };
-    let keys = if what.0 { keys_of(&src.dir.join("options.txt")) } else { Default::default() };
-    let conf = if what.1 { configs(&src.dir) } else { Default::default() };
+    let (keys, conf) = side(src, what);
     if keys.is_empty() && conf.is_empty() {
         return err(format!("{} has nothing to copy yet. Play it once, then try again.", src.name));
     }
-    let (mut copied, mut files) = (vec![], 0);
+    let (mut copied, mut files, when) = (vec![], 0, stamp_now());
     for t in ps.iter().filter(|p| p.id != source && targets.contains(&p.id)) {
-        if !keys.is_empty() {
-            write_keys(&t.dir.join("options.txt"), &keys)?;
-        }
         let have = configs(&t.dir);
-        for (rel, h) in conf.iter().filter(|(r, h)| have.get(*r) != Some(h)) {
-            let _ = h;
-            let to = t.dir.join("config").join(rel);
-            fs::create_dir_all(to.parent().unwrap())?;
-            fs::copy(src.dir.join("config").join(rel), to)?;
-            files += 1;
-        }
+        let new: Vec<(&Place, String)> = conf.iter().filter(|(r, h)| have.get(*r) != Some(h)).map(|(r, _)| (src, r.clone())).collect();
+        files += sync_put(t, &keys, &new, &when)?;
         copied.push(t.name.clone());
     }
-    {
-        let h = hashes(&ps, what);
-        let mut c = cfg();
-        let ks = ks_mut(&mut c.0);
-        ks["hashes"] = h;
-        ks["last"] = json!({"from": src.name, "to": copied, "at": now_iso(), "reason": if auto { "auto" } else { "manual" }, "keys": !keys.is_empty(), "files": files});
-        c.save()?;
+    sync_done(&src.name, &copied, false, !keys.is_empty(), files)?;
+    if ks["auto"] == true {
+        let members: Vec<&Place> = ps.iter().filter(|p| list(&ks["members"]).iter().any(|m| *m == p.id.as_str())).collect();
+        sync_remember(&members, wanted(&ks));
     }
     let mut v = sync_view();
     v["copied"] = json!(copied);
@@ -412,24 +442,36 @@ pub fn sync_copy(source: &str, targets: &[String], auto: bool, what: &Value) -> 
 }
 pub fn sync_set(b: &Value) -> Res<Value> {
     let ps = places();
+    let members: Vec<String> = list(&b["members"]).iter().map(text).filter(|m| ps.iter().any(|p| p.id == *m)).collect();
+    let was = cfg().0["keysync"].clone();
+    // switching it on: the place you chose is the starting point, and the others get its settings right away
+    let source = text(&b["source"]);
+    let mut first = Value::Null;
+    if b["auto"] == true && was["auto"] != true && members.len() > 1 && !source.is_empty() {
+        first = sync_copy(&source, &members, &b["what"])?;
+    }
     let ks = {
         let mut c = cfg();
         let ks = ks_mut(&mut c.0);
         ks["auto"] = json!(b["auto"] == true);
-        ks["members"] = json!(list(&b["members"]).iter().filter(|m| ps.iter().any(|p| **m == p.id.as_str())).collect::<Vec<_>>());
+        ks["members"] = json!(members);
         if b["what"].is_object() {
             ks["what"] = json!({"keys": b["what"]["keys"] == true, "configs": b["what"]["configs"] == true});
         }
-        ks.clone()
+        ks.as_object_mut().unwrap().shift_remove("hashes"); // how older versions kept track
+        let ks = ks.clone();
+        c.save()?;
+        ks
     };
-    let h = hashes(&ps, wanted(&ks));
-    let mut c = cfg();
-    ks_mut(&mut c.0)["hashes"] = h;
-    c.save()?;
-    drop(c);
-    Ok(sync_view())
+    sync_remember(&ps.iter().filter(|p| members.contains(&p.id)).collect::<Vec<_>>(), wanted(&ks));
+    let mut v = sync_view();
+    if first["copied"].is_array() {
+        v["copied"] = first["copied"].clone();
+    }
+    Ok(v)
 }
-/// If you changed keys or settings in one synced place, copy them to the others. The newest change wins.
+/// If you changed a key or a settings file in one synced place, copy that one to the others. What a place has never had
+/// before (like the settings a mod writes the first time it runs) isn't a choice you made, so it never replaces yours.
 pub fn sync_tick() {
     let ks = cfg().0["keysync"].clone();
     let members: Vec<String> = list(&ks["members"]).iter().map(text).collect();
@@ -437,24 +479,49 @@ pub fn sync_tick() {
         return;
     }
     let what = wanted(&ks);
-    let ps: Vec<Place> = places().into_iter().filter(|p| members.contains(&p.id)).collect();
-    if !ks["hashes"].is_object() {
-        let h = hashes(&ps, what);
-        let mut c = cfg();
-        ks_mut(&mut c.0)["hashes"] = h;
-        let _ = c.save();
-        return;
-    }
-    let newest = |p: &Place| {
-        let mut v = vec![];
-        walk(&p.dir.join("config"), &mut v);
-        v.push(p.dir.join("options.txt"));
-        v.iter().filter_map(|f| fs::metadata(f).ok()?.modified().ok()).max()
+    let all = places();
+    let ps: Vec<&Place> = all.iter().filter(|p| members.contains(&p.id)).collect();
+    let Some(prev) = read_json(&sync_file()).filter(Value::is_object) else { return sync_remember(&ps, what) };
+    let now: Vec<Side> = ps.iter().map(|p| side(p, what)).collect();
+    let at = |p: &Path| fs::metadata(p).and_then(|m| m.modified()).ok();
+    // for one key or file: which place has the value everyone should get, if anything happened to it
+    let pick = |part: &str, name: &str, get: &dyn Fn(usize) -> Option<String>, when: &dyn Fn(usize) -> Option<std::time::SystemTime>| -> Option<usize> {
+        let have: Vec<usize> = (0..ps.len()).filter(|&i| get(i).is_some()).collect();
+        let old = |i: usize| prev[&ps[i].id][part][name].as_str().map(String::from);
+        let changed: Vec<usize> = have.iter().copied().filter(|&i| old(i).is_some() && old(i) != get(i)).collect();
+        let new: Vec<usize> = have.iter().copied().filter(|&i| old(i).is_none()).collect();
+        let from = if !changed.is_empty() { changed } else if new.is_empty() { return None } else if new.len() < have.len() { have.into_iter().filter(|i| !new.contains(i)).collect() } else { new };
+        from.into_iter().max_by_key(|&i| when(i))
     };
-    let src = ps.iter().filter(|p| { let s = sync_state(p, what); !s.is_empty() && ks["hashes"][&p.id] != s.as_str() }).max_by_key(|p| newest(p));
-    if let Some(s) = src {
-        let _ = sync_copy(&s.id, &members, true, &json!({"keys": what.0, "configs": what.1}));
+    let mut keys: Vec<BTreeMap<String, String>> = vec![Default::default(); ps.len()];
+    let mut files: Vec<Vec<(&Place, String)>> = ps.iter().map(|_| vec![]).collect();
+    let mut from: Vec<&str> = vec![];
+    for k in now.iter().flat_map(|s| s.0.keys()).collect::<std::collections::BTreeSet<_>>() {
+        let Some(i) = pick("keys", k, &|i| now[i].0.get(k).cloned(), &|i| at(&ps[i].dir.join("options.txt"))) else { continue };
+        for t in (0..ps.len()).filter(|&t| t != i && now[t].0.get(k) != now[i].0.get(k) && !now[t].0.is_empty()) {
+            keys[t].insert(k.clone(), now[i].0[k].clone());
+            from.push(&ps[i].name);
+        }
     }
+    for f in now.iter().flat_map(|s| s.1.keys()).collect::<std::collections::BTreeSet<_>>() {
+        let Some(i) = pick("files", f, &|i| now[i].1.get(f).cloned(), &|i| at(&ps[i].dir.join("config").join(f))) else { continue };
+        for t in (0..ps.len()).filter(|&t| t != i && now[t].1.get(f) != now[i].1.get(f)) {
+            files[t].push((ps[i], f.clone()));
+            from.push(&ps[i].name);
+        }
+    }
+    let (when, mut to, mut n) = (stamp_now(), vec![], 0);
+    for (t, p) in ps.iter().enumerate().filter(|(t, _)| !keys[*t].is_empty() || !files[*t].is_empty()) {
+        match sync_put(p, &keys[t], &files[t], &when) {
+            Ok(k) => { n += k; to.push(p.name.clone()) }
+            Err(e) => return crate::app::log(&format!("Couldn't sync settings to {}: {e}", p.name)),
+        }
+    }
+    if !to.is_empty() {
+        let main = from.iter().max_by_key(|a| from.iter().filter(|b| b == a).count()).copied().unwrap_or("");
+        let _ = sync_done(main, &to, true, keys.iter().any(|k| !k.is_empty()), n);
+    }
+    sync_remember(&ps, what);
 }
 
 // ---- popular with ModHub players (only counts you if you switch it on) ----

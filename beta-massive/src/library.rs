@@ -237,8 +237,14 @@ pub fn restore(p: &Path) -> Res<Value> {
             continue;
         }
         fs::create_dir_all(to.parent().unwrap())?;
-        if let Ok(mut f) = z.by_name(&name) {
-            std::io::copy(&mut f, &mut fs::File::create(&to)?)?;
+        if let Ok(f) = z.by_name(&name) {
+            const MOST: u64 = 1 << 30; // no mod or resource pack is anywhere near this
+            let mut tmp = tempfile::NamedTempFile::new_in(to.parent().unwrap())?;
+            if std::io::copy(&mut std::io::Read::take(f, MOST + 1), &mut tmp)? > MOST {
+                return err("A file in that backup is far too big, so ModHub stopped.");
+            }
+            readable(tmp.path());
+            tmp.persist(&to).map_err(|e| crate::UserError(format!("Couldn't put a file back: {e}")))?;
             files += 1;
         }
     }

@@ -47,6 +47,33 @@ pub fn first_run_copy() {
     }
 }
 
+/// Copies of your library from the last days, oldest first.
+fn backups() -> Vec<PathBuf> {
+    let mut v: Vec<PathBuf> = std::fs::read_dir(data_dir().join("library-backups")).into_iter().flatten().flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|e| e == "json")).collect();
+    v.sort();
+    v
+}
+/// Every few hours, put the last good library aside before it changes. Keys and tokens stay out of the copies.
+fn keep_copy() {
+    let old = backups();
+    let fresh = |p: &PathBuf| std::fs::metadata(p).and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok()).is_none_or(|a| a.as_secs() < 4 * 3600);
+    if old.last().is_some_and(fresh) {
+        return;
+    }
+    let Some(mut c) = read_json(&data_dir().join("config.json")) else { return };
+    if let Some(o) = c.as_object_mut() {
+        for k in ["dev_github_token", "gemini", "cf_key", "library_note"] {
+            o.remove(k);
+        }
+    }
+    let to = data_dir().join("library-backups").join(format!("{}.json", chrono::Local::now().format("%Y-%m-%d %H-%M-%S")));
+    if write_atomic(&to, c.to_string().as_bytes(), true).is_ok() {
+        for p in old.iter().rev().skip(11) {
+            let _ = std::fs::remove_file(p);
+        }
+    }
+}
+
 fn default(o: &mut Map<String, Value>, k: &str, v: Value) {
     if !o.contains_key(k) {
         o.insert(k.into(), v);
@@ -56,12 +83,20 @@ fn default(o: &mut Map<String, Value>, k: &str, v: Value) {
 impl Cfg {
     fn load() -> Cfg {
         let path = data_dir().join("config.json");
-        let raw = read_json(&path);
+        let mut raw = read_json(&path).filter(Value::is_object);
         if raw.is_none() && path.exists() {
-            // never write over a file that couldn't be read: put it aside so nothing is lost
-            let _ = std::fs::copy(&path, path.with_extension("json.unreadable"));
+            // never write over a file that couldn't be read: put it aside, and go back to the last good copy
+            let aside = path.with_extension("json.unreadable");
+            if std::fs::rename(&path, &aside).is_err() {
+                let _ = std::fs::copy(&path, &aside);
+            }
+            let good = backups().into_iter().rev().find_map(|p| Some((read_json(&p).filter(Value::is_object)?, p)));
+            let note = json!({"found": good.is_some(), "from": good.as_ref().map(|g| g.1.file_stem().unwrap_or_default().to_string_lossy().chars().take(16).collect::<String>())});
+            let mut c = good.map(|g| g.0).unwrap_or_else(|| json!({}));
+            c["library_note"] = note;
+            raw = Some(c);
         }
-        let mut c = raw.filter(Value::is_object).unwrap_or_else(|| json!({}));
+        let mut c = raw.unwrap_or_else(|| json!({}));
         let o = c.as_object_mut().unwrap();
         if !o.get("loadouts").and_then(Value::as_object).is_some_and(|l| !l.is_empty()) {
             let favs = o.get("favorites").filter(|f| f.is_array()).cloned().unwrap_or(json!([]));
@@ -114,6 +149,7 @@ impl Cfg {
     }
 
     pub fn save(&self) -> Res<()> {
+        keep_copy();
         write_atomic(&data_dir().join("config.json"), serde_json::to_string_pretty(&self.0).unwrap().as_bytes(), true)?;
         Ok(())
     }
