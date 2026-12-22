@@ -1582,6 +1582,7 @@ section.enter > :nth-child(n+6){animation-delay:.2s}
 .lo-opt b{display:block;font-size:14px}
 .lo-opt small{display:block;color:var(--muted);font-size:12.5px;margin-top:1px}
 @media (max-width:560px){.lo-start{grid-template-columns:1fr}}
+/*__NEW_CSS__*/
 </style>
 </head>
 <body>
@@ -1619,6 +1620,7 @@ section.enter > :nth-child(n+6){animation-delay:.2s}
       <button class="upd hidden" id="updPill"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M12 19V5m0 0l-6 6m6-6l6 6"/></svg><span>Update to <b id="updVer"></b></span></button>
       <button class="help-btn" id="helpBtn"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9.6 9.3a2.5 2.5 0 0 1 4.8.9c0 1.7-2.4 2.2-2.4 3.6M12 17h.01"/></svg>How to use</button>
       <button class="help-btn wn-side" id="wnFab"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l1.9 4.6L18.5 9l-4.6 1.9L12 15.5l-1.9-4.6L5.5 9l4.6-1.4z"/><path d="M19 15l.8 2 2 .8-2 .8-.8 2-.8-2-2-.8 2-.8z"/></svg>What's new<i class="wn-dot hidden" id="wnDot"></i></button>
+      <button class="help-btn" id="fbBtn"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a8 8 0 0 1-8 8H4l2.2-3A8 8 0 1 1 21 12z"/><path d="M9 11h7M9 14.5h4"/></svg>Give feedback</button>
       <div class="version" id="verLabel"></div>
     </div>
   </aside>
@@ -1650,6 +1652,7 @@ section.enter > :nth-child(n+6){animation-delay:.2s}
         <section class="card" id="homeFix"></section>
         <section class="card" id="homeWatch"></section>
         <section class="card" id="homeLive"></section>
+        <section class="card home-wk" id="homeWeek"></section>
         <section class="card home-picks" id="homePicks"></section>
         <section class="card home-picks hidden" id="homePop"></section>
       </div>
@@ -1862,16 +1865,28 @@ section.enter > :nth-child(n+6){animation-delay:.2s}
             </div>
           </details>
         </section>
+        <section class="card" id="a11yCard" style="grid-column:1/-1">
+          <div class="card-h"><span class="card-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="4.5" r="1.8"/><path d="M4 8.5l5 1.3v4L7 21M20 8.5l-5 1.3v4l2 7.2M9 9.8h6M9 13.8h6"/></svg></span><div><h3>Language and accessibility</h3><p>Make ModHub easier to read, hear and use.</p></div></div>
+          <div class="a11y">
+            <div class="opt"><label class="opt-l" for="langSel">Language</label><select id="langSel" data-no-tr></select></div>
+            <div class="opt"><span class="opt-l">Text size</span><div class="seg optseg" data-opt="size" role="radiogroup" aria-label="Text size"><button data-v="90" role="radio">90%</button><button data-v="100" role="radio">100%</button><button data-v="120" role="radio">120%</button><button data-v="135" role="radio">135%</button><button data-v="150" role="radio">150%</button></div></div>
+            <div class="opt"><label class="opt-l" for="a11yContrast">High contrast</label><input type="checkbox" class="sw-t" role="switch" id="a11yContrast"></div>
+            <div class="opt"><label class="opt-l" for="a11yVision">Colour-blind friendly</label><input type="checkbox" class="sw-t" role="switch" id="a11yVision"></div>
+            <div class="opt"><label class="opt-l" for="a11yMotion">Less motion</label><input type="checkbox" class="sw-t" role="switch" id="a11yMotion"></div>
+            <div class="opt"><label class="opt-l" for="a11ySound">Quieter sounds</label><input type="checkbox" class="sw-t" role="switch" id="a11ySound"></div>
+          </div>
+          <p class="help hidden" id="langNote" style="margin:0" data-no-tr>This translation is a first draft, and longer texts are still in English. Spotted a mistake? Give feedback from the sidebar.</p>
+        </section>
         <section class="card">
           <div class="card-h"><span class="card-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-3-6.7L21 8"/><path d="M21 3v5h-5"/></svg></span><div><h3>Updates</h3><p id="updText"></p></div></div>
           <button class="linkbtn hidden" id="updPeek"></button>
           <p class="help" id="updSourceStatus" style="margin:0"></p>
-          <label class="check" style="margin:0"><input type="checkbox" id="updAuto" checked> Install updates by itself when ModHub starts</label>
+          <label class="check hidden" style="margin:0"><input type="checkbox" id="updAuto" checked> Install updates by itself when ModHub starts</label>
           <div class="actions">
             <button class="btn go hidden" id="updApply">Update now</button>
             <button class="btn" id="updCheck">Check for updates</button>
             <button class="btn quiet" id="updNotes">What's new</button>
-            <button class="btn quiet" id="updFile">Install from a file</button>
+            <button class="btn quiet hidden" id="updFile">Install from a file</button>
             <button class="btn quiet hidden" id="updUndo">Go back to the previous version</button>
           </div>
         </section>
@@ -1995,10 +2010,19 @@ section.enter > :nth-child(n+6){animation-delay:.2s}
   <div class="modal tools-modal">
     <div class="tools-h"><div class="grow"><h2 id="toolsTitle">Tools</h2><p class="help" id="toolsSub"></p></div><span class="beta-tag big">Beta</span></div>
     <div class="seg tools-tabs" role="tablist">
-      <button class="on" data-ttab="mods" role="tab">Why is this here?</button><button data-ttab="tm" role="tab">Time machine</button>
+      <button class="on" data-ttab="mods" role="tab">Why is this here?</button><button data-ttab="cfg" role="tab">Mod settings</button><button data-ttab="tm" role="tab">Time machine</button>
     </div>
     <div class="tools-body" id="toolsBody"></div>
     <div class="foot"><span class="grow help" id="toolsFoot"></span><button class="btn quiet" data-close>Close</button></div>
+  </div>
+</div>
+<div class="scrim hidden" id="availModal" role="dialog" aria-modal="true" aria-labelledby="availTitle">
+  <div class="modal avail-modal">
+    <h2 id="availTitle"></h2>
+    <div class="avail-top"><div class="avail-bar"><i id="availFill"></i></div></div>
+    <p class="help" style="margin:0 0 12px">These aren't out for your version yet. Choose what to do with each one. Nothing is installed until you say so.</p>
+    <div class="avail-list" id="availBody"></div>
+    <div class="foot"><span class="grow"></span><button class="btn quiet" data-close>Cancel</button><button class="btn go" id="availGo"></button></div>
   </div>
 </div>
 <div class="scrim hidden" id="syncModal" role="dialog" aria-modal="true" aria-labelledby="syncTitle">
@@ -2631,6 +2655,11 @@ async function runJob(kind) {
   $("#now").textContent = kind === "install" ? "Starting" : "Checking your mods";
   liveReset(kind === "install" ? `Installing for Minecraft ${gv}` : `Checking Minecraft ${gv}`);
   try {
+    if (kind === "install") {  // say what's missing first, so there are no surprises
+      const r = await checkFirst(gv, body);
+      if (!r) { $("#progress").classList.add("hidden"); $("#checkBtn").disabled = $("#installBtn").disabled = false; return; }
+      body.skip = r.skip; liveReset(`Installing for Minecraft ${gv}`);
+    }
     const {job} = await api(kind === "install" ? "/api/install" : "/api/check", body);
     const res = await follow(job, v => {
       if (v.lines.length) {
@@ -3021,7 +3050,7 @@ function renderWindowBits() {
     $$("[data-native-setup]").forEach(b => { b.textContent = "Try again"; b.dataset.mode = "retry"; b.disabled = false; });
     $("#windowMode").textContent = `ModHub's own window didn't open last time (${S.native_broken.reason}), so it's using an Edge or Chrome window.`;
     $("#windowActions").innerHTML = `<div class="actions"><button class="btn" data-native-setup data-mode="retry">Try again</button><button class="btn quiet" id="showLog">Show details</button></div><pre class="hidden" id="logBox" style="white-space:pre-wrap;background:var(--deep);padding:12px 14px;border-radius:8px;font:12px/1.5 ui-monospace,Consolas,monospace;color:var(--muted);max-height:260px;overflow:auto;margin-top:10px"></pre>`;
-    $("#showLog").onclick = async () => { const r = await api("/api/log"); $("#logBox").textContent = r.log || "No details were saved."; $("#logBox").classList.toggle("hidden"); };
+    $("#showLog").onclick = async () => { const r = await api("/api/log"); $("#logBox").textContent = r.text || "No details were saved."; $("#logBox").classList.toggle("hidden"); };
     if (!$("#nativeBanner").classList.contains("hidden")) $("#shortcutBanner").classList.add("hidden");
     return;
   }
@@ -3092,19 +3121,19 @@ function renderUpdateBits() {
     $("#updText").textContent = `ModHub ${u.version} is ready to install. It was found in your ${u.where} folder. You're on ${S.version}.`;
     $("#updApply").textContent = `Update to ${u.version}`;
   } else {
-    $("#updText").textContent = S.release_name ? `You're testing ModHub ${S.version} (${S.release_name}). It doesn't update itself yet.` : `You're on ModHub ${S.version}. New versions come straight from GitHub, with nothing to download.`;
+    $("#updText").textContent = S.release_name ? `You're testing ModHub ${S.version} (${S.release_name}). When ModHub 5.0 is out, you can update to it from here.` : `You're on ModHub ${S.version}. New versions come straight from GitHub, with nothing to download.`;
   }
   const peek = $("#updPeek");
   peek.classList.toggle("hidden", !(u && u.changes && u.changes.length));
   if (u) peek.textContent = `See what's new in ${u.version}`;
-  if (u && u.where === "online") $("#updText").textContent = `ModHub ${u.version} has been downloaded. ${S.update_auto ? "It installs by itself next time you open ModHub, or" : "You can"} update now.`;
+  if (u && u.where === "online") $("#updText").textContent = `ModHub ${u.version} is out. You're on ${S.version}.`;
   $("#updAuto").checked = S.update_auto !== false;
   const lc = S.update_last_check;
-  $("#updSourceStatus").innerHTML = !lc ? "ModHub checks for updates every 10 minutes."
+  $("#updSourceStatus").innerHTML = !lc ? "ModHub checks for updates every few hours."
     : lc.status === "error" ? `<span style="color:var(--missing)">Last check didn't work: ${esc(lc.message)}.</span>`
     : lc.status === "downloaded" ? `<span class="ok">Downloaded ModHub ${esc(lc.version)}.</span>`
     : lc.status === "downloading" ? `Downloading ModHub ${esc(lc.version)}...`
-    : `<span class="ok">Up to date.</span> Checked ${esc(timeAgo(lc.at))}. ModHub checks every 10 minutes.`;
+    : `<span class="ok">Up to date.</span> Checked ${esc(timeAgo(lc.at))}. ModHub checks every few hours.`;
 }
 function timeAgo(iso) {
   const d = (Date.now() - Date.parse(iso)) / 1000;
@@ -3763,7 +3792,7 @@ function openTools(id, tab) {
   const feats = S.features || [];
   Object.assign(TOOLS, {id, mods: null, open: null, modQ: ""});
   $("#toolsTitle").textContent = r.name; $("#toolsSub").textContent = `Minecraft ${r.version} with ${LOADER_NAMES[r.loader] || r.loader}`;
-  $$("[data-ttab]").forEach(b => b.classList.toggle("hidden", !feats.includes({mods: "why", tm: "tm"}[b.dataset.ttab])));
+  $$("[data-ttab]").forEach(b => b.classList.toggle("hidden", !feats.includes({mods: "why", tm: "tm", cfg: "why"}[b.dataset.ttab])));
   const first = $$("[data-ttab]:not(.hidden)")[0];
   if (!first) return;
   $(".tools-tabs").classList.toggle("hidden", $$("[data-ttab]:not(.hidden)").length < 2);
@@ -3772,7 +3801,7 @@ function openTools(id, tab) {
 function toolsTab(t) {
   TOOLS.tab = t; $("#toolsFoot").textContent = "";
   $$("[data-ttab]").forEach(b => { b.classList.toggle("on", b.dataset.ttab === t); b.setAttribute("aria-selected", b.dataset.ttab === t); });
-  ({mods: loadMods, tm: loadTm})[t]();
+  ({mods: loadMods, tm: loadTm, cfg: loadCfg})[t]();
 }
 $$("[data-ttab]").forEach(b => b.onclick = () => toolsTab(b.dataset.ttab));
 const toolsLoading = msg => { $("#toolsBody").innerHTML = `<p class="help tools-wait"><span class="spin"></span> ${msg}</p>`; };
@@ -4007,7 +4036,7 @@ function renderCatchUp() {
   let dot = navI.querySelector(".dot-new");
   if (list.length && !dot) { navI.insertAdjacentHTML("beforeend", `<span class="dot-new" title="A mod you were waiting for is out"></span>`); $("#navInst").style.display = "none"; }
   if (!list.length && dot) { dot.remove(); $("#navInst").style.display = ""; }
-  $("#catchUp").innerHTML = liveCards() + list.map(c => {
+  $("#catchUp").innerHTML = packCards() + liveCards() + list.map(c => {
     const has = (S.installs || []).some(r => r.version === c.version && !r.export);
     if (c.auto_added) return `<div class="catch rise" data-ck="${esc(c.key)}|${esc(c.version)}">${ico(c)}
       <div class="grow"><b>${esc(c.name)} is out for Minecraft ${esc(c.version)}</b><p>ModHub added it to your library${has ? " and your " + esc(c.version) + " instances" : ""}, like you asked.</p></div>
@@ -4017,12 +4046,13 @@ function renderCatchUp() {
       <button class="btn go sm" data-capply>${has ? `Add it to my ${esc(c.version)} instances` : `Install for ${esc(c.version)}`}</button>
       <button class="btn quiet sm" data-cdismiss>Dismiss</button></div>`;
   }).join("");
+  wirePackCards();
   $$("#catchUp .live-catch").forEach(el => {
     const lid = el.dataset.lid;
     el.querySelector("[data-lgo]").onclick = ev => applyLive(lid, ev.currentTarget);
     el.querySelector("[data-llater]").onclick = async () => { try { S = await api("/api/share/live/later", {loadout: lid}); renderCatchUp(); renderHomeLive(); } catch (e) { toast(e.message); } };
   });
-  $$("#catchUp .catch:not(.live-catch)").forEach(el => {
+  $$("#catchUp .catch[data-ck]").forEach(el => {
     const [key, version] = el.dataset.ck.split("|");
     el.querySelector("[data-cdismiss]").onclick = async () => { S = await api("/api/caught_up/dismiss", {key, version}); renderCatchUp(); };
     if (!el.querySelector("[data-capply]")) return;
@@ -4774,6 +4804,7 @@ function palItems(q) {
   if (q) ACCENTS.filter(a => a[0] !== (S.theme || {}).accent).forEach(([id, n, c]) =>
     add("Colours", `${n} colour theme`, () => setTheme({accent: id}), {ico: `<i style="width:14px;height:14px;border-radius:4px;background:${c}"></i>`}));
   add("Actions", "Add ModHub to the desktop and Start menu", () => addShortcut(), {ico: ICON.plus});
+  if (q) palSettings(add);
   add("Actions", "How to use ModHub", () => openModal("#helpModal"), {ico: ICON.file});
   add("Actions", "What's new in ModHub", () => showHistory(), {ico: ICON.file, s: `Version ${S.version}`});
   add("Actions", "Check for ModHub updates", () => { go("settings"); after(() => $("#updCheck").click()); }, {ico: ICON.search});
@@ -4807,7 +4838,7 @@ function palRender() {
   let items = palItems(q);
   if (q) {
     items = items.map(x => ({...x, rank: palScore(x.t, q)})).filter(x => x.rank >= 0);
-    const order = ["Pages", "Actions", "Loadouts", "Instances", "Colours", "Your library"];
+    const order = ["Pages", "Actions", "Settings", "Loadouts", "Instances", "Colours", "Your library"];
     items.sort((a, b) => b.rank - a.rank || order.indexOf(a.g) - order.indexOf(b.g));
     items = items.slice(0, 12);
     items.push({g: "Modrinth", t: `Search Modrinth for "${$("#palQ").value.trim()}"`, ico: ICON.search, s: "Library", run: () => { go("library"); $("#q").value = $("#palQ").value.trim(); search(); }});
@@ -5039,7 +5070,7 @@ function applyTheme(t, animate = false) {
   t = {...THEME_DEFAULT, ...t};
   const d = document.documentElement;
   if (animate && !REDUCED) { d.classList.add("theming"); setTimeout(() => d.classList.remove("theming"), 420); }
-  Object.assign(d.dataset, {pref: t.mode, accent: t.accent, bg: t.bg, dir: t.dir, radius: t.radius, side: t.side, motion: t.motion, font: t.font || "normal"});
+  Object.assign(d.dataset, {pref: t.mode, accent: t.accent, bg: t.bg, dir: t.dir, radius: t.radius, side: t.side, motion: t.motion, font: t.font || "normal", contrast: t.contrast || "normal", vision: t.vision || "normal"});
   d.dataset.mode = t.mode === "system" ? (lightQuery.matches ? "light" : "dark") : t.mode;
   d.style.setProperty("--bgk", (t.strength / 100).toFixed(2));
   d.style.setProperty("--ui-zoom", (+t.size / 100).toFixed(2));
@@ -5067,6 +5098,7 @@ function renderTheme() {
   cc.onchange = () => setTheme({accent: "custom", custom: cc.value});
   $("#bgStrength").value = t.strength; $("#bgStrengthVal").textContent = t.strength + "%";
   renderThemeTiles(t);
+  if (typeof renderA11y === "function") renderA11y();
   $$("[data-needs-bg]").forEach(r => r.classList.toggle("hidden", t.bg === "plain"));
   settle();
 }
@@ -5180,6 +5212,7 @@ function renderAll() { renderHome(); renderDev(); renderTheme(); renderCrashes()
 (async function init() {
   S = await api("/api/state");
   if (S.theme) applyTheme(S.theme);
+  I18N.start(S.language);
   if (S.just_updated) { const ju = S.just_updated; setTimeout(() => showJustUpdated(ju), 1000); api("/api/update/dismiss_note").catch(() => {}); }
   const last = S.last || {};
   setLoader(last.loader || S.loader || "fabric");
@@ -5385,7 +5418,7 @@ function runCommand(raw) {
   });
 })();
 // a little snow at the end of the year
-(() => { const d = new Date(); if (d.getMonth() === 11 && d.getDate() >= 20) setTimeout(() => weather("snow", 30000), 2500); })();
+(() => { const d = new Date(); if (d.getMonth() === 11 && d.getDate() >= 20) setTimeout(() => { if (!LESS) weather("snow", 30000); }, 2500); })();
 
 /* ---------- Fluid motion trial ---------- */
 const FLUID = () => document.documentElement.dataset.motion === "fluid" && !motionQuery.matches;
@@ -5463,6 +5496,7 @@ function renderHome() {
   $("#homePop").classList.toggle("hidden", !(S.features || []).includes("popular"));
   $("#storageCard").classList.toggle("hidden", !(S.features || []).includes("storage"));
   if ((S.features || []).includes("popular")) renderHomePop();
+  renderHomeWeek();
   // picks
   renderHomePicks();
   $("#homeCheck") && ($("#homeCheck").onclick = checkModUpdates);
@@ -5768,6 +5802,8 @@ $("#devLeave").onclick = async () => { await api("/api/dev/leave"); S.dev_mode =
     seen.set(el, v);
   })).observe(document.querySelector(".side") || document.body, {subtree: true, childList: true, characterData: true});
 })();
+/*__LANG_JS__*/
+/*__NEW_JS__*/
 </script>
 </body>
 </html>

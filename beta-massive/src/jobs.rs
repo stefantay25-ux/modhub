@@ -31,7 +31,7 @@ impl Job {
     }
     pub fn log(&self, s: impl Into<String>) {
         let s = s.into();
-        println!("{s}");
+        crate::app::log(&s);
         self.i().lines.push(s);
     }
     pub fn progress(&self, p: f64) {
@@ -66,6 +66,11 @@ pub fn start(f: impl FnOnce(&Job) -> Res<Value> + Send + 'static) -> Value {
         i.done = true;
     });
     json!({ "job": id })
+}
+
+/// Is anything still running?
+pub fn busy() -> bool {
+    jobs().lock().unwrap().values().any(|j| !j.i().done)
 }
 
 pub fn view(id: &str, since: usize) -> Res<Value> {

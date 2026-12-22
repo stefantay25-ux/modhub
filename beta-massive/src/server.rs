@@ -1,7 +1,7 @@
 //! The small web server behind ModHub's window. Only this computer can reach it, and only ModHub's own page is answered.
 use crate::config::{cfg, data_dir};
 use crate::files::write_atomic;
-use crate::{api, UserError};
+use crate::{api, covers, share, UserError};
 use base64::Engine;
 use serde_json::{json, Value};
 use std::io::Read;
@@ -26,7 +26,7 @@ fn token() -> &'static str {
     })
 }
 
-fn same(a: &str, b: &str) -> bool {
+pub fn same(a: &str, b: &str) -> bool {
     a.len() == b.len() && a.bytes().zip(b.bytes()).fold(0, |x, (a, b)| x | (a ^ b)) == 0
 }
 
@@ -60,9 +60,39 @@ fn page() -> String {
         let mix = |w: f64, k: f64| c.iter().map(|c| (c + (w - c) * k).round_ties_even().to_string()).collect::<Vec<_>>().join(" ");
         css += &format!(";--acc:{};--acc2:{};--acc3:{}", mix(0.0, 0.0), mix(255.0, 0.18), mix(0.0, 0.28));
     }
-    let attrs = [("pref", "mode"), ("accent", "accent"), ("bg", "bg"), ("dir", "dir"), ("radius", "radius"), ("side", "side"), ("motion", "motion"), ("font", "font")]
+    let attrs = [("pref", "mode"), ("accent", "accent"), ("bg", "bg"), ("dir", "dir"), ("radius", "radius"), ("side", "side"), ("motion", "motion"), ("font", "font"), ("contrast", "contrast"), ("vision", "vision")]
         .iter().map(|(a, k)| format!("data-{a}=\"{}\"", s(k))).collect::<Vec<_>>().join(" ");
-    PAGE.replace("__TOKEN__", token()).replacen("<html lang=\"en\">", &format!("<html lang=\"en\" {attrs} style=\"{css}\">"), 1)
+    PAGE.replacen("/*__NEW_CSS__*/", include_str!("../ui/new.css"), 1).replacen("/*__LANG_JS__*/", include_str!("../ui/lang.js"), 1).replacen("/*__NEW_JS__*/", include_str!("../ui/new.js"), 1).replace("__TOKEN__", token()).replacen("<html lang=\"en\">", &format!("<html lang=\"en\" {attrs} style=\"{css}\">"), 1)
+}
+
+pub fn unquote(s: &str) -> String {
+    let b = s.as_bytes();
+    let (mut out, mut i) = (vec![], 0);
+    while i < b.len() {
+        let hex = (b[i] == b'%').then(|| b.get(i + 1..i + 3)).flatten().and_then(|h| u8::from_str_radix(std::str::from_utf8(h).ok()?, 16).ok());
+        out.push(hex.unwrap_or(if b[i] == b'+' { b' ' } else { b[i] }));
+        i += if hex.is_some() { 3 } else { 1 };
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+fn upload(r: &mut Request, path: &str, q: &str) -> crate::Res<Value> {
+    let n = r.body_length().unwrap_or(0) as u64;
+    if n == 0 || n > 300_000_000 {
+        return crate::err("That file is empty or too big.");
+    }
+    let name = crate::files::safe_filename(&unquote(&head(r, "X-Filename").unwrap_or("file.jar".into()).replace('+', "%2B")))?;
+    let low = name.to_lowercase();
+    let Some(ext) = ["jar", "zip", "mrpack", "modhub"].iter().find(|e| low.ends_with(&format!(".{e}"))) else {
+        return crate::err(format!("{name} isn't a mod (.jar), resource pack (.zip) or modpack (.mrpack)."));
+    };
+    std::fs::create_dir_all(data_dir())?;
+    let mut t = tempfile::Builder::new().suffix(&format!(".{ext}")).tempfile_in(data_dir())?;
+    if std::io::copy(&mut r.as_reader().take(n), &mut t)? != n {
+        return crate::err("That file didn't arrive whole. Try again.");
+    }
+    let arg = |k: &str| q.split('&').filter_map(|p| p.split_once('=')).find(|x| x.0 == k).map(|x| unquote(x.1)).filter(|v| !v.is_empty());
+    api::upload(t.path(), &name, arg("version"), arg("item"), path.ends_with("restore"))
 }
 
 fn handle(mut r: Request, port: u16) {
@@ -78,10 +108,11 @@ fn handle(mut r: Request, port: u16) {
                 return send(r, 200, ICON.to_vec(), "image/png", &[]);
             }
             if let Some(id) = crate::re!(r"^/cover/([A-Za-z0-9_-]{1,64})\.png$").captures(path).map(|c| c[1].to_string()) {
-                return match std::fs::read(data_dir().join("covers").join(format!("{id}.png"))) {
-                    Ok(b) => send(r, 200, b, "image/png", &[]),
-                    Err(_) => send(r, 200, ICON.to_vec(), "image/png", &[]),
-                };
+                return send(r, 200, covers::cover(&id), "image/png", &[]);
+            }
+            if path == "/cover-preview.png" {
+                let v: serde_json::Map<String, Value> = q.split('&').filter_map(|p| p.split_once('=')).map(|(k, v)| (k.to_string(), json!(unquote(v)))).collect();
+                return send(r, 200, covers::preview(Value::Object(v)), "image/png", &[]);
             }
             if path == "/" {
                 let given = q.split('&').find_map(|p| p.strip_prefix("t=")).unwrap_or("");
@@ -100,6 +131,12 @@ fn handle(mut r: Request, port: u16) {
             let origin_ok = head(&r, "Origin").is_none_or(|o| o == format!("http://127.0.0.1:{port}") || o == format!("http://localhost:{port}"));
             if !origin_ok || !head(&r, "X-Token").is_some_and(|t| same(&t, token())) {
                 return send_json(r, 403, json!({"error": "forbidden"}));
+            }
+            if path == "/api/local/upload" || path == "/api/backup/restore" {
+                return match upload(&mut r, path, q) {
+                    Ok(v) => send_json(r, 200, v),
+                    Err(e) => send_json(r, 400, json!({"error": e.0})),
+                };
             }
             let mut b = vec![];
             if r.as_reader().take(2_000_001).read_to_end(&mut b).is_err() {
@@ -131,10 +168,15 @@ fn running() -> Option<u16> {
     (v["app"] == "modhub").then_some(port)
 }
 
-pub fn run(open: bool) {
+pub fn run(open: bool, code: Option<String>) {
     if let Some(port) = running() {
         println!("ModHub is already open.");
-        if open {
+        let tell = |p: &str, v: Value| ureq::post(&format!("http://127.0.0.1:{port}{p}")).timeout(std::time::Duration::from_secs(3)).set("X-Token", token()).send_json(v).ok()?.into_json::<Value>().ok();
+        if let Some(c) = code {
+            tell("/api/share/incoming", json!({ "code": c }));
+        }
+        let there = tell("/api/focus", json!({})).is_some_and(|v| v["focused"] == true);
+        if open && !there {
             crate::files::open_url(&format!("http://127.0.0.1:{port}/?t={}", token()));
         }
         return;
@@ -152,10 +194,17 @@ pub fn run(open: bool) {
     println!("ModHub {} ({}) is running at {url}", crate::APP_VERSION, crate::RELEASE_NAME);
     let _ = write_atomic(&data_dir().join("port"), port.to_string().as_bytes(), true);
     std::thread::spawn(api::background);
-    if open {
-        crate::files::open_url(&url);
+    if let Some(c) = code {
+        share::incoming(&c);
     }
-    for r in srv.incoming_requests() {
+    let serve = move || for r in srv.incoming_requests() {
         std::thread::spawn(move || handle(r, port));
+    };
+    if open {
+        // a window has to run on the main thread, so the server moves to one of its own
+        std::thread::spawn(serve);
+        crate::app::window(url);
+    } else {
+        serve();
     }
 }

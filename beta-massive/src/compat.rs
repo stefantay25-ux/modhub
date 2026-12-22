@@ -137,8 +137,12 @@ pub struct Meta {
 impl Meta {
     /// The other mods this one can't run without.
     pub fn needs(&self) -> Vec<&str> {
-        let s: BTreeSet<&str> = self.deps.iter().filter(|d| !d.breaks && !LOADER_IDS.contains(&d.on.as_str())).map(|d| d.on.as_str()).collect();
+        let s: BTreeSet<&str> = self.deps.iter().filter(|d| !d.breaks && !crate::crash::SKIP_DEPS.contains(&d.on.as_str())).map(|d| d.on.as_str()).collect();
         s.into_iter().collect()
+    }
+    /// Does it say it runs on this Minecraft and loader?
+    pub fn accepts(&self, gv: &str, loader: &str) -> bool {
+        loads_on(&self.formats, loader, gv) && self.deps.iter().all(|d| d.on != "minecraft" || d.breaks || !says(&d.pred) || sat(d.style, gv, &d.pred))
     }
     fn id(&mut self, id: &str, v: &str) {
         if !self.ids.iter().any(|x| x.0 == id) {
@@ -321,7 +325,7 @@ fn wanted_text(pred: &Value, style: &str, breaks: bool) -> String {
     }
 }
 
-fn show(v: &str) -> &str {
+pub fn show(v: &str) -> &str {
     match v.split('+').next() {
         Some(s) if !s.is_empty() => s,
         _ => "an unknown version",
@@ -432,9 +436,9 @@ fn ok_for(p: &Value, version: &str) -> bool {
     }
 }
 
-type Key = (String, String, String);
+pub type Key = (String, String, String);
 /// Problems by what they're about, not by file name (which changes when a mod is swapped).
-fn about(x: &Value) -> Key {
+pub fn about(x: &Value) -> Key {
     let s = |a: &str, b: &str| { let t = text(&x[a]); if t.is_empty() { text(&x[b]) } else { t }.to_lowercase() };
     (text(&x["type"]), s("mod_id", "mod"), s("on", "on"))
 }
@@ -634,7 +638,7 @@ fn off(folder: &Path, file: &str) -> bool {
     fs::rename(folder.join(file), folder.join(format!("{file}.disabled"))).is_ok()
 }
 
-fn fix_problems(job: &Job, folder: &Path, mut problems: Vec<Value>, gv: &str, loader: &str, managed: bool) -> Vec<Value> {
+pub fn fix_problems(job: &Job, folder: &Path, mut problems: Vec<Value>, gv: &str, loader: &str, managed: bool) -> Vec<Value> {
     let mpath = folder.join(crate::install::MANIFEST);
     let mut manifest = read_json(&mpath).and_then(|v| v.as_object().cloned()).unwrap_or_default();
     let loaders = search_loaders(loader);

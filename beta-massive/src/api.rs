@@ -4,7 +4,7 @@ use crate::files::*;
 use crate::install::{self, LAUNCHERS};
 use crate::modrinth::{self as mr, list};
 use crate::net::{enc, get, json as ask, json_tries, MODRINTH};
-use crate::{compat, err, jobs, pmap, re, version_tuple, Res, UserError, APP_VERSION, LOADERS};
+use crate::{app, care, compat, covers, crash, err, jobs, library, pmap, porting, re, share, tweaks, version_tuple, Res, APP_VERSION, LOADERS, REPO};
 use serde_json::{json, Map, Value};
 use sha1::{Digest, Sha1};
 use std::fs;
@@ -14,8 +14,24 @@ use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 const SECRETS: &[&str] = &["rainbow", "retro", "diamond", "nightowl", "void", "ghost", "golden", "redstone"];
-/// What the page may show. Parts that aren't in Rust yet stay off, so nothing on screen leads nowhere.
-const FEATURES: &[&str] = &["packmotion", "quickstart", "sounds", "why", "windowhere"];
+const FEATURES: &[&str] = &["covers", "modport", "packmotion", "popular", "quickstart", "sounds", "storage", "tm", "why", "windowhere"];
+
+const FEEDBACK: &str = "https://forms.gle/4iDueBZcvVvPXwWz5";
+const LANGUAGES: &[&str] = &["", "en", "es", "de", "fr", "pt", "zh", "ms"];
+
+/// Things ModHub saved or found, which the page may ask to show in their folder.
+static OPENABLE: Mutex<Vec<PathBuf>> = Mutex::new(vec![]);
+pub fn openable(p: &Path) {
+    let mut o = OPENABLE.lock().unwrap();
+    if !o.iter().any(|x| x == p) {
+        o.push(p.into());
+    }
+}
+pub fn downloads_dir() -> PathBuf {
+    let d = [home().join("Downloads"), home().join("Desktop")].into_iter().find(|d| d.is_dir()).unwrap_or(data_dir().join("exports"));
+    let _ = fs::create_dir_all(&d);
+    d
+}
 
 // ---- look ----
 
@@ -28,9 +44,11 @@ const THEME: &[(&str, &str, &[&str])] = &[
     ("strength", "", &[]),
     ("radius", "rounded", &["sharp", "rounded", "round"]),
     ("side", "glass", &["glass", "solid"]),
-    ("size", "100", &["90", "100", "110", "120"]),
+    ("size", "100", &["90", "100", "110", "120", "135", "150"]),
     ("motion", "fluid", &["fluid", "full", "less", "off"]),
     ("font", "normal", &["normal", "mono", "pixel"]),
+    ("contrast", "normal", &["normal", "high"]),
+    ("vision", "normal", &["normal", "safe"]),
 ];
 
 pub fn theme_of(c: &Value) -> Value {
@@ -53,7 +71,7 @@ pub fn theme_of(c: &Value) -> Value {
 static VERSIONS: Mutex<(Option<Value>, Option<Instant>)> = Mutex::new((None, None));
 static CHECKING: AtomicBool = AtomicBool::new(false);
 
-fn versions() -> Value {
+pub fn versions() -> Value {
     let mut v = VERSIONS.lock().unwrap();
     if v.0.is_none() {
         v.0 = read_json(&data_dir().join("versions-cache.json")).filter(|l| !list(l).is_empty() && list(l).iter().all(|x| x["v"].is_string()));
@@ -131,13 +149,19 @@ fn changelog() -> &'static Value {
         c.as_array_mut().unwrap().insert(0, json!({"version": APP_VERSION, "notes": [
             "Beta Massive: the first test version of ModHub 5.0, rebuilt from the ground up.",
             "This version keeps its own copy of your library, so your normal ModHub isn't changed.",
-            "Still being moved over: porting, crash helper, sharing, live packs, loadout covers, keybind sync, adding your own files and automatic updates."
+            "Before installing, ModHub shows which mods aren't out for your version yet, and lets you skip, swap or wait for each one.",
+            "Change a mod's settings with switches and sliders. On the Instances page, choose Tools, then Mod settings.",
+            "Modpacks in the Modrinth App and CurseForge App update in place, with no new import for every change.",
+            "Imported a Modrinth modpack? When its author releases a new version, ModHub updates it and keeps the mods you added.",
+            "This week on Home: new and freshly updated mods for the version you play.",
+            "ModHub in more languages, and new accessibility options, in Settings.",
+            "Give feedback from the sidebar."
         ]}));
         c
     })
 }
 
-fn py_json(v: &Value) -> String {
+pub fn py_json(v: &Value) -> String {
     // the same text Python writes, so covers keep the same version mark
     match v {
         Value::Object(o) => {
@@ -162,8 +186,10 @@ fn loadouts_view(c: &Cfg) -> Vec<Value> {
 
 fn state() -> Res<Value> {
     let vv = versions_view();
+    let live_on = !share::live_url().is_empty();
     let c = cfg();
     let o = &c.0;
+    let packs: Vec<Value> = c.loadouts().iter().filter(|(_, l)| l["pack"].is_object()).map(|(k, l)| json!({"loadout": k, "name": l["name"], "number": l["pack"]["number"], "update": l["pack"]["update"]})).collect();
     let launchers: Vec<Value> = LAUNCHERS.iter().map(|l| {
         let found = match l.path {
             Some(p) => Some(launcher_path(o, p).exists()),
@@ -181,14 +207,15 @@ fn state() -> Res<Value> {
     let paths: Map<String, Value> = default_paths().into_iter().map(|(k, p)| (k.into(), json!(p))).collect();
     let mut s = json!({
         "favorites": c.favorites(), "loader": o["loader"], "paths": o["paths"], "default_paths": paths, "last": o["last"], "launchers": launchers,
-        "data_dir": data_dir(), "in_window": false, "shortcut_done": true, "platform": os, "native": false, "webview_installed": true, "native_broken": null,
-        "version": APP_VERSION, "update": null, "changelog": changelog(), "has_backup": false,
+        "data_dir": data_dir(), "in_window": app::IN_WINDOW.load(Ordering::SeqCst), "shortcut_done": o["shortcut_done"] == true || cfg!(target_os = "macos"), "platform": os, "native": app::NATIVE.load(Ordering::SeqCst), "webview_installed": app::NATIVE.load(Ordering::SeqCst), "native_broken": null,
+        "version": APP_VERSION, "update": app::update_found(), "changelog": changelog(), "has_backup": app::has_backup(),
         "loadouts": loadouts_view(&c), "active_loadout": o["active_loadout"], "installs": o["installs"], "caught_up": o["caught_up"],
-        "watching": watch.len(), "crashes": o["crashes"], "watch_list": watch, "live_packs": [], "live_enabled": false,
-        "clip_detect": false, "pop_share": o.get("pop_share").unwrap_or(&json!(true)), "features": FEATURES, "links": {"ask": false, "on": null},
-        "update_source": "stefantay25-ux/modhub", "update_auto": false, "update_last_check": null, "just_updated": null,
-        "mod_updates": o["mod_updates"], "dev_mode": dev, "dev_features": if dev { dev_features(o) } else { json!({}) }, "notice": notice,
-        "dev_has_token": false, "pinned": false, "theme": theme_of(o),
+        "watching": watch.len(), "crashes": o["crashes"], "watch_list": watch, "live_packs": share::live_view(o), "live_enabled": live_on,
+        "clip_detect": o["clip_detect"] != false, "pop_share": o["pop_share"] == true, "features": FEATURES, "links": share::links_state(o),
+        "update_source": REPO, "update_auto": o["update_auto"] != false, "update_last_check": o["update_last_check"], "just_updated": o["just_updated"],
+        "packs": packs, "language": o["language"].as_str().unwrap_or(""), "feedback": FEEDBACK,
+        "mod_updates": o["mod_updates"], "dev_mode": dev, "dev_features": if dev { app::dev_features(o) } else { json!({}) }, "notice": notice,
+        "dev_has_token": !text(&o["dev_github_token"]).is_empty(), "pinned": false, "theme": theme_of(o),
         "secrets": list(&o["secrets"]).iter().filter(|x| SECRETS.iter().any(|s| *x == s)).collect::<Vec<_>>(), "frozen": true, "os": os,
         "app_switch": {"available": false, "status": "", "message": "", "gave_up": false}, "native_prompt_dismissed": true, "release_name": crate::RELEASE_NAME
     });
@@ -196,12 +223,6 @@ fn state() -> Res<Value> {
         s[k] = v.clone();
     }
     Ok(s)
-}
-
-fn dev_features(o: &Value) -> Value {
-    let got = &o["dev_features"];
-    json!([("stats", true), ("downloads", true), ("beta", false), ("versions", true), ("previews", true), ("announce", true), ("debug", true)]
-        .iter().map(|(k, d)| (k.to_string(), json!(got[*k].as_bool().unwrap_or(*d)))).collect::<Map<_, _>>())
 }
 
 // ---- finding what's already installed ----
@@ -286,13 +307,7 @@ fn files_like(dir: &Path, ext: &[&str]) -> Vec<PathBuf> {
     v
 }
 
-const MC_VERSION: &str = r"(1\.\d{1,2}(?:\.\d{1,2})?|2\d\.\d{1,2}(?:\.\d{1,2})?)";
-fn mc_versions_in(s: &str) -> Vec<String> {
-    let b = s.as_bytes();
-    re!(MC_VERSION).find_iter(s).filter(|m| {
-        (m.start() == 0 || !matches!(b[m.start() - 1], b'0'..=b'9' | b'.')) && b.get(m.end()).is_none_or(|c| !c.is_ascii_digit())
-    }).map(|m| m.as_str().to_string()).collect()
-}
+use crate::library::mc_versions_in;
 
 fn folder_version(p: &Path) -> Option<String> {
     let inst = p.parent()?;
@@ -348,7 +363,7 @@ fn import(job: &jobs::Job, folder: &str) -> Res<Value> {
     }
     c.save()?;
     job.log(format!("Added {} to your library.", new.len()));
-    let unknown: Vec<Value> = hashes.iter().filter(|(h, _)| !cur.contains_key(h)).map(|(_, f)| json!({"name": last(f), "path": f, "guess": mc_versions_in(&last(f)).pop()})).collect();
+    let unknown: Vec<Value> = hashes.iter().filter(|(h, _)| !cur.contains_key(h)).map(|(_, f)| json!({"name": last(f), "path": f, "guess": library::file_info(f, &last(f)).ok().map(|i| i["version"].clone())})).collect();
     Ok(json!({"added": new.iter().map(|f| &f["name"]).collect::<Vec<_>>(), "already": found.len() - new.len(), "loader": loader, "unknown": unknown, "folder_version": folder_version(&p)}))
 }
 
@@ -547,7 +562,7 @@ fn instance_mods(iid: &str) -> Res<Value> {
     Ok(json!({"mods": mods, "instance": r["name"]}))
 }
 
-fn turn_off(iid: &str, file: &str) -> Res<Value> {
+pub fn turn_off(iid: &str, file: &str) -> Res<Value> {
     let r = install::instance(iid).ok().filter(|r| !text(&r["path"]).is_empty());
     let Some(r) = r else { return err("ModHub can't change that instance.") };
     let dir = PathBuf::from(text(&r["path"]));
@@ -612,23 +627,104 @@ fn fetch_notice() {
     }
 }
 
-/// Quiet work while ModHub is open.
+/// Quiet work while ModHub is open: each job has its own pace, and one failing never stops the others.
 pub fn background() {
-    fetch_versions();
-    fetch_notice();
-    let mut n = 0u32;
-    loop {
-        std::thread::sleep(Duration::from_secs(30 * 60));
-        n += 1;
-        fetch_versions();
-        fetch_notice();
-        if n % 2 == 0 {
-            check_watched();
-        }
+    fn every(first: u64, secs: u64, f: fn()) {
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_secs(first));
+            loop {
+                let _ = std::panic::catch_unwind(f);
+                std::thread::sleep(Duration::from_secs(secs));
+            }
+        });
     }
+    every(0, 1800, fetch_versions);
+    every(3, 1800, fetch_notice);
+    every(20, 60, crash::scan);
+    every(25, 1800, || { share::fetch_endpoints(); share::live_check(""); });
+    every(30, 90, crash::precheck);
+    every(40, 45, care::tm_tick);
+    every(45, 30, care::sync_tick);
+    every(60, 60, share::live_push);
+    every(70, 1800, care::pop_count);
+    every(90, 3600, || { check_watched(); });
+    every(12, 6 * 3600, || { app::check_update(); });
+    every(100, 6 * 3600, || { let _ = share::check_packs(); });
+    every(120, 6 * 3600, || {
+        if !jobs::busy() {
+            let _ = mod_updates(&jobs::Job::default());
+        }
+    });
+    share::register();
+    let _ = fs::remove_dir_all(data_dir().join("shared")); // files from packs that were opened but never added
+}
+
+/// New and freshly updated mods for the version you play.
+fn week(gv: &str, loader: &str) -> Res<Value> {
+    static CACHE: Mutex<Option<(String, Instant, Value)>> = Mutex::new(None);
+    let k = format!("{gv}|{loader}");
+    if let Some(h) = CACHE.lock().unwrap().as_ref().filter(|h| h.0 == k && h.1.elapsed().as_secs() < 3600) {
+        return Ok(h.2.clone());
+    }
+    let ago = |d: i64| chrono::Utc::now() - chrono::Duration::days(d);
+    let ask = |field: &str, days: i64, index: &str| -> Res<Vec<Value>> {
+        let since = ago(days);
+        let hits = mr::hits(gv, loader, &format!("{field}_timestamp>={}", since.timestamp()), index)?;
+        let key = if field == "created" { "date_created" } else { "date_modified" };
+        Ok(hits.into_iter().filter(|h| text(&h[key]) >= since.format("%Y-%m-%d").to_string()).take(8).collect())
+    };
+    let (new, fresh) = std::thread::scope(|s| { let a = s.spawn(|| ask("created", 30, "downloads")); (ask("modified", 7, "follows"), a.join().unwrap()) });
+    let v = json!({"new": fresh?, "updated": new?, "version": gv});
+    *CACHE.lock().unwrap() = Some((k, Instant::now(), v.clone()));
+    Ok(v)
+}
+
+/// Mods that do a similar job and are out for this version.
+fn alternatives(pid: &str, gv: &str, loader: &str) -> Res<Value> {
+    let p = get(&format!("{MODRINTH}/project/{}", enc(pid)))?;
+    let cats: Vec<String> = list(&p["categories"]).iter().map(text).filter(|c| !LOADERS.contains(&c.as_str())).collect();
+    let name = text(&p["title"]);
+    let word = name.split(|c: char| !c.is_alphanumeric()).filter(|w| w.len() > 3 && !["mods", "craft", "minecraft", "better", "more"].contains(&w.to_lowercase().as_str())).max_by_key(|w| w.len()).unwrap_or("").to_string();
+    let mut out: Vec<Value> = vec![];
+    if !word.is_empty() {
+        out.extend(mr::search(&word, Some(loader), 12, mr::kind_of(&p), Some(gv), None)?);
+    }
+    if out.len() < 4 && !cats.is_empty() {
+        out.extend(mr::hits(gv, loader, &format!("categories:{}", cats[0]), "downloads")?);
+    }
+    let have: Vec<String> = cfg().favorites().iter().map(|f| text(&f["id"])).collect();
+    let mut seen = vec![pid.to_string(), text(&p["id"])];
+    out.retain(|m| { let i = text(&m["id"]); let ok = !seen.contains(&i) && !have.contains(&i); seen.push(i); ok });
+    out.truncate(4);
+    Ok(json!({"mods": out, "for": name}))
 }
 
 // ---- requests ----
+
+/// Everything the page needs, with a few extra answers on top.
+fn merge(extra: Value) -> Res<Value> {
+    let mut st = state()?;
+    for (k, v) in extra.as_object().unwrap() {
+        st[k] = v.clone();
+    }
+    Ok(st)
+}
+/// A file dragged into ModHub: a mod, a pack, a modpack or a backup.
+pub fn upload(tmp: &Path, name: &str, version: Option<String>, item: Option<String>, restore: bool) -> Res<Value> {
+    let l = name.to_lowercase();
+    let is_backup = restore || (l.ends_with(".zip") && fs::File::open(tmp).ok().and_then(|f| zip::ZipArchive::new(f).ok()).is_some_and(|z| z.index_for_name(library::MARKER).is_some()));
+    if is_backup {
+        let r = library::restore(tmp)?;
+        return merge(json!({ "restored": r }));
+    }
+    if l.ends_with(".mrpack") || l.ends_with(".modhub") {
+        return Ok(json!({"share": share::preview_file(tmp, name)?}));
+    }
+    let pinned = version.is_some();
+    let mut r = library::add(tmp, name, version, item.as_deref(), pinned)?;
+    r["favorites"] = json!(cfg().favorites());
+    Ok(r)
+}
 
 fn favorites() -> Res<Value> {
     Ok(json!({"favorites": cfg().favorites()}))
@@ -743,7 +839,12 @@ pub fn call(path: &str, b: &Value) -> Res<Value> {
                 if new {
                     let id = crate::new_id()[..8].to_string();
                     let favs = if b["copy"] == true { json!(c.favorites()) } else { json!([]) };
-                    c.loadouts_mut().insert(id.clone(), json!({"name": name, "favorites": favs}));
+                    let mut lo = json!({"name": name, "favorites": favs});
+                    let cv = covers::clean(&b["cover"]);
+                    if !cv.is_empty() {
+                        lo["cover"] = json!(cv);
+                    }
+                    c.loadouts_mut().insert(id.clone(), lo);
                     c.0["active_loadout"] = json!(id);
                 } else {
                     c.loadouts_mut()[&s("id")]["name"] = json!(name);
@@ -753,6 +854,12 @@ pub fn call(path: &str, b: &Value) -> Res<Value> {
                 }
                 Ok(())
             })?;
+            if new && b["image"].is_string() {
+                let id = cfg().active();
+                if let Err(e) = covers::set(&id, &json!({"action": "image", "data": b["image"]})) {
+                    app::log(&format!("New loadout's picture wasn't kept: {e}"));
+                }
+            }
             state()
         }
         "/api/loadouts/delete" => {
@@ -774,6 +881,7 @@ pub fn call(path: &str, b: &Value) -> Res<Value> {
                 let _ = fs::remove_file(data_dir().join("covers").join(format!("{}.png", s("id"))));
             }
             drop_unused(list(&gone["favorites"]));
+            let _ = share::live_stop(&s("id"));
             state()
         }
         "/api/theme" => {
@@ -822,8 +930,9 @@ pub fn call(path: &str, b: &Value) -> Res<Value> {
         }
         "/api/job" => jobs::view(&s("id"), b["since"].as_u64().unwrap_or(0) as usize),
         "/api/open" => {
-            // only folders ModHub itself installed into, or its own
-            let ok = { let c = cfg(); list(&c.0["installs"]).iter().any(|r| !s("path").is_empty() && r["open"] == s("path").as_str()) };
+            // only things ModHub itself made or installed into
+            let want = PathBuf::from(s("path"));
+            let ok = !s("path").is_empty() && (OPENABLE.lock().unwrap().contains(&want) || list(&cfg().0["installs"]).iter().any(|r| r["open"] == s("path").as_str()));
             if !ok {
                 return err("Not allowed");
             }
@@ -939,17 +1048,126 @@ pub fn call(path: &str, b: &Value) -> Res<Value> {
             }
             Ok(json!({"secrets": found, "new": new}))
         }
-        "/api/focus" => Ok(json!({"focused": false})),
-        "/api/update/status" | "/api/update/check" => Ok(json!({"update": null, "update_last_check": null})),
-        "/api/crashes/scan" => Ok(json!({"crashes": cfg().0["crashes"]})),
-        "/api/share/pending" => Ok(json!({"code": null})),
-        "/api/quit" => {
-            std::thread::spawn(|| { std::thread::sleep(Duration::from_millis(300)); std::process::exit(0) });
-            Ok(json!({"ok": true}))
+        "/api/loadouts/cover" => { covers::set(&s("id"), b)?; state() }
+        "/api/local/version" => { library::change_file(&s("id"), &s("file"), Some(&s("version")))?; favorites() }
+        "/api/local/remove_file" => { library::change_file(&s("id"), &s("file"), None)?; favorites() }
+        "/api/local/add_paths" => {
+            let mut added = vec![];
+            for p in list(&b["paths"]).iter().map(|p| PathBuf::from(text(p))).filter(|p| p.is_file() && p.extension().is_some_and(|e| e.eq_ignore_ascii_case("jar") || e.eq_ignore_ascii_case("zip"))) {
+                added.push(library::add(&p, &last(&p), Some(s("version")), None, false)?["item"]["name"].clone());
+            }
+            Ok(json!({"added": added, "favorites": cfg().favorites()}))
         }
-        p if p.starts_with("/api/") => {
-            let _ = enc; // every address the page knows ends up here until it's moved over
-            Err(UserError("This part isn't in Beta Massive yet. It still works in your normal ModHub.".into()))
+        "/api/backup/save" => library::backup(),
+        "/api/pick" => Ok(json!({"path": library::pick(b["kind"].as_str().unwrap_or("folder"), b["title"].as_str().unwrap_or("Choose a folder"), &s("start"))?})),
+        "/api/share/code" => share::code(&s("loadout")),
+        "/api/share/file" => share::save_file(&s("loadout")),
+        "/api/share/mrpack" => { let (a, v, l) = (s("loadout"), s("version"), s("loader")); Ok(jobs::start(move |j| share::mrpack(j, &a, &v, &l))) }
+        "/api/share/preview" => share::preview_code(crash::head(&s("code"), 600_000)),
+        "/api/share/import" => merge(share::import(&s("token"), b["mode"] != "add", &s("name"))?),
+        "/api/share/pending" => Ok(share::pending(b["clipboard"] == true)),
+        "/api/share/incoming" => { let ok = share::incoming(&s("code")); app::focus(); Ok(json!({ "ok": ok })) }
+        "/api/share/clip_setting" => { change(|c| { c.0["clip_detect"] = json!(b["on"] == true); Ok(()) })?; state() }
+        "/api/share/live/start" => merge(share::live_start(&s("loadout"))?),
+        "/api/share/live/stop" => { share::live_stop(&s("loadout"))?; state() }
+        "/api/share/live/check" => { share::live_check(&s("loadout")); state() }
+        "/api/share/live/apply" => { let l = s("loadout"); Ok(jobs::start(move |j| share::live_apply(j, &l))) }
+        "/api/share/live/later" => {
+            change(|c| { if let Some(p) = c.loadouts_mut().get_mut(&s("loadout")).and_then(|l| l.pointer_mut("/live/pending")) { p["later"] = json!(true); } Ok(()) })?;
+            state()
+        }
+        "/api/share/live/unfollow" => { change(|c| { c.loadouts_mut().get_mut(&s("loadout")).and_then(Value::as_object_mut).map(|l| l.shift_remove("live")); Ok(()) })?; state() }
+        "/api/packs/check" => { let f = share::check_packs()?; merge(json!({ "found": f })) }
+        "/api/packs/apply" => { let l = s("loadout"); Ok(jobs::start(move |j| share::apply_pack(j, &l))) }
+        "/api/links" => { share::set_links(b["on"] == true)?; state() }
+        "/api/crashes/scan" => { crash::scan(); Ok(json!({"crashes": cfg().0["crashes"]})) }
+        "/api/crashes/fix" => crash::fix(&s("id")),
+        "/api/crashes/excerpt" => crash::excerpt(&s("id")),
+        "/api/tm" => care::tm_view(&s("id")),
+        "/api/tm/restore" => { let (i, a) = (s("id"), s("at")); Ok(jobs::start(move |j| care::tm_restore(j, &i, &a))) }
+        "/api/storage" => Ok(jobs::start(care::storage)),
+        "/api/storage/clean" => Ok(care::clean(&list(&b["keys"]).iter().map(text).collect::<Vec<_>>())),
+        "/api/keysync" => Ok(care::sync_view()),
+        "/api/keysync/copy" => care::sync_copy(&s("source"), &list(&b["targets"]).iter().map(text).collect::<Vec<_>>(), false, &b["what"]),
+        "/api/keysync/set" => care::sync_set(b),
+        "/api/popular" => Ok(json!({"mods": care::popular(&s("version"), loader())?, "sharing": cfg().0["pop_share"] == true})),
+        "/api/popular/share" => { change(|c| { c.0["pop_share"] = json!(b["on"] == true); Ok(()) })?; state() }
+        "/api/instances/rename" => install::rename(&s("id"), &s("name")).and_then(|m| merge(json!({ "message": m }))),
+        "/api/port/info" => porting::info(&s("key"), &s("version"), loader()),
+        "/api/port/start" => Ok(porting::start_job(b, true)),
+        "/api/port/start_builtin" => Ok(porting::start_job(b, false)),
+        "/api/ports" => Ok(porting::view()),
+        "/api/port/stop" => Ok(porting::stop(&s("id"))),
+        "/api/port/continue" => porting::resume(&s("id")),
+        "/api/port/settings" => porting::set_settings(b),
+        "/api/port/relaunch" => porting::relaunch(&s("id")),
+        "/api/port/add_jar" => porting::add_jar(b),
+        "/api/port/remove" => porting::remove(&s("id")),
+        "/api/week" => week(&s("version"), loader()),
+        "/api/alternatives" => {
+            if !re!(r"^[\w.-]{1,64}$").is_match(&s("id")) {
+                return err("Bad project.");
+            }
+            alternatives(&s("id"), &s("version"), loader())
+        }
+        "/api/config/files" => tweaks::files(&s("id")),
+        "/api/config/open" => tweaks::open(&s("id"), &s("file")),
+        "/api/config/set" => tweaks::set(&s("id"), &s("file"), &b["path"], &b["value"]),
+        "/api/config/reset" => tweaks::reset(&s("id"), &s("file")),
+        "/api/language" => {
+            if !LANGUAGES.contains(&s("language").as_str()) {
+                return err("ModHub doesn't speak that language yet.");
+            }
+            change(|c| { c.0["language"] = json!(s("language")); Ok(()) })?;
+            Ok(json!({"language": s("language")}))
+        }
+        "/api/focus" => Ok(json!({"focused": app::focus()})),
+        "/api/log" => Ok(json!({"text": app::tail(400), "log": app::tail(40)})),
+        "/api/update/check" => { let r = app::check_update(); Ok(json!({"update": app::update_found(), "update_last_check": r})) }
+        "/api/update/status" | "/api/update/nudge" => Ok(json!({"update": app::update_found(), "update_last_check": cfg().0["update_last_check"]})),
+        "/api/update/auto" => { change(|c| { c.0["update_auto"] = json!(b["on"] == true); Ok(()) })?; Ok(json!({"update_auto": b["on"] == true})) }
+        "/api/update/apply" => app::apply_update(),
+        "/api/update/undo" => app::undo_update(),
+        "/api/update/dismiss_note" => { change(|c| { c.0.as_object_mut().unwrap().shift_remove("just_updated"); Ok(()) })?; Ok(json!({"ok": true})) }
+        "/api/shortcut" => { let m = app::shortcuts()?; change(|c| { c.0["shortcut_done"] = json!(true); Ok(()) })?; Ok(json!({ "made": m })) }
+        "/api/dismiss_shortcut" => { change(|c| { c.0["shortcut_done"] = json!(true); Ok(()) })?; Ok(json!({"ok": true})) }
+        "/api/window/shown" | "/api/window/dismiss" => Ok(json!({"ok": true})),
+        "/api/window/restart" | "/api/window/retry" => { app::restart(); Ok(json!({"ok": true})) }
+        "/api/app_switch" => Ok(json!({"available": false, "status": "", "message": "", "gave_up": false})),
+        "/api/uninstall/preview" => Ok(app::uninstall_preview()),
+        "/api/uninstall" => if b["confirm"] == "remove" { app::uninstall() } else { err("Confirm first.") },
+        "/api/secret/dev" => {
+            if !b["code"].as_str().is_some_and(app::dev_code) {
+                return Ok(json!({"ok": false}));
+            }
+            change(|c| { c.0["secrets"] = json!(SECRETS); c.0["dev_mode"] = json!(true); Ok(()) })?;
+            Ok(json!({"ok": true, "secrets": SECRETS, "dev_mode": true}))
+        }
+        "/api/dev/leave" => { change(|c| { c.0["dev_mode"] = json!(false); Ok(()) })?; Ok(json!({"dev_mode": false})) }
+        "/api/dev/features" => {
+            let mut f = json!({});
+            change(|c| {
+                if c.0["dev_mode"] != true {
+                    return err("Developer mode is off.");
+                }
+                f = app::dev_features(&c.0);
+                for (k, v) in b["set"].as_object().into_iter().flatten().filter(|(k, _)| !f[k.as_str()].is_null()).map(|(k, v)| (k.clone(), *v == true)).collect::<Vec<_>>() {
+                    f[k] = json!(v);
+                }
+                c.0["dev_features"] = f.clone();
+                Ok(())
+            })?;
+            Ok(json!({ "dev_features": f }))
+        }
+        "/api/dev/stats" => app::stats(),
+        "/api/dev/downloads" => app::downloads(),
+        "/api/dev/versions" => app::versions(),
+        "/api/dev/versions/unpin" => Ok(json!({"pinned": false})),
+        "/api/dev/debug" => app::debug(&s("action")),
+        "/api/dev/notice" => app::publish_notice(b),
+        "/api/quit" => {
+            std::thread::spawn(|| { std::thread::sleep(Duration::from_millis(300)); app::shutdown() });
+            Ok(json!({"ok": true}))
         }
         _ => err("Not found"),
     }

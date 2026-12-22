@@ -1,6 +1,6 @@
 [package]
 name = "modhub"
-version = "5.0.0-beta.1"
+version = "5.0.0-beta.2"
 edition = "2021"
 description = "All your Minecraft mods in one place."
 license-file = "LICENSE"
@@ -18,6 +18,15 @@ rand = "0.8"
 base64 = "0.22"
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 tempfile = "3"
+png = "0.17"
+flate2 = "1"
+tar = "0.4"
+toml_edit = "0.22"
+arboard = { version = "3", default-features = false }
+
+[target.'cfg(not(target_os = "linux"))'.dependencies]
+wry = "0.53"
+tao = "0.34"
 
 [profile.release]
 opt-level = "s"

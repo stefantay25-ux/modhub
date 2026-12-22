@@ -46,6 +46,7 @@ proj("RP", "faithful", "Faithful", kind="resourcepack", loaders=("minecraft",));
 proj("SH", "bsl-shaders", "BSL", kind="shader", loaders=("iris",)); ver("SH", "8.2", "2024-01-01", b"shader", loaders=("iris",))
 proj("EVIL", "evil", "Evil"); ver("EVIL", "1", "2024-01-01", b"x", fname="../../evil.jar")
 proj("MM", "modmenu", "Mod Menu"); ver("MM", "11.0", "2024-01-01", jar(fm("modmenu", "11.0", "Mod Menu")))
+EXTRA = {}  # whole answers a test wants for an address: "host/path" -> bytes or JSON
 class H(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
     def log_message(s, *a): pass
@@ -56,6 +57,7 @@ class H(BaseHTTPRequestHandler):
         time.sleep(DELAY)
         u = urllib.parse.urlparse(s.path); host, _, path = u.path[1:].partition("/")
         q = {k: v[0] for k, v in urllib.parse.parse_qs(u.query).items()}
+        if u.path[1:] in EXTRA: return s.out(EXTRA[u.path[1:]])
         if host == "cdn.modrinth.com":
             d = F.get(urllib.parse.unquote(path)); return s.out(d) if d else s.out({}, 404)
         if host == "api.modrinth.com":
@@ -65,7 +67,7 @@ class H(BaseHTTPRequestHandler):
                 f = json.loads(q["facets"]); kind = f[0][0].split(":")[1]
                 hits = [p for p in P.values() if p["project_type"] == kind and q.get("query", "").lower() in p["title"].lower()]
                 if q.get("index") == "updated": hits = hits[::-1]
-                return s.out({"hits": [dict(project_id=p["id"], slug=p["slug"], title=p["title"], description=p["description"], icon_url=p["icon_url"], downloads=p["downloads"], author="me",
+                return s.out({"hits": [dict(project_id=p["id"], slug=p["slug"], title=p["title"], description=p["description"], icon_url=p["icon_url"], downloads=p["downloads"], author="me", date_created=time.strftime("%Y-%m-%dT00:00:00Z"), date_modified=time.strftime("%Y-%m-%dT00:00:00Z") if p["id"] != "OLD" else "2020-01-01",
                                             featured_gallery=None, gallery=["https://cdn.modrinth.com/a.png"]) for p in hits[:int(q["limit"])]]})
             if r == "projects":
                 ids = json.loads(q["ids"]); return s.out([p for p in P.values() if p["id"] in ids or p["slug"] in ids])
@@ -90,6 +92,7 @@ class H(BaseHTTPRequestHandler):
     def do_POST(s):
         time.sleep(DELAY)
         b = json.loads(s.rfile.read(int(s.headers["Content-Length"])))
+        if "generateContent" in s.path: return s.out(GEMINI(b))
         by = {f["hashes"]["sha1"]: v for vs in V.values() for v in vs for f in v["files"]}
         s.out({h: by[h] for h in b["hashes"] if h in by})
 if __name__ == "__main__":

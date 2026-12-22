@@ -48,12 +48,22 @@ pub fn search(q: &str, loader: Option<&str>, limit: u32, kind: &str, version: Op
         params.push(("index", i.into()));
     }
     let r = get(&format!("{MODRINTH}/search?{}", query(&params)))?;
-    Ok(list(&r["hits"]).iter().map(|h| {
+    Ok(list(&r["hits"]).iter().map(|h| card(h, kind)).collect())
+}
+/// Mods for a version that match one extra filter, with their dates.
+pub fn hits(gv: &str, loader: &str, facet: &str, index: &str) -> Res<Vec<Value>> {
+    let mut f = vec![vec!["project_type:mod".to_string()], search_loaders(loader).iter().map(|l| format!("categories:{l}")).collect(), vec![facet.to_string()]];
+    if !gv.is_empty() {
+        f.push(vec![format!("versions:{gv}")]);
+    }
+    let r = get(&format!("{MODRINTH}/search?{}", query(&[("limit", "20".into()), ("facets", json!(f).to_string()), ("index", index.into())])))?;
+    Ok(list(&r["hits"]).iter().map(|h| { let mut c = card(h, "mod"); c["date_created"] = h["date_created"].clone(); c["date_modified"] = h["date_modified"].clone(); c }).collect())
+}
+fn card(h: &Value, kind: &str) -> Value {
         let shot = if h["featured_gallery"].as_str().is_some_and(|s| !s.is_empty()) { &h["featured_gallery"] } else { &h["gallery"][0] };
         json!({"source": "modrinth", "id": h["project_id"], "slug": h["slug"], "name": h["title"], "desc": or(&h["description"], ""),
                "icon": or(&h["icon_url"], ""), "downloads": h["downloads"].as_u64().unwrap_or(0), "author": or(&h["author"], ""), "kind": kind,
                "shot": https(shot), "url": format!("https://modrinth.com/{kind}/{}", or(&h["slug"], or(&h["project_id"], "")))})
-    }).collect())
 }
 
 pub fn fav(p: &Value) -> Value {
@@ -77,7 +87,23 @@ fn date(v: &Value) -> &str {
 
 fn versions(pid: &str, loaders: &[&str], gv: &str) -> Res<Vec<Value>> {
     let q = query(&[("loaders", json!(loaders).to_string()), ("game_versions", json!([gv]).to_string())]);
-    Ok(list(&get(&format!("{MODRINTH}/project/{}/version?{q}", enc(pid)))?).to_vec())
+    let url = format!("{MODRINTH}/project/{}/version?{q}", enc(pid));
+    let known = FRESH.lock().unwrap().as_ref().filter(|f| f.0.elapsed().as_secs() < 90).and_then(|f| f.1.get(&url).cloned());
+    if let Some(v) = known {
+        return Ok(v);
+    }
+    let v = list(&get(&url)?).to_vec();
+    if let Some(f) = FRESH.lock().unwrap().as_mut() {
+        f.1.insert(url, v.clone());
+    }
+    Ok(v)
+}
+
+type Fresh = (Instant, HashMap<String, Vec<Value>>);
+static FRESH: Mutex<Option<Fresh>> = Mutex::new(None);
+/// ModHub checks what's available right before it installs. For a moment it remembers the answers, so nothing is asked twice.
+pub fn remember(on: bool) {
+    *FRESH.lock().unwrap() = on.then(|| (Instant::now(), HashMap::new()));
 }
 
 /// Has this mod put out something newer than `since`? (Then a hold on its partner can lift.)

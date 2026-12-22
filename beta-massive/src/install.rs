@@ -207,6 +207,7 @@ pub fn check_job(job: &Job, gv: &str, loader: &str) -> Res<Value> {
     if favs.is_empty() {
         return err("Your library is empty. Add some mods in Library first.");
     }
+    remember(true);
     let items = resolve(job, &favs, gv, loader, &ports)?;
     let ready = items.iter().filter(|i| i["status"] == "ready").count();
     job.log(format!("Done: {ready} of {} available for {gv}.", items.len()));
@@ -306,6 +307,31 @@ fn place(job: &Job, folder: &Path, items: &mut [Value], which: &[usize], managed
         let _ = write_json(&folder.join(VERSIONS), &Value::Object(versions));
     }
     Ok((manifest, placed))
+}
+
+/// Mods you took out of the loadout since last time leave the instance too. Files you put there yourself are never touched.
+fn take_out(job: &Job, mods: &Path, before: &[Value], items: &[Value]) {
+    let gone: Vec<String> = before.iter().filter(|k| !items.iter().any(|i| i["key"] == **k)).map(text).collect();
+    if gone.is_empty() {
+        return;
+    }
+    for dir in [mods.to_path_buf(), mods.with_file_name("resourcepacks"), mods.with_file_name("shaderpacks")] {
+        let (mut m, mut v) = (map_at(&dir.join(MANIFEST)), map_at(&dir.join(VERSIONS)));
+        let mut hit = false;
+        for k in &gone {
+            let Some(f) = m.shift_remove(k).map(|f| text(&f)) else { continue };
+            v.shift_remove(k);
+            hit = true;
+            if safe_filename(&f).is_ok_and(|s| s == f) && !m.values().any(|x| *x == f.as_str()) && fs::remove_file(dir.join(&f)).is_ok() {
+                job.log(format!("  - {f} (not in the loadout any more)"));
+                job.changed(re!(r"\.(jar|zip)$").replace(&f, "").as_ref());
+            }
+        }
+        if hit {
+            let _ = write_json(&dir.join(MANIFEST), &Value::Object(m));
+            let _ = write_json(&dir.join(VERSIONS), &Value::Object(v));
+        }
+    }
 }
 
 fn of_kind(items: &[Value], kind: &str) -> Vec<usize> {
@@ -651,7 +677,7 @@ fn copy_settings(job: &Job, src: &Path, dst: &Path) -> Res<Vec<String>> {
 }
 
 /// A fingerprint of a mods folder, the same one the public version uses, so the two agree on whether it changed.
-fn folder_sig(folder: &Path) -> String {
+pub fn folder_sig(folder: &Path) -> String {
     use sha1::{Digest, Sha1};
     let mut v: Vec<(String, u64, u64)> = fs::read_dir(folder).into_iter().flatten().flatten().filter(|e| e.path().extension().is_some_and(|x| x.eq_ignore_ascii_case("jar"))).filter_map(|e| {
         let m = e.metadata().ok()?;
@@ -705,6 +731,7 @@ pub fn install(job: &Job, req: &Value, remember: bool) -> Res<Value> {
     let u0 = job.updates().len();
     let ports = c.cfg["ports"].clone();
     let mut items = resolve(job, &favs, &gv, &loader, &ports)?;
+    crate::modrinth::remember(false);
     let skip: HashSet<String> = list(&req["skip"]).iter().map(text).collect();
     for it in items.iter_mut().filter(|i| skip.contains(&text(&i["key"]))) {
         it["status"] = json!("off");
@@ -715,7 +742,16 @@ pub fn install(job: &Job, req: &Value, remember: bool) -> Res<Value> {
         return err(format!("Nothing in \"{lname}\" has a {gv} {loader} version yet. Nothing was installed."));
     }
     job.progress(0.48);
+    let iid = install_id(l, &c.folder, &c.name);
+    let home = if l.export { imported(&c.cfg, &launcher, &iid, &gv, &loader) } else { None };
+    let export_now = l.export && home.is_none();
     let mods = match launcher.as_str() {
+        _ if home.is_some() => {
+            let p = home.unwrap();
+            c.message = format!("Updated {} in the {}. There's nothing to import again.", c.title, l.name);
+            c.open = p.clone();
+            p.join("mods")
+        }
         "official" => official(&mut c)?,
         "prism" => prism(&mut c)?,
         "lunar" => folder(&mut c, true)?,
@@ -735,39 +771,57 @@ pub fn install(job: &Job, req: &Value, remember: bool) -> Res<Value> {
             Err(e) => job.log(format!("Couldn't bring settings along: {e}")),
         }
     }
+    if items.iter().any(|i| i["ported"] == true && i["status"] == "ready" && !mods.join(text(&i["file"]["filename"])).exists()) {
+        crate::app::backup_worlds(job, mods.parent().unwrap_or(&mods));
+    }
+    if !export_now {
+        let was = list(&c.cfg["installs"]).iter().find(|r| r["id"] == iid.as_str() && r["loadout"] == lid.as_str() && r["path"] == json!(mods));
+        take_out(job, &mods, was.map(|r| list(&r["keys"])).unwrap_or(&[]), &items);
+    }
     job.log(format!("Downloading {ready} items..."));
-    install_mods(job, &mods, &mut items, !l.export)?;
+    install_mods(job, &mods, &mut items, !export_now)?;
     job.progress(0.93);
-    let problems = check_and_fix(job, &mods, &gv, &loader, !l.export);
-    if l.export {
+    let problems = check_and_fix(job, &mods, &gv, &loader, !export_now);
+    if export_now {
         job.progress(0.95);
+        let mut files = json!({"mod": {}, "resourcepack": {}, "shader": {}});
+        for it in items.iter().filter(|i| i["status"] == "ready") {
+            files[text(&it["kind"])][text(&it["key"])] = it["file"]["filename"].clone();
+        }
+        let at = c.stage.as_ref().unwrap().path().join("overrides").join("config").join(PACK_MARK);
+        write_json(&at, &json!({"made_with": "ModHub", "id": iid, "version": gv, "loader": loader, "files": files}))?;
         export(&mut c, &launcher)?;
     }
     let added = items.iter().filter(|i| i["status"] == "ready").count();
     job.log(format!("Done! {added} installed."));
     let updates = job.updates()[u0..].to_vec();
-    let iid = record(&c, l, &lid, &lname, &mods, &items, &updates)?;
+    record(&c, l, &iid, export_now, &lid, &lname, &mods, &items, &updates)?;
     Ok(json!({"items": items, "message": c.message, "open": c.open, "changes": job.changes(), "install_id": iid, "problems": problems,
-              "export": l.export, "brought": brought, "updates": updates}))
+              "export": export_now, "brought": brought, "updates": updates}))
 }
 
-fn record(c: &Ctx, l: &Launcher, lid: &str, lname: &str, mods: &Path, items: &[Value], updates: &[Value]) -> Res<String> {
+fn install_id(l: &Launcher, folder: &str, name: &str) -> String {
+    format!("{}:{}", l.id, if l.folder { folder.trim() } else { name }.to_lowercase())
+}
+
+#[allow(clippy::too_many_arguments)]
+fn record(c: &Ctx, l: &Launcher, iid: &str, export: bool, lid: &str, lname: &str, mods: &Path, items: &[Value], updates: &[Value]) -> Res<()> {
     let folder = c.folder.trim();
-    let iid = format!("{}:{}", l.id, if l.folder { folder } else { &c.name }.to_lowercase());
     let now = now_iso();
     let count = |k: &str| items.iter().filter(|i| i["status"] == "ready" && i["kind"] == k).count();
     let mut r = json!({"id": iid, "name": c.title, "launcher": l.id, "launcher_name": l.name, "version": c.gv, "loader": c.loader, "loadout": lid, "loadout_name": lname,
-        "folder": folder, "path": if l.export { "".into() } else { mods.to_string_lossy() }, "open": c.open, "export": l.export, "updated": now,
+        "folder": folder, "path": if export { "".into() } else { mods.to_string_lossy() }, "open": c.open, "export": export, "updated": now,
         "counts": {"mod": count("mod"), "resourcepack": count("resourcepack"), "shader": count("shader")}});
     let mut g = cfg();
-    let old = list(&g.0["installs"]).iter().find(|r| r["id"] == iid.as_str()).cloned().unwrap_or(json!({}));
+    let old = list(&g.0["installs"]).iter().find(|r| r["id"] == iid).cloned().unwrap_or(json!({}));
     r["installed"] = old.get("installed").cloned().unwrap_or(json!(now));
     if c.title != c.name {
         r["key_name"] = json!(c.name);
     }
+    r["keys"] = json!(items.iter().map(|i| &i["key"]).collect::<Vec<_>>());
     r["disabled"] = old.get("disabled").cloned().unwrap_or(json!([]));
     let sig = folder_sig(mods);
-    if !l.export && !sig.is_empty() {
+    if !export && !sig.is_empty() {
         r["checked_sig"] = json!(sig);
     }
     if !updates.is_empty() {
@@ -782,10 +836,10 @@ fn record(c: &Ctx, l: &Launcher, lid: &str, lname: &str, mods: &Path, items: &[V
         r["changes_at"] = old["changes_at"].clone();
     }
     let ins = g.0["installs"].as_array_mut().unwrap();
-    ins.retain(|x| x["id"] != iid.as_str());
+    ins.retain(|x| x["id"] != iid);
     ins.push(r);
     if let Some(a) = g.0.get_mut("mod_updates").and_then(|m| m.get_mut("items")).and_then(Value::as_array_mut) {
-        a.retain(|u| u["instance"] != iid.as_str());
+        a.retain(|u| u["instance"] != iid);
     }
     // watch what isn't out yet; stop watching what is
     for it in items.iter().filter(|i| i["favorite"] == true && i["source"] == "modrinth") {
@@ -806,8 +860,98 @@ fn record(c: &Ctx, l: &Launcher, lid: &str, lname: &str, mods: &Path, items: &[V
             g.0["caught_up"].as_array_mut().unwrap().retain(|x| !(x["key"] == it["key"] && x["version"] == c.gv.as_str()));
         }
     }
-    g.save()?;
-    Ok(iid)
+    g.save()
+}
+
+/// A pack file ModHub built for an app, whose folder it hasn't found yet.
+pub fn is_export(r: &Value) -> bool {
+    r["export"] == true || text(&r["path"]).is_empty()
+}
+
+/// Give an instance a new name in ModHub and in its launcher. Its folder stays where it is.
+pub fn rename(iid: &str, name: &str) -> Res<String> {
+    let name: String = name.split_whitespace().collect::<Vec<_>>().join(" ").chars().filter(|c| !c.is_control()).take(40).collect();
+    if name.is_empty() {
+        return err("Give the instance a name.");
+    }
+    let Ok(r) = instance(iid) else { return err("That instance isn't in the list any more.") };
+    let c = cfg().0.clone();
+    if list(&c["installs"]).iter().any(|x| x["id"] != iid && text(&x["name"]).to_lowercase() == name.to_lowercase()) {
+        return err(format!("You already have an instance called {name}."));
+    }
+    let old = text(&r["name"]);
+    let mut say = String::new();
+    if r["launcher"] == "official" && !is_export(&r) {
+        let game = Path::new(&text(&r["path"])).parent().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
+        let mut hit = false;
+        for f in ["launcher_profiles.json", "launcher_profiles_microsoft_store.json"] {
+            let p = launcher_path(&c, "official").join(f);
+            let Some(mut d) = read_json(&p) else { continue };
+            let mut here = false;
+            for x in d["profiles"].as_object_mut().into_iter().flatten().filter(|x| x.1["gameDir"] == game.as_str()) {
+                x.1["name"] = json!(name);
+                here = true;
+            }
+            if here {
+                fs::copy(&p, p.with_extension("json.modhub-backup"))?;
+                write_json(&p, &d)?;
+                hit = true;
+            }
+        }
+        say = if hit { " If the Minecraft Launcher is open, restart it to see the new name." } else { " Couldn't find its profile in the Minecraft Launcher, so only ModHub shows the new name." }.into();
+    } else if r["launcher"] == "prism" {
+        let p = Path::new(&text(&r["open"])).join("instance.cfg");
+        if let Ok(b) = fs::read(&p) {
+            let t = String::from_utf8_lossy(&b).into_owned();
+            let line = format!("name={name}");
+            let t = if re!(r"(?m)^name=").is_match(&t) { re!(r"(?m)^name=.*$").replace(&t, regex::NoExpand(&line)).into_owned() } else { re!(r"(?m)^\[General\]\s*$").replace(&t, regex::NoExpand(&format!("[General]\n{line}"))).into_owned() };
+            write_atomic(&p, t.as_bytes(), false)?;
+            say = " If Prism is open, restart it to see the new name.".into();
+        } else {
+            say = " Couldn't find it in Prism, so only ModHub shows the new name.".into();
+        }
+    } else if is_export(&r) {
+        say = " The next pack you build for it uses the new name.".into();
+    }
+    let mut c = cfg();
+    for x in c.0["installs"].as_array_mut().unwrap().iter_mut().filter(|x| x["id"] == iid) {
+        if text(&x["key_name"]).is_empty() {
+            x["key_name"] = json!(old);
+        }
+        x["name"] = json!(name);
+        if x["key_name"] == name.as_str() {
+            x.as_object_mut().unwrap().shift_remove("key_name");
+        }
+    }
+    for x in c.0["crashes"].as_array_mut().unwrap().iter_mut().filter(|x| x["install_id"] == iid) {
+        x["instance"] = json!(name);
+    }
+    c.save()?;
+    Ok(format!("Renamed {old} to {name}.{say}"))
+}
+
+// ---- new in 5.0: packs in the Modrinth App and CurseForge App update in place ----
+
+/// Goes into every pack file ModHub builds. Once the app has imported the pack, this is how ModHub knows its folder.
+const PACK_MARK: &str = "modhub-pack.json";
+
+/// The folder the app made for this pack, if you've imported it. Its own mods list comes along, so old versions can be tidied up.
+fn imported(c: &Value, launcher: &str, iid: &str, gv: &str, loader: &str) -> Option<PathBuf> {
+    let root = if launcher == "modrinth" { launcher_path(c, "modrinth_app").join("profiles") } else { launcher_path(c, "curseforge_app").join("Instances") };
+    let mut hits: Vec<(PathBuf, Value)> = fs::read_dir(root).ok()?.flatten().map(|e| e.path()).filter_map(|p| {
+        let m = [p.join(PACK_MARK), p.join("config").join(PACK_MARK)].iter().find_map(|f| read_json(f))?;
+        (m["id"] == iid && m["version"] == gv && m["loader"] == loader && p.join("mods").is_dir()).then_some((p, m))
+    }).collect();
+    // imported more than once: the newest is the one in use
+    hits.sort_by_key(|(p, _)| fs::metadata(p.join("mods")).and_then(|m| m.modified()).ok());
+    let (p, m) = hits.pop()?;
+    for (dir, list) in [("mods", "mod"), ("resourcepacks", "resourcepack"), ("shaderpacks", "shader")] {
+        let f = p.join(dir).join(MANIFEST);
+        if !f.exists() && m["files"][list].is_object() && p.join(dir).is_dir() {
+            write_json(&f, &m["files"][list]).ok()?;
+        }
+    }
+    Some(p)
 }
 
 pub fn request(r: &Value) -> Value {
@@ -817,7 +961,7 @@ pub fn request(r: &Value) -> Value {
 
 pub fn update_one(job: &Job, iid: &str) -> Res<Value> {
     let r = instance(iid)?;
-    if r["export"] != true && !Path::new(&text(&r["path"])).parent().is_some_and(Path::exists) {
+    if !is_export(&r) && !Path::new(&text(&r["path"])).parent().is_some_and(Path::exists) {
         return err(format!("{}'s folder is gone. Remove it from the list, or install it again.", text(&r["name"])));
     }
     let mut res = install(job, &request(&r), false)?;

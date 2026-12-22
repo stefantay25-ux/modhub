@@ -180,3 +180,22 @@ pub fn copy_dir(from: &Path, to: &Path) -> std::io::Result<()> {
 pub fn now_iso() -> String {
     chrono::Utc::now().format("%Y-%m-%dT%H:%M:%S.000Z").to_string()
 }
+
+/// Is this program installed? Returns true if it's somewhere on the PATH.
+pub fn which(name: &str) -> bool {
+    find_program(name).is_some()
+}
+pub fn find_program(name: &str) -> Option<PathBuf> {
+    let ext: &[&str] = if cfg!(windows) { &["exe", "cmd", "bat"] } else { &[""] };
+    std::env::split_paths(&std::env::var_os("PATH")?).flat_map(|d| ext.iter().map(move |e| if e.is_empty() { d.join(name) } else { d.join(format!("{name}.{e}")) })).find(|p| p.is_file())
+}
+
+/// Run something on Windows without a black window flashing up.
+pub fn quiet(c: &mut std::process::Command) -> &mut std::process::Command {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        c.creation_flags(0x0800_0000);
+    }
+    c
+}

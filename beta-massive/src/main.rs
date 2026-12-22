@@ -2,20 +2,31 @@
 #![recursion_limit = "256"]
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 mod api;
+mod app;
+mod care;
+mod classes;
 mod compat;
 mod config;
+mod covers;
+mod crash;
 mod files;
 mod install;
 mod jobs;
+mod library;
 mod modrinth;
 mod net;
+mod porting;
 mod server;
+mod share;
+mod tweaks;
 
 use std::fmt;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-pub const APP_VERSION: &str = "5.0.0-beta.1";
+pub const APP_VERSION: &str = "5.0.0-beta.2";
 pub const RELEASE_NAME: &str = "Beta Massive";
+pub const APP_NAME: &str = "ModHub Beta Massive";
+pub const REPO: &str = "stefantay25-ux/modhub";
 pub const LOADERS: [&str; 4] = ["fabric", "quilt", "forge", "neoforge"];
 
 /// An error with a message meant for the person using ModHub.
@@ -96,5 +107,5 @@ fn main() {
         return;
     }
     config::first_run_copy();
-    server::run(!args.iter().any(|a| a == "--no-browser"));
+    server::run(!args.iter().any(|a| a == "--no-browser"), share::code_from_args(&args));
 }
