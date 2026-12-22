@@ -148,14 +148,15 @@ fn changelog() -> &'static Value {
         let mut c: Value = serde_json::from_str(include_str!("../ui/changes.json")).unwrap();
         c.as_array_mut().unwrap().insert(0, json!({"version": APP_VERSION, "notes": [
             "Beta Massive: the first test version of ModHub 5.0, rebuilt from the ground up.",
-            "This version keeps its own copy of your library, so your normal ModHub isn't changed.",
+            "This version keeps its own copy of your mods, so your normal ModHub isn't changed.",
             "Before installing, ModHub shows which mods aren't out for your version yet, and lets you skip, swap or wait for each one.",
-            "Change a mod's settings with switches and sliders. On the Instances page, choose Tools, then Mod settings.",
+            "Change a mod's settings with switches and sliders. Press Mod settings next to it on the Installed page.",
             "Modpacks in the Modrinth App and CurseForge App update in place, with no new import for every change.",
             "Imported a Modrinth modpack? When its author releases a new version, ModHub updates it and keeps the mods you added.",
-            "This week on Home: new and freshly updated mods for the version you play.",
+            "New and updated mods on Home, for the version you play.",
             "ModHub in more languages, and new accessibility options, in Settings.",
-            "Give feedback from the sidebar."
+            "Give feedback from the sidebar.",
+            "Clearer everywhere: one simple name for each thing, a Home page that shows your next step, and Install in three questions."
         ]}));
         c
     })
@@ -174,6 +175,23 @@ pub fn py_json(v: &Value) -> String {
     }
 }
 
+/// What's installed, with what you've added to or taken out of its modpack since.
+fn installs_view(o: &Value) -> Vec<Value> {
+    list(&o["installs"]).iter().map(|r| {
+        let mut r = r.clone();
+        let favs = &o["loadouts"][text(&r["loadout"])]["favorites"];
+        if let (Some(was), Some(now)) = (r["picked"].as_array().cloned(), favs.as_array()) {
+            let k = |f: &Value| json!(format!("{}:{}", text(&f["source"]), text(&f["id"])));
+            let added: Vec<_> = now.iter().filter(|f| !was.contains(&k(f))).map(|f| f["name"].clone()).collect();
+            let gone = was.iter().filter(|w| !now.iter().any(|f| k(f) == **w)).count();
+            if !added.is_empty() || gone > 0 {
+                r["pending"] = json!({"added": added, "removed": gone});
+            }
+        }
+        r.as_object_mut().unwrap().remove("picked");
+        r
+    }).collect()
+}
 fn loadouts_view(c: &Cfg) -> Vec<Value> {
     c.loadouts().iter().map(|(k, v)| {
         let cv = v["cover"].as_object().cloned().unwrap_or_default();
@@ -209,7 +227,7 @@ fn state() -> Res<Value> {
         "favorites": c.favorites(), "loader": o["loader"], "paths": o["paths"], "default_paths": paths, "last": o["last"], "launchers": launchers,
         "data_dir": data_dir(), "in_window": app::IN_WINDOW.load(Ordering::SeqCst), "shortcut_done": o["shortcut_done"] == true || cfg!(target_os = "macos"), "platform": os, "native": app::NATIVE.load(Ordering::SeqCst), "webview_installed": app::NATIVE.load(Ordering::SeqCst), "native_broken": null,
         "version": APP_VERSION, "update": app::update_found(), "changelog": changelog(), "has_backup": app::has_backup(),
-        "loadouts": loadouts_view(&c), "active_loadout": o["active_loadout"], "installs": o["installs"], "caught_up": o["caught_up"],
+        "loadouts": loadouts_view(&c), "active_loadout": o["active_loadout"], "installs": installs_view(o), "caught_up": o["caught_up"],
         "watching": watch.len(), "crashes": o["crashes"], "watch_list": watch, "live_packs": share::live_view(o), "live_enabled": live_on,
         "clip_detect": o["clip_detect"] != false, "pop_share": o["pop_share"] == true, "features": FEATURES, "links": share::links_state(o),
         "update_source": REPO, "update_auto": o["update_auto"] != false, "update_last_check": o["update_last_check"], "just_updated": o["just_updated"],
@@ -418,7 +436,7 @@ fn apply_caught_up(job: &jobs::Job, key: &str, version: &str) -> Res<Value> {
         }).cloned().collect()
     };
     if recs.is_empty() {
-        return err("None of your instances for that version use this mod. Install for it from the Install page.");
+        return err("Nothing you've installed for that version uses this mod. Add it from the Install page.");
     }
     for r in &recs {
         job.log(format!("--- {}", text(&r["name"])));
@@ -517,7 +535,7 @@ fn instance_mods(iid: &str) -> Res<Value> {
     let r = install::instance(iid)?;
     let dir = PathBuf::from(text(&r["path"]));
     if text(&r["path"]).is_empty() || !dir.is_dir() {
-        return err("ModHub can only look inside instances it installed into a folder.");
+        return err("ModHub can only look inside what it installed into a folder.");
     }
     let m = read_json(&dir.join(install::MANIFEST)).unwrap_or(Value::Null);
     let key_of = |f: &str| m.as_object().into_iter().flatten().find(|(_, v)| *v == f).map(|x| x.0.clone());
@@ -569,7 +587,7 @@ pub fn turn_off(iid: &str, file: &str) -> Res<Value> {
     let name = file.rsplit(['/', '\\']).next().unwrap_or("");
     let p = dir.join(name);
     if name.is_empty() || !name.to_lowercase().ends_with(".jar") || !p.is_file() {
-        return err("That mod isn't in this instance any more.");
+        return err("That mod isn't in there any more.");
     }
     let key = read_json(&dir.join(install::MANIFEST)).and_then(|m| m.as_object()?.iter().find(|(_, v)| *v == name).map(|x| x.0.clone()));
     fs::rename(&p, dir.join(format!("{name}.disabled")))?;
@@ -819,7 +837,7 @@ pub fn call(path: &str, b: &Value) -> Res<Value> {
         "/api/loadouts/switch" => {
             change(|c| {
                 if !c.loadouts().contains_key(&s("id")) {
-                    return err("That loadout doesn't exist.");
+                    return err("That modpack doesn't exist.");
                 }
                 c.0["active_loadout"] = json!(s("id"));
                 Ok(())
@@ -831,10 +849,10 @@ pub fn call(path: &str, b: &Value) -> Res<Value> {
             let new = path.ends_with("create");
             change(|c| {
                 if name.is_empty() || (!new && !c.loadouts().contains_key(&s("id"))) {
-                    return err("Give the loadout a name.");
+                    return err("Give the modpack a name.");
                 }
                 if c.loadouts().iter().any(|(k, v)| (new || *k != s("id")) && text(&v["name"]).to_lowercase() == name.to_lowercase()) {
-                    return err(format!("You already have a loadout called {name}."));
+                    return err(format!("You already have a modpack called {name}."));
                 }
                 if new {
                     let id = crate::new_id()[..8].to_string();
@@ -857,7 +875,7 @@ pub fn call(path: &str, b: &Value) -> Res<Value> {
             if new && b["image"].is_string() {
                 let id = cfg().active();
                 if let Err(e) = covers::set(&id, &json!({"action": "image", "data": b["image"]})) {
-                    app::log(&format!("New loadout's picture wasn't kept: {e}"));
+                    app::log(&format!("New modpack's picture wasn't kept: {e}"));
                 }
             }
             state()
@@ -866,7 +884,7 @@ pub fn call(path: &str, b: &Value) -> Res<Value> {
             let mut gone = Value::Null;
             change(|c| {
                 if !c.loadouts().contains_key(&s("id")) {
-                    return err("That loadout doesn't exist.");
+                    return err("That modpack doesn't exist.");
                 }
                 if c.loadouts().len() == 1 {
                     return err("You need at least one loadout.");
@@ -950,7 +968,7 @@ pub fn call(path: &str, b: &Value) -> Res<Value> {
                 let r = install::instance(&i)?;
                 let dir = PathBuf::from(text(&r["path"]));
                 if r["export"] == true || text(&r["path"]).is_empty() {
-                    return err("ModHub can only check instances it installed into a folder.");
+                    return err("ModHub can only check what it installed into a folder.");
                 }
                 if !dir.is_dir() {
                     return err(format!("{}'s mods folder is gone.", text(&r["name"])));

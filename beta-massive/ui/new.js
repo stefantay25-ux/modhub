@@ -26,7 +26,7 @@ let weekData = null, weekFor = "";
 async function renderHomeWeek() {
   const box = $("#homeWeek"); if (!box) return;
   const v = (S.last || {}).version || ((S.versions || []).find(x => x.type === "release") || {}).v || "", ld = (S.last || {}).loader || S.loader || "fabric";
-  const head = `<div class="hc-h"><div class="grow"><h3>What's new this week</h3><small>${v ? `For Minecraft ${esc(v)} with ${LOADER_NAMES[ld] || esc(ld)}` : ""}</small></div></div>`;
+  const head = `<div class="hc-h"><div class="grow"><h3>New and updated mods</h3><small>${v ? `For Minecraft ${esc(v)} with ${LOADER_NAMES[ld] || esc(ld)}` : ""}</small></div><button class="btn quiet sm" data-go="discover">Find more mods</button></div>`;
   const key = v + "|" + ld;
   const paint = () => {
     const col = (t, l, k) => l.length ? `<div><h4>${t}</h4><div class="hpicks">${l.slice(0, 4).map((m, i) => `<button class="hpick" data-wk="${k}${i}">${ico(m)}<div class="body"><div class="t">${esc(m.name)}</div><div class="s" data-no-tr>${isFav(m) ? "Yours. " : ""}${k === "n" ? `${fmt(m.downloads)} downloads` : `Updated ${esc(timeAgo(m.date_modified))}`}</div></div></button>`).join("")}</div></div>` : "";
@@ -136,7 +136,7 @@ function drawCfg() {
   $("#toolsFoot").textContent = CFGS.open ? "Changes save right away. Reset brings back how it was before ModHub." : "";
   if (!CFGS.open) {
     $("#toolsBody").innerHTML = note + (CFGS.files.length ? `<div class="cfg-list">${CFGS.files.map((f, i) => `<button class="cfg-file" data-cf="${i}"><span class="grow"><b class="nm">${esc(f.mod)}</b><small data-no-tr>${esc(f.file)}</small></span>${f.changed ? `<span class="tag lib">Changed</span>` : ""}<span class="help">${plural(f.count, "setting", "settings")}</span></button>`).join("")}</div>`
-      : `<div class="tools-empty"><b>No settings here yet</b><p>Mods save their settings the first time you play. Start this instance once, then come back.</p></div>`);
+      : `<div class="tools-empty"><b>No settings here yet</b><p>Mods save their settings the first time you play. Start this installed pack once, then come back.</p></div>`);
     $$("[data-cf]").forEach(b => b.onclick = () => openCfg(CFGS.files[+b.dataset.cf]));
     return;
   }
@@ -178,6 +178,6 @@ function palSettings(add) {
   [["Language", "#langSel"], ["Text size", "#a11yCard [data-opt=size]"], ["High contrast", "#a11yContrast"], ["Colour-blind friendly", "#a11yVision"], ["Less motion", "#a11yMotion"], ["Quieter sounds", "#a11ySound"],
    ["Sound effects volume", "#sfxVol"], ["Themes", "#themeGrid"], ["Corners", "[data-opt=radius]", "#apMore"], ["Background", "[data-opt=bg]", "#apMore"], ["Animations", "[data-opt=motion]", "#apMore"], ["Storage", "#storageCard"], ["Launcher folders", "details.adv", "details.adv"], ["Remove ModHub", "#uninstCard"]]
     .forEach(([n, sel, open]) => add("Settings", n, to(sel, open), {ico: navIcon("settings"), s: "Setting"}));
-  (S.installs || []).filter(r => !r.export).forEach(r => add("Instances", `Mod settings in ${r.name}`, () => { go("instances"); after(() => openTools(r.id, "cfg")); }, {ico: navIcon("settings"), s: `Minecraft ${r.version}`}));
+  (S.installs || []).filter(r => !r.export).forEach(r => add("Installed", `Mod settings in ${r.name}`, () => { go("installed packs"); after(() => openTools(r.id, "cfg")); }, {ico: navIcon("settings"), s: `Minecraft ${r.version}`}));
   add("Actions", "Give feedback", () => $("#fbBtn").click(), {ico: ICON.file});
 }

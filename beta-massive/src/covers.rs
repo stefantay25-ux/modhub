@@ -188,7 +188,7 @@ pub fn preview(mut q: Value) -> Vec<u8> {
 }
 
 pub fn set(lid: &str, b: &Value) -> Res<()> {
-    let mut cv = { let c = cfg(); let Some(lo) = c.loadouts().get(lid) else { return err("That loadout doesn't exist.") }; lo["cover"].as_object().cloned().unwrap_or_default() };
+    let mut cv = { let c = cfg(); let Some(lo) = c.loadouts().get(lid) else { return err("That modpack doesn't exist.") }; lo["cover"].as_object().cloned().unwrap_or_default() };
     cv.remove("custom");
     cv.remove("v");
     match b["action"].as_str().unwrap_or("") {

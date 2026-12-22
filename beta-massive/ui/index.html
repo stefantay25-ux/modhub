@@ -1594,27 +1594,29 @@ section.enter > :nth-child(n+6){animation-delay:.2s}
     <button class="nav on" data-tab="home">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10.5L12 3l9 7.5"/><path d="M5 9.5V20h5v-6h4v6h5V9.5"/></svg>
       Home<span class="n" id="navHome"></span></button>
-    <button class="nav" data-tab="library">
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg>
-      Library<span class="n" id="navLib"></span></button>
     <button class="nav" data-tab="discover">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M15.5 8.5l-2 5-5 2 2-5z"/></svg>
-      Discover</button>
+      Find mods</button>
+    <button class="nav" data-tab="library">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg>
+      My mods<span class="n" id="navLib"></span></button>
     <button class="nav" data-tab="install">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3v12m0 0l-5-5m5 5l5-5M4 19h16"/></svg>
       Install</button>
     <button class="nav" data-tab="instances">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3l9 5-9 5-9-5 9-5z"/><path d="M3 13l9 5 9-5"/></svg>
-      Instances<span class="n" id="navInst"></span></button>
+      Installed<span class="n" id="navInst"></span></button>
+    <span class="nav-gap" aria-hidden="true"></span>
     <button class="nav" data-tab="ports">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14.7 6.3a4 4 0 0 0 5 5L21 13l-8 8-3-3 1.4-1.4a4 4 0 0 0-5-5L5 13 3 11l8-8 2 2z"/></svg>
-      Ports<span class="n" id="navPorts"></span></button>
+      Port a mod<span class="n" id="navPorts"></span></button>
     <button class="nav" data-tab="settings">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>
       Settings</button>
-    <div class="side-packs" id="sidePacks" aria-label="Your packs">
-      <div class="sp-head"><span>Your packs</span><button id="spNew" title="New loadout" aria-label="New loadout"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6"><path d="M12 5v14M5 12h14"/></svg></button></div>
+    <div class="side-packs" id="sidePacks" aria-label="Your modpacks">
+      <div class="sp-head"><span>Your modpacks</span><button id="spNew" title="New modpack" aria-label="New modpack"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6"><path d="M12 5v14M5 12h14"/></svg></button></div>
       <div class="sp-list" id="spList"></div>
+      <button class="sp-new" id="spNew2"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>New modpack</button>
     </div>
     <div class="foot">
       <button class="upd hidden" id="updPill"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M12 19V5m0 0l-6 6m6-6l6 6"/></svg><span>Update to <b id="updVer"></b></span></button>
@@ -1642,7 +1644,7 @@ section.enter > :nth-child(n+6){animation-delay:.2s}
       <div class="page-h">
         <div>
           <h1 id="homeHello">Welcome back</h1>
-          <p class="lede">Here's what's going on with your mods.</p>
+          <p class="lede">Here's where your modpack is at, and what to do next.</p>
         </div>
         <div class="actions"><button class="btn" id="homeShare">Share a modpack</button></div>
       </div>
@@ -1653,18 +1655,16 @@ section.enter > :nth-child(n+6){animation-delay:.2s}
         <section class="card" id="homeWatch"></section>
         <section class="card" id="homeLive"></section>
         <section class="card home-wk" id="homeWeek"></section>
-        <section class="card home-picks" id="homePicks"></section>
-        <section class="card home-picks hidden" id="homePop"></section>
       </div>
     </section>
 
     <section id="tab-library" class="hidden">
       <div class="page-h">
         <div>
-          <h1>Library</h1>
-          <p class="lede">The mods, packs and shaders you always play with.</p>
+          <h1>My mods</h1>
+          <p class="lede">The mods in your modpack. Add some here, then press Install to play with them.</p>
         </div>
-        <div class="actions"><button class="btn quiet" id="libShare">Share</button><button class="btn" onclick="openImport()">Import from a launcher</button></div>
+        <div class="actions"><button class="btn" onclick="openImport()">Import mods I already have</button><button class="btn go" data-go="install">Install</button></div>
       </div>
 
       <div class="banner warn acc hidden" id="nativeBanner" style="margin:0 0 24px">
@@ -1687,7 +1687,8 @@ section.enter > :nth-child(n+6){animation-delay:.2s}
       <div id="starter" class="hidden" style="margin-bottom:26px"></div>
       <div id="importNote" style="margin-bottom:10px"></div>
 
-      <div class="lobar" id="loBar" aria-label="Loadouts"></div>
+      <div class="packbar" id="packBar"></div>
+      <div class="lobar" id="loBar" aria-label="Modpacks"></div>
       <div class="seg kindseg" id="kindSeg" role="tablist">
         <button class="on" data-kind="mod" role="tab">Mods</button><button data-kind="resourcepack" role="tab">Resource packs</button><button data-kind="shader" role="tab">Shaders</button>
       </div>
@@ -1701,13 +1702,13 @@ section.enter > :nth-child(n+6){animation-delay:.2s}
         </select>
       </div>
       <p class="help hidden" id="shaderHelp">Shaders need Iris to run (Oculus on Forge). ModHub adds it for you when you install. In game, turn shaders on under Options, Video Settings, Shader Packs.</p>
-      <p class="help">Found it on CurseForge? <a href="#" onclick="openFiles();return false">Add from CurseForge</a>, or drag the file into this window.</p>
+      <p class="help">Downloaded a mod yourself? <a href="#" onclick="openFiles();return false">Add the file</a>, or drag it into this window.</p>
       <div id="results"></div>
 
       <div class="inv-h">
         <h3 id="invTitle">Your mods</h3>
         <div class="inv-tools">
-          <button class="btn sm boostbtn" id="boostBtn" title="Add a trusted set of mods that make Minecraft run faster and smoother"><svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor"><path d="M13 2 4 14h7l-1 8 9-12h-7z"/></svg><span id="boostCard">Performance boost</span></button>
+          <button class="btn sm boostbtn" id="boostBtn" title="Add a trusted set of mods that make Minecraft run faster and smoother"><svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor"><path d="M13 2 4 14h7l-1 8 9-12h-7z"/></svg><span id="boostCard">Boost my FPS</span></button>
           <input class="filter" id="libFilter" placeholder="Filter your mods" aria-label="Filter your mods">
         </div>
       </div>
@@ -1718,8 +1719,8 @@ section.enter > :nth-child(n+6){animation-delay:.2s}
     <section id="tab-discover" class="hidden">
       <div class="page-h">
         <div>
-          <h1>Discover</h1>
-          <p class="lede">What's popular for your version, plus picks that suit your mods.</p>
+          <h1>Find mods</h1>
+          <p class="lede">Popular mods, and ones that go well with yours. Press Add to put one in your modpack.</p>
         </div>
       </div>
       <div class="disc-bar">
@@ -1730,17 +1731,25 @@ section.enter > :nth-child(n+6){animation-delay:.2s}
           <span id="discLoaderWrap">with <select id="discLoader" aria-label="Loader"><option value="fabric">Fabric</option><option value="quilt">Quilt</option><option value="forge">Forge</option><option value="neoforge">NeoForge</option></select></span></div>
       </div>
       <div id="discOut"></div>
+      <section class="card home-picks hidden" id="homePop"></section>
     </section>
 
     <!-- INSTALL -->
     <section id="tab-install" class="hidden">
       <div class="page-h"><div>
         <h1>Install</h1>
-        <p class="lede">Pick a version and a launcher. ModHub does the rest.</p>
+        <p class="lede">Put your modpack into Minecraft. Answer three questions and ModHub does the rest.</p>
       </div></div>
 
       <div class="block">
-        <label class="field-label" for="verSel">Minecraft version</label>
+        <label class="field-label qn" for="loSel"><i>1</i>Which modpack?</label>
+        <div class="row" style="align-items:center">
+          <select id="loSel" style="width:260px"></select>
+          <span class="help" style="margin:0" id="loHelp"></span>
+        </div>
+      </div>
+      <div class="block">
+        <label class="field-label qn" for="verSel"><i>2</i>Which Minecraft version?</label>
         <div class="row" style="align-items:center">
           <select id="verSel" style="width:220px"></select>
           <input id="verOther" class="hidden" placeholder="Type a version, like 26.4" style="width:240px">
@@ -1748,15 +1757,7 @@ section.enter > :nth-child(n+6){animation-delay:.2s}
         </div>
       </div>
       <div class="block">
-        <label class="field-label" for="loSel">Loadout</label>
-        <div class="row" style="align-items:center">
-          <select id="loSel" style="width:260px"></select>
-          <span class="help" style="margin:0" id="loHelp"></span>
-        </div>
-      </div>
-
-      <div class="block">
-        <span class="field-label">Where should your mods go?</span>
+        <span class="field-label qn"><i>3</i>Which launcher do you play with?</span>
         <div class="launchers" id="launchers"></div>
         <button class="linkbtn hidden" id="moreLaunchers" style="margin-top:12px">Show other launchers</button>
         <div id="folderRow" class="hidden" style="margin-top:16px">
@@ -1770,12 +1771,12 @@ section.enter > :nth-child(n+6){animation-delay:.2s}
         <span class="field-label">Your settings</span>
         <div class="carry">
           <label class="check" style="margin:0"><input type="checkbox" id="carryOn"> Bring my settings along from</label>
-          <select id="carryFrom" aria-label="Instance to copy settings from"></select>
+          <select id="carryFrom" aria-label="Installed pack to copy settings from"></select>
         </div>
-        <p class="help">Video settings, keybinds, your server list and mod configs. Anything the new instance already has stays as it is.</p>
+        <p class="help">Video settings, keybinds, your server list and mod configs. Anything already there stays as it is.</p>
       </div>
 
-      <div class="block">
+      <div class="block go-block">
         <button class="btn go big" id="installBtn">Install mods</button>
         <details class="more" id="more">
           <summary>More options</summary>
@@ -1812,10 +1813,10 @@ section.enter > :nth-child(n+6){animation-delay:.2s}
     <section id="tab-instances" class="hidden">
       <div class="page-h">
         <div>
-          <h1>Instances</h1>
-          <p class="lede">Everything ModHub has installed, ready to update.</p>
+          <h1>Installed</h1>
+          <p class="lede">What you've installed. Open your launcher to play it, and update it from here.</p>
         </div>
-        <div class="actions"><button class="btn quiet" id="syncOpen">Sync settings</button><button class="btn go" id="updAll">Update all</button></div>
+        <div class="actions"><button class="btn quiet" id="syncOpen" title="Use the same keybinds and mod settings in everything you've installed">Copy settings</button><button class="btn go" id="updAll">Update all</button></div>
       </div>
       <div id="instAllOut"></div>
       <div id="instList"></div>
@@ -1824,7 +1825,7 @@ section.enter > :nth-child(n+6){animation-delay:.2s}
     <!-- PORTS -->
     <section id="tab-ports" class="hidden">
       <div class="page-h"><div>
-        <h1>Ports</h1>
+        <h1>Port a mod</h1>
         <p class="lede" id="portsLede">Mods Claude is updating for you. Finished ones are added the next time you install.</p>
       </div></div>
       <div id="toolsWarn"></div>
@@ -1839,8 +1840,9 @@ section.enter > :nth-child(n+6){animation-delay:.2s}
       </div></div>
       <div class="settings">
         <section class="card" id="appearanceCard">
-          <div class="card-h"><span class="card-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="13.5" cy="6.5" r="1.5"/><circle cx="17.5" cy="10.5" r="1.5"/><circle cx="8.5" cy="7.5" r="1.5"/><circle cx="6.5" cy="12.5" r="1.5"/><path d="M12 2a10 10 0 1 0 0 20c1 0 1.7-.8 1.7-1.7 0-.4-.2-.8-.4-1.1-.3-.3-.4-.7-.4-1.1 0-.9.8-1.7 1.7-1.7H16a6 6 0 0 0 6-6C22 6 17.5 2 12 2z"/></svg></span><div><h3>Appearance</h3><p>Pick a theme. Open More options to fine-tune it.</p></div></div>
-          <div class="theme-grid" id="themeGrid" role="radiogroup" aria-label="Themes"></div>
+          <div class="card-h"><span class="card-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="13.5" cy="6.5" r="1.5"/><circle cx="17.5" cy="10.5" r="1.5"/><circle cx="8.5" cy="7.5" r="1.5"/><circle cx="6.5" cy="12.5" r="1.5"/><path d="M12 2a10 10 0 1 0 0 20c1 0 1.7-.8 1.7-1.7 0-.4-.2-.8-.4-1.1-.3-.3-.4-.7-.4-1.1 0-.9.8-1.7 1.7-1.7H16a6 6 0 0 0 6-6C22 6 17.5 2 12 2z"/></svg></span><div><h3>Theme</h3><p>Pick how ModHub looks.</p></div></div>
+          <div class="theme-grid few" id="themeGrid" role="radiogroup" aria-label="Themes"></div>
+          <button class="linkbtn" id="themeAll">Show all themes</button>
           <p class="secret-count hidden" id="secretCount"></p>
           <div class="sound-row hidden" id="soundOpt"><span class="opt-l">Sound effects</span><div class="vol"><input type="range" id="sfxVol" min="0" max="100" step="5" aria-label="Sound effects volume"><span id="sfxVolV"></span></div></div>
           <details class="ap-more" id="apMore">
@@ -1891,7 +1893,7 @@ section.enter > :nth-child(n+6){animation-delay:.2s}
           </div>
         </section>
         <section class="card hidden" id="storageCard">
-          <div class="card-h"><span class="card-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v6c0 1.7 3.6 3 8 3s8-1.3 8-3V5"/><path d="M4 11v6c0 1.7 3.6 3 8 3s8-1.3 8-3v-6"/></svg></span><div><h3>Storage <span class="beta-tag">Beta</span></h3><p>See what takes up space, and clear out what you don't need.</p></div></div>
+          <div class="card-h"><span class="card-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v6c0 1.7 3.6 3 8 3s8-1.3 8-3V5"/><path d="M4 11v6c0 1.7 3.6 3 8 3s8-1.3 8-3v-6"/></svg></span><div><h3>Storage</h3><p>See what takes up space, and clear out what you don't need.</p></div></div>
           <div id="storageBody"><button class="btn" id="storageGo">See what's using space</button></div>
         </section>
         <section class="card hidden" id="devCard">
@@ -1901,7 +1903,7 @@ section.enter > :nth-child(n+6){animation-delay:.2s}
           <div class="dev-foot"><button class="linkish" id="devLeave">Leave developer mode</button></div>
         </section>
         <section class="card">
-          <div class="card-h"><span class="card-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 4h16v16H4z"/><path d="M4 9h16M9 4v16"/></svg></span><div><h3>Your library</h3><p>Save all your loadouts and the files you added yourself in one backup file. Restore it on another PC or after a reinstall, or drag a backup onto ModHub.</p></div></div>
+          <div class="card-h"><span class="card-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 4h16v16H4z"/><path d="M4 9h16M9 4v16"/></svg></span><div><h3>Back up your modpacks</h3><p>Save all your modpacks and the files you added yourself in one backup file. Restore it on another PC or after a reinstall, or drag a backup onto ModHub.</p></div></div>
           <div class="actions">
             <button class="btn" id="bkSave">Save a backup</button>
             <label class="btn" style="cursor:pointer">Restore from a backup<input type="file" id="bkFile" accept=".zip" hidden></label>
@@ -1923,12 +1925,12 @@ section.enter > :nth-child(n+6){animation-delay:.2s}
           <div class="actions"><button class="btn go" id="saveSettings">Save folders</button></div>
         </details>
         <section class="card about">
-          <div class="card-h"><span class="card-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/></svg></span><div><h3>About</h3><p>ModHub <span id="aboutVer"></span>. Your library and settings are saved on this computer in <code class="inline" id="dataDir"></code>.</p></div></div>
+          <div class="card-h"><span class="card-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/></svg></span><div><h3>About</h3><p>ModHub <span id="aboutVer"></span>. Your modpacks and settings are saved on this computer in <code class="inline" id="dataDir"></code>.</p></div></div>
           <p class="help" style="margin:0" id="quitHelp"></p>
-          <div class="actions"><button class="btn quiet" id="aboutNotes">What's new</button><button class="btn quiet" id="quitBtn">Stop ModHub</button></div>
+          <div class="actions"><button class="btn quiet hidden" id="aboutNotes">What's new</button><button class="btn quiet" id="quitBtn">Stop ModHub</button></div>
         </section>
         <section class="card uninst-card" id="uninstCard">
-          <div class="card-h"><span class="card-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M8 6V4h8v2M6 6l1 14h10l1-14M10 11v5M14 11v5"/></svg></span><div><h3>Remove ModHub</h3><p>Uninstall ModHub and everything it added. Your Minecraft instances and mods stay.</p></div></div>
+          <div class="card-h"><span class="card-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M8 6V4h8v2M6 6l1 14h10l1-14M10 11v5M14 11v5"/></svg></span><div><h3>Remove ModHub</h3><p>Uninstall ModHub and everything it added. Your mods, worlds and everything you installed stay.</p></div></div>
           <div id="uninstBody"><button class="btn danger" id="uninstGo">Remove ModHub</button></div>
         </section>
       </div>
@@ -1940,7 +1942,7 @@ section.enter > :nth-child(n+6){animation-delay:.2s}
 <div class="scrim hidden" id="importModal" role="dialog" aria-modal="true" aria-labelledby="impTitle">
   <div class="modal">
     <h2 id="impTitle">Import mods you already have</h2>
-    <p class="lede">Pick a mods folder. ModHub adds those mods to your library and leaves the files as they are.</p>
+    <p class="lede">Pick a mods folder. ModHub adds those mods to your modpack and leaves the files as they are.</p>
     <div id="impFolders" style="margin-top:18px"></div>
     <div class="actions" style="margin-top:14px"><button class="btn" id="impBrowse">Choose a folder</button></div>
     <details class="more" style="margin-top:14px"><summary>Type a path instead</summary>
@@ -1951,7 +1953,7 @@ section.enter > :nth-child(n+6){animation-delay:.2s}
   </div>
 </div>
 
-<!-- loadout modal -->
+<!-- modpack modal -->
 <div class="scrim hidden" id="loModal" role="dialog" aria-modal="true" aria-labelledby="loTitle">
   <div class="modal" id="loBody"></div>
 </div>
@@ -1977,10 +1979,10 @@ section.enter > :nth-child(n+6){animation-delay:.2s}
     <h2 id="helpTitle">How to use ModHub</h2>
     <p class="lede">Four steps, and the last one happens by itself.</p>
     <ol class="steps-list">
-      <li><b>Add your mods</b><span>Import the mods folder you already play with, or search Modrinth on the Library page.</span><button class="btn sm" data-help-go="library">Open Library</button></li>
-      <li><b>Find more</b><span>Discover shows what's popular for your Minecraft version, and picks that go with your mods.</span><button class="btn sm" data-help-go="discover">Open Discover</button></li>
-      <li><b>Install</b><span>Pick a Minecraft version and your launcher, then click Install. ModHub sets everything up.</span><button class="btn sm" data-help-go="install">Open Install</button></li>
-      <li><b>Stay up to date</b><span>ModHub tells you when a missing mod comes out. Update brings an instance up to date in one click.</span><button class="btn sm" data-help-go="instances">Open Instances</button></li>
+      <li><b>Find mods</b><span>Look through popular mods and press Add on the ones you like. Already have mods? Import them on My mods.</span><button class="btn sm" data-help-go="discover">Find mods</button></li>
+      <li><b>Check your modpack</b><span>Everything you added is on My mods. A modpack is just your list of mods. You can have more than one, like Survival and PvP.</span><button class="btn sm" data-help-go="library">My mods</button></li>
+      <li><b>Install it</b><span>Pick a Minecraft version and your launcher. ModHub puts the mods in for you.</span><button class="btn sm" data-help-go="install">Install</button></li>
+      <li><b>Play</b><span>Open your launcher, pick the profile ModHub made, and press Play. ModHub tells you when mods have updates.</span><button class="btn sm" data-help-go="instances">Installed</button></li>
     </ol>
     <p class="help" style="margin:16px 0 0">Tip: press <kbd>Ctrl</kbd> <kbd>K</kbd> to jump to anything.</p>
     <div class="foot"><button class="btn go" data-close>Got it</button></div>
@@ -2008,9 +2010,9 @@ section.enter > :nth-child(n+6){animation-delay:.2s}
 </div>
 <div class="scrim hidden" id="toolsModal" role="dialog" aria-modal="true" aria-labelledby="toolsTitle">
   <div class="modal tools-modal">
-    <div class="tools-h"><div class="grow"><h2 id="toolsTitle">Tools</h2><p class="help" id="toolsSub"></p></div><span class="beta-tag big">Beta</span></div>
+    <div class="tools-h"><div class="grow"><h2 id="toolsTitle">Tools</h2><p class="help" id="toolsSub"></p></div></div>
     <div class="seg tools-tabs" role="tablist">
-      <button class="on" data-ttab="mods" role="tab">Why is this here?</button><button data-ttab="cfg" role="tab">Mod settings</button><button data-ttab="tm" role="tab">Time machine</button>
+      <button class="on" data-ttab="mods" role="tab">Mods inside</button><button data-ttab="cfg" role="tab">Mod settings</button><button data-ttab="tm" role="tab">Undo changes</button>
     </div>
     <div class="tools-body" id="toolsBody"></div>
     <div class="foot"><span class="grow help" id="toolsFoot"></span><button class="btn quiet" data-close>Close</button></div>
@@ -2029,7 +2031,7 @@ section.enter > :nth-child(n+6){animation-delay:.2s}
   <div class="modal sync-modal">
     <h2 id="syncTitle">Sync settings</h2>
     <p class="help">Set up your keys and mod settings once, then use them everywhere.</p>
-    <div id="syncBody"><p class="help"><span class="spin"></span> Looking at your instances...</p></div>
+    <div id="syncBody"><p class="help"><span class="spin"></span> Looking at your installed packs...</p></div>
     <div class="foot"><span class="grow help" id="syncFoot"></span><button class="btn quiet" data-close>Close</button></div>
   </div>
 </div>
@@ -2038,7 +2040,7 @@ section.enter > :nth-child(n+6){animation-delay:.2s}
     <h2 id="shareTitle">Share a modpack</h2>
     <div class="seg share-tabs" role="tablist"><button class="on" data-stab="give" role="tab">Share yours</button><button data-stab="get" role="tab">Open a shared one</button></div>
     <div id="shareGive">
-      <label class="lbl" for="shareLo">Loadout</label>
+      <label class="lbl" for="shareLo">Modpack</label>
       <select id="shareLo"></select>
       <h4 class="share-h">Share link</h4>
       <p class="help">Send this link to a friend. Clicking it opens the pack straight in ModHub, or shows them where to get ModHub.</p>
@@ -2144,12 +2146,18 @@ function go(tab) {
   if (tab === "ports") { loadPorts(); portsPoll = setInterval(loadPorts, 4000); }
   if (tab === "install" && S) { updateSteps(); loadCarry(); }
   if (tab === "instances" && S) renderInstances();
+  if (tab === "discover" && S) { $("#homePop").classList.toggle("hidden", !feat("popular")); if (feat("popular")) renderHomePop(); }
   if (tab === "discover" && S && (!discData || discStale)) loadDiscover();
   if (tab === "home" && S) renderHome();
+  // your modpack may have changed since: ask again, so "changes to put in" is right
+  if ((tab === "home" || tab === "instances") && S) api("/api/state").then(x => {
+    const now = JSON.stringify([x.installs, x.favorites, x.mod_updates]); if (now === JSON.stringify([S.installs, S.favorites, S.mod_updates])) return;
+    S = x; if (!$("#tab-" + tab).classList.contains("hidden") && !$(".inst.busy")) (tab === "home" ? renderHome : renderInstances)();
+  }).catch(() => {});
   window.scrollTo(0, 0);
 }
 $$(".nav").forEach(b => b.onclick = () => go(b.dataset.tab));
-document.addEventListener("click", e => { const g = e.target.closest("[data-go]"); if (g) { e.preventDefault(); go(g.dataset.go); } });
+document.addEventListener("click", e => { $$("details.menu[open]").forEach(d => { if (!d.contains(e.target) || e.target.closest(".menu-b")) d.open = false; }); const g = e.target.closest("[data-go]"); if (g) { e.preventDefault(); go(g.dataset.go); } });
 
 /* ---------- library ---------- */
 const isFav = m => S.favorites.some(f => f.source === m.source && String(f.id) === String(m.id));
@@ -2176,7 +2184,7 @@ function renderInventory() {
       <div class="slot">
         ${safeUrl(m.icon) ? `<img src="${esc(m.icon)}" alt="" loading="lazy" referrerpolicy="no-referrer">` : `<span class="letter">${esc((m.name || "?")[0])}</span>`}
         ${needs ? `<span class="badge" title="Add its file">File?</span>` : ""}
-        <span class="dot ${own ? "own" : "mr"} srcmark" title="${own ? "Your file" : "Modrinth"}"></span>
+        ${own ? `<span class="badge mine" title="A file you added yourself">Your file</span>` : ""}
         <button class="rm" aria-label="Remove ${esc(m.name)}" data-rm="${esc(m.source)}|${esc(m.id)}">
           <svg width="12" height="12" viewBox="0 0 12 12" stroke="currentColor" stroke-width="2"><path d="M2 2l8 8M10 2l-8 8"/></svg></button>
       </div>
@@ -2231,7 +2239,7 @@ function renderResults() {
           <div class="d">${esc(m.desc)}</div>
           <div class="m">${m.author ? "by " + esc(m.author) + ", " : ""}${fmt(m.downloads)} downloads</div>
         </div>
-        ${isFav(m) ? `<span class="added"><svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="2.4"><path d="M2 7.5l3 3 7-7"/></svg>In library</span>`
+        ${isFav(m) ? `<span class="added"><svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="2.4"><path d="M2 7.5l3 3 7-7"/></svg>Added</span>`
                    : `<button class="btn sm go" data-add="${i}">Add</button>`}
       </div>`).join("")}
   </div>`;
@@ -2320,7 +2328,7 @@ async function renderStarter() {
   box.classList.remove("hidden");
   box.innerHTML = `<div class="starter">
     <h3>Start with the mods you already have</h3>
-    <p class="lede">${folders.length ? "ModHub found these mods folders on your computer. Import one to fill your library." : "Choose the mods folder of a launcher you play with, and ModHub adds those mods to your library."}</p>
+    <p class="lede">${folders.length ? "ModHub found these mods folders on your computer. Import one to add its mods." : "Choose the mods folder of a launcher you play with, and ModHub adds those mods to your modpack."}</p>
     ${folderList(folders.slice(0, 5))}
     <div class="actions" style="margin-top:12px"><button class="btn" id="starterBrowse">${folders.length ? "Choose a different folder" : "Choose a folder"}</button></div>
   </div>`;
@@ -2348,7 +2356,7 @@ async function doImport(folder, outEl) {
   try {
     const {job} = await api("/api/import", {folder});
     const res = await follow(job);
-    let h = `<div class="banner"><div class="grow"><b>Added ${res.added.length} to your library</b><p>${res.already ? res.already + " were already in it. " : ""}${res.loader ? "These are " + LOADER_NAMES[res.loader] + " mods, so ModHub will install " + LOADER_NAMES[res.loader] + " versions. Resource packs and shaders in that instance were added too." : ""}</p></div></div>`;
+    let h = `<div class="banner"><div class="grow"><b>Added ${res.added.length} to your modpack</b><p>${res.already ? res.already + " were already in it. " : ""}${res.loader ? "These are " + LOADER_NAMES[res.loader] + " mods, so ModHub will install " + LOADER_NAMES[res.loader] + " versions. Resource packs and shaders in that installed pack were added too." : ""}</p></div></div>`;
     if (res.unknown.length) h += `<div class="banner warn"><div class="grow"><b>${res.unknown.length} ${res.unknown.length === 1 ? "file isn't" : "files aren't"} on Modrinth</b>
       <p>Probably from CurseForge: ${res.unknown.map(u => esc(u.name)).join(", ")}. Keep them as your own files so ModHub can install them too.</p>
       <div class="row" style="margin-top:10px;align-items:center"><span class="help" style="margin:0">They're for</span>
@@ -2362,13 +2370,13 @@ async function doImport(folder, outEl) {
       try {
         const r = await api("/api/local/add_paths", {paths: res.unknown.map(u => u.path), version: ver === "unknown" ? null : ver});
         S.favorites = r.favorites; renderInventory();
-        kb.closest(".banner").outerHTML = `<div class="banner"><div class="grow"><b>Kept ${r.added.length} as your own files</b><p>Click one in your library to see or change its Minecraft version.</p></div></div>`;
+        kb.closest(".banner").outerHTML = `<div class="banner"><div class="grow"><b>Kept ${r.added.length} as your own files</b><p>Click one in My mods to see or change its Minecraft version.</p></div></div>`;
       } catch (e) { toast(e.message); kb.disabled = false; }
     };
     S = await api("/api/state");
     if (res.loader) setLoader(res.loader);
     renderInventory(); renderResults(); renderStarter();
-    toast(`Added ${res.added.length} to your library`);
+    toast(`Added ${res.added.length} to your modpack`);
   } catch (e) {
     status.innerHTML = `<div class="banner err"><div class="grow"><b>Import didn't work</b><p>${esc(e.message)}</p></div></div>`;
   }
@@ -2427,7 +2435,7 @@ async function uploadFiles(files) {
       if (!r.ok) throw new Error(j.error || r.statusText);
       if (j.restored) {
         const {restored, ...st} = j; S = st; renderAll();
-        row.innerHTML = `<div class="body"><div class="t">${esc(file.name)}</div><div class="s" style="color:var(--ready)">Restored your library from this backup. Nothing was removed.</div></div>`;
+        row.innerHTML = `<div class="body"><div class="t">${esc(file.name)}</div><div class="s" style="color:var(--ready)">Restored your mods from this backup. Nothing was removed.</div></div>`;
         showRestored(restored);
         continue;
       }
@@ -2553,12 +2561,13 @@ function renderLaunchers() {
     <button class="lopt ${l.id === launcher ? "on" : ""}" data-l="${l.id}" role="radio" aria-checked="${l.id === launcher}">
       <span class="radio"></span>
       <span><span class="t">${esc(l.name)}${l.found ? `<span class="tag-found">On this computer</span>` : ""}</span>
-      <span class="d" style="display:block">${esc(l.desc)}</span></span>
+      <span class="d" style="display:block">${esc(L_DESC[l.id] || l.desc)}</span></span>
     </button>`).join("");
   $$(".lopt").forEach(c => c.onclick = () => { launcher = c.dataset.l; renderLaunchers(); updateSteps(); });
 }
 $("#moreLaunchers").onclick = () => { showAllLaunchers = true; renderLaunchers(); };
 
+const L_DESC = {official: "Adds a separate profile, so your normal Minecraft stays as it is.", folder: "Copies the mods into a folder you choose. Works with every launcher."};
 let inameOwn = false;
 $("#iname").addEventListener("input", () => { inameOwn = $("#iname").value.trim() !== "" && $("#iname").value.trim() !== $("#iname").placeholder; });
 function updateSteps() {
@@ -2567,7 +2576,7 @@ function updateSteps() {
   const lo = (S.loadouts || []).find(l => l.id === S.active_loadout);
   const autoName = ((lo && lo.name !== "My mods" ? lo.name : "ModHub") + " " + (gv || "")).trim();
   $("#iname").placeholder = autoName;
-  if (!inameOwn) $("#iname").value = autoName;  // named after the loadout, unless you typed your own
+  if (!inameOwn) $("#iname").value = autoName;  // named after the modpack, unless you typed your own
   const what = S.favorites.length ? `Install ${countText(S.favorites).replace("resource pack", "pack")}` : "Install mods";
   $("#installBtn").textContent = l ? `${what} to ${l.id === "folder" ? "a folder" : l.name}` : what;
   $("#folderRow").classList.toggle("hidden", !(l && l.folder));
@@ -2577,7 +2586,7 @@ function updateSteps() {
     if (saved && !$("#folder").value) $("#folder").value = saved;
     $("#folderHelp").textContent = launcher === "lunar"
       ? "Choose Lunar's Fabric mods folder. In Lunar it's under Settings, then Mods. Lunar runs Fabric mods only."
-      : "Choose the mods folder of the instance you want to fill. Click Browse to pick it.";
+      : "Choose the mods folder of the installed pack you want to fill. Click Browse to pick it.";
   }
 }
 $("#folder").addEventListener("input", updateSteps);
@@ -2605,7 +2614,7 @@ function renderOutcome(res, gv, kind, l) {
   const ready = by("ready"), missing = by("not_ready"), attn = [...by("needs_file"), ...by("failed")], skipped = by("duplicate");
   let h = "";
   if (kind === "install") {
-    h += `<div class="banner"><div class="grow"><b>Installed ${countText(ready)} for Minecraft ${esc(gv)}</b><p>${esc(res.message)}${res.brought && res.brought.length ? ` Brought along: ${esc(res.brought.join(", "))}.` : ""}</p></div>
+    h += `<div class="banner"><div class="grow"><b>Installed ${countText(ready)} for Minecraft ${esc(gv)}</b><p>${l === "official" || (l && l.id === "official") ? `<strong>To play:</strong> open the Minecraft Launcher, pick your new profile next to the Play button, and press Play.<br>` : ""}${esc(res.message)}${res.brought && res.brought.length ? ` Brought along: ${esc(res.brought.join(", "))}.` : ""}</p></div>
       ${res.open ? `<button class="btn sm" id="openBtn">Show in folder</button>` : ""}</div>`;
   } else {
     h += `<div class="banner ${ready.length ? "" : "warn"}"><div class="grow"><b>${ready.length} of ${res.items.length} ready for Minecraft ${esc(gv)}</b><p>Nothing was installed. Pick a launcher and choose Install when you're happy.</p></div></div>`;
@@ -2799,12 +2808,12 @@ async function openPortModhub(item, gv, ldr) {
       <dt>Supports up to</dt><dd>Minecraft ${esc(info.latest || "unknown")}</dd>
     </dl>
     ${info.all_rights_reserved ? `<div class="banner warn" style="margin:0 0 14px"><div class="grow"><b>All rights reserved</b><p>The author keeps every right to this mod. Use your port only on your own computer, and never share it.</p></div></div>` : ""}
-    <div class="port-step"><span class="field-label">Your free Gemini key</span><div id="portKey"></div></div>
+    <div class="port-step">${st.has_key ? "" : `<p class="help" style="margin:0 0 10px">You can start right away. If ModHub can't finish by itself, it pauses and asks for a free Gemini key, so AI can do the rest.</p>`}<details class="notes" ${st.has_key ? "open" : ""}><summary>${st.has_key ? "Your Gemini key" : "Add a free Gemini key now (optional)"}</summary><div id="portKey" style="margin-top:10px"></div></details></div>
     <details class="howto"><summary>How does porting work?</summary>
       <ol>
         <li><b>ModHub downloads the mod's source code</b> from ${info.repo ? esc(new URL(info.repo).hostname) : "its public repo"} into its own folder.</li>
-        <li><b>Gemini reads the build files</b>, looks up the right versions for Minecraft ${esc(gv)}, and updates them.</li>
-        <li><b>ModHub builds the mod</b>, and Gemini fixes whatever breaks, one error at a time. You can watch each step on the Ports page.</li>
+        <li><b>ModHub updates it for Minecraft ${esc(gv)}</b> and checks that everything the mod uses in the game is still there.</li>
+        <li><b>If that isn't enough, AI fixes the rest</b>, one error at a time. This part needs the free Gemini key. You can watch each step on the Port a mod page.</li>
         <li><b>When it builds, the new jar is added</b> the next time you install, with notes on what changed.</li>
       </ol>
       <p class="help">Small updates usually take a few minutes. Mods built on parts of the game that changed a lot take longer, and some can't be ported; ModHub stops and says why. Ports are for your own use only.</p>
@@ -2816,9 +2825,9 @@ async function openPortModhub(item, gv, ldr) {
     </details>
     <div class="foot">
       <button class="btn quiet" data-close>Cancel</button>
-      <button class="btn go" id="portGo" ${info.repo && st.has_key ? "" : "disabled"}>Start porting</button>
+      <button class="btn go" id="portGo" ${info.repo ? "" : "disabled"}>Start porting</button>
     </div>`;
-  $("#portKey").appendChild(aiKeyBox(st, ns => { st = ns; $("#portGo").disabled = !(info.repo && st.has_key); }));
+  $("#portKey").appendChild(aiKeyBox(st, ns => { st = ns; $("#portGo").disabled = !info.repo; }));
   $("#useCC").onclick = async () => { await setEngine("claude_code"); openPort(item, gv, ldr); };
   $("#addJar").onclick = async () => {
     try {
@@ -2938,7 +2947,7 @@ async function loadPorts() {
   if (!portsData) return;
   const t = portsData.tools;
   const ai = portsData.ai, modhubEng = ai && ai.engine !== "claude_code";
-  if (ai) $("#portsLede").textContent = (modhubEng ? "Mods ModHub is updating for you." : "Mods Claude is updating for you.") + " Finished ones are added the next time you install.";
+  if (ai) $("#portsLede").textContent = "Some mods never come out for the newest Minecraft. Porting means updating one yourself, and " + (modhubEng ? "ModHub" : "Claude") + " does the work.";
   const ccMode = ai && !modhubEng;
   const missing = modhubEng ? [] : [!t.claude && `<a href="https://claude.com/claude-code" target="_blank" rel="noopener">Claude Code</a>`, !t.git && `<a href="https://git-scm.com/downloads" target="_blank" rel="noopener">Git</a>`].filter(Boolean);
   const keepOpen = $("#toolsWarn .ccguide") ? $("#toolsWarn .ccguide").open : true;
@@ -2956,7 +2965,7 @@ async function loadPorts() {
       intro.dataset.k = k;
       intro.innerHTML = ai.engine === "claude_code" ? engineSwitch(ai, "aiSw") : `<div class="ai-head"><div class="card-ico"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14.7 6.3a4 4 0 0 0-5.4 5.4L3 18l3 3 6.3-6.3a4 4 0 0 0 5.4-5.4l-2.5 2.5-2.4-.6-.6-2.4z"/></svg></div>
         <div class="grow"><h3>Port with ModHub</h3>
-        <p class="help">${ai.has_key ? "Choose <b>Port with ModHub</b> on the Install page next to any mod that isn't out for your version yet." : "Free, with nothing else to install. Add a free Gemini key once to get started."}</p></div>
+        <p class="help">${ai.has_key ? "Choose <b>Port with ModHub</b> on the Install page next to any mod that isn't out for your version yet." : "When a mod isn't out for your version, press <b>Port with ModHub</b> next to it. ModHub tries to update it by itself. If the mod needs bigger changes, AI can finish the job. That part needs a free Gemini key, and you can add it now or later."}</p></div>
         ${ai.has_key ? `<div id="aiKey" class="ai-key-side"></div>` : ""}</div>
         ${ai.has_key ? "" : `<div id="aiKey"></div>`}${engineSwitch(ai, "aiSw")}`;
       intro.classList.toggle("ai-quiet", ai.engine === "claude_code");
@@ -2966,7 +2975,7 @@ async function loadPorts() {
     }
   } else if ($("#aiIntro")) $("#aiIntro").remove();
   if (!portsData.ports.length) {
-    $("#ports").innerHTML = `<div class="empty">${emptyArt("anvil")}<h3>No ports yet</h3><p>When a mod isn't out for your version, choose <b>${ai ? "Port with ModHub" : "Port with Claude"}</b> in the Install results.</p></div>`;
+    $("#ports").innerHTML = `<div class="empty">${emptyArt("anvil")}<h3>Nothing ported yet</h3><p>Install your modpack. If a mod isn't out for your version, you can port it from there.</p><button class="btn" data-go="install">Go to Install</button></div>`;
     return;
   }
   const openNotes = new Set($$("details.notes[open]").map(d => d.dataset.id));
@@ -3145,7 +3154,7 @@ function timeAgo(iso) {
 }
 $("#updAuto").onchange = async e => { Object.assign(S, await api("/api/update/auto", {on: e.target.checked})); renderUpdateBits(); };
 async function applyUpdate(path, version) {
-  if (!(await askConfirm("ModHub closes and reopens by itself. Your library and settings stay as they are.", {title: `Update to ${version}?`, ok: "Update"}))) return;
+  if (!(await askConfirm("ModHub closes and reopens by itself. Your modpacks and settings stay as they are.", {title: `Update to ${version}?`, ok: "Update"}))) return;
   try {
     const r = await api("/api/update/apply", {path});
     document.body.innerHTML = `<main style="padding:60px"><h1>Updating to ${esc(r.version)}</h1><p class="lede">ModHub will reopen in a moment. You can close this window.</p></main>`;
@@ -3286,25 +3295,31 @@ function renderLoadouts() {
     los.forEach(l => {
       const c = $(`#loBar [data-lo="${CSS.escape(l.id)}"]`); if (!c) return;
       c.classList.toggle("on", l.id === S.active_loadout);
-      c.title = l.id === S.active_loadout ? "Your current loadout" : "Switch to " + l.name;
+      c.title = l.id === S.active_loadout ? "Your current modpack" : "Switch to " + l.name;
       c.querySelector(".c").textContent = l.count;
     });
   } else {
   loKey = key;
   $("#loBar").innerHTML = los.map(l => `
-    <span class="lochip ${l.id === S.active_loadout ? "on" : ""}" data-lo="${esc(l.id)}" role="button" tabindex="0" title="${l.id === S.active_loadout ? "Your current loadout" : "Switch to " + esc(l.name)}">
+    <span class="lochip ${l.id === S.active_loadout ? "on" : ""}" data-lo="${esc(l.id)}" role="button" tabindex="0" title="${l.id === S.active_loadout ? "Your current modpack" : "Switch to " + esc(l.name)}">
       <img class="cv ${l.custom ? "own" : ""}" src="${coverSrc(l)}" alt="">${esc(l.name)} <span class="c">${l.count}</span>
       <button class="ed" data-loedit="${esc(l.id)}" aria-label="Rename or delete ${esc(l.name)}"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><path d="M4 20h4L19 9l-4-4L4 16v4z"/></svg></button>
-    </span>`).join("") + `<span class="lochip add" id="loNew" role="button" tabindex="0">+ New loadout</span>`;
+    </span>`).join("") + `<span class="lochip add" id="loNew" role="button" tabindex="0">+ New modpack</span>`;
   $$("#loBar [data-lo]").forEach(c => c.onclick = e => { if (!e.target.closest("[data-loedit]")) switchLoadout(c.dataset.lo); });
   $$("#loBar [data-loedit]").forEach(b => b.onclick = e => { e.stopPropagation(); openLoadout(b.dataset.loedit); });
   $("#loNew").onclick = () => openLoadout(null);
   }
   renderSidePacks();
+  const cur = los.find(l => l.id === S.active_loadout);
+  if (cur) {
+    $("#packBar").innerHTML = `<img src="${coverSrc(cur)}" alt=""><div class="grow"><b data-no-tr>${esc(cur.name)}</b><small>${los.length > 1 ? "This is the modpack you're changing. Pick another one on the left." : "This is your modpack. Make more with New modpack on the left."}</small></div>
+      <button class="btn sm" id="pbEdit">Rename or change picture</button><button class="btn sm" id="pbShare">Share</button>`;
+    $("#pbEdit").onclick = () => openLoadout(cur.id); $("#pbShare").onclick = () => openShare("give");
+  }
   const sel = $("#loSel");
   if (sel) {
     sel.innerHTML = los.map(l => `<option value="${esc(l.id)}" ${l.id === S.active_loadout ? "selected" : ""}>${esc(l.name)} (${l.count})</option>`).join("");
-    $("#loHelp").textContent = los.length > 1 ? "Switch to install a different set." : "Make more loadouts in Library, like PvP or Building.";
+    $("#loHelp").textContent = los.length > 1 ? "Pick a different one to install that instead." : "Only want some mods? Make another modpack, like PvP or Building, with the + on the left.";
   }
 }
 let spKey = "";
@@ -3325,7 +3340,7 @@ function renderSidePacks() {
   los.forEach(l => {
     const b = list.querySelector(`[data-sp="${CSS.escape(l.id)}"]`); if (!b) return;
     b.classList.toggle("on", l.id === S.active_loadout);
-    b.title = l.id === S.active_loadout ? "Your current loadout" : "Switch to " + l.name;
+    b.title = l.id === S.active_loadout ? "Your current modpack" : "Switch to " + l.name;
     b.querySelector(".ct").textContent = l.count;
   });
   placePill(true);
@@ -3346,7 +3361,7 @@ async function pickPack(id) {
   if (id === S.active_loadout) { if ($("#tab-library").classList.contains("hidden")) go("library"); return; }
   switchLoadout(id, {go: true});
 }
-$("#spNew").onclick = () => { go("library"); openLoadout(null); };
+$("#spNew").onclick = $("#spNew2").onclick = () => { go("library"); openLoadout(null); };
 let switching = null, queued = null;
 async function switchLoadout(id, opts = {}) {
   if (!feat("packmotion")) {  // public version: as before
@@ -3356,7 +3371,7 @@ async function switchLoadout(id, opts = {}) {
     lastResults = []; $("#results").innerHTML = "";
     renderAll(); renderVersions(getVersion()); updateSteps();
     const lo = S.loadouts.find(l => l.id === id);
-    toast(`Switched to ${lo ? lo.name : "loadout"}`);
+    toast(`Switched to ${lo ? lo.name : "modpack"}`);
     return;
   }
   if (switching) {  // a click while another switch finishes: remember it instead of ignoring it
@@ -3429,21 +3444,21 @@ function coverEditorHtml(custom, src) {
 const randSeed = () => Array.from(crypto.getRandomValues(new Uint8Array(4)), b => b.toString(16).padStart(2, "0")).join("");
 function openLoadout(id) {
   const lo = id && S.loadouts.find(l => l.id === id);
-  const draft = lo ? null : {seed: randSeed(), cover: {}, image: null};  // a new loadout's picture, saved with it
+  const draft = lo ? null : {seed: randSeed(), cover: {}, image: null};  // a new picture, saved with it
   if (draft) draft.cover.seed = draft.seed;
   const current = S.loadouts.find(l => l.id === S.active_loadout) || {};
   $("#loBody").innerHTML = `
-    <h2 id="loTitle">${lo ? "Edit loadout" : "New loadout"}</h2>
+    <h2 id="loTitle">${lo ? "Edit modpack" : "New modpack"}</h2>
     <p class="lede">${lo ? `${lo.count} ${lo.count === 1 ? "item" : "items"} in it.` : "A separate set of mods, resource packs and shaders, like Survival, PvP or Building."}</p>
     <div style="margin-top:16px"><label class="field-label" for="loName">Name</label><input id="loName" ${lo ? `value="${esc(lo.name)}"` : `placeholder="Survival"`} maxlength="40"></div>
     ${lo ? "" : `<div class="lo-start" role="radiogroup" aria-label="What's in it to begin with">
       <label class="lo-opt"><input type="radio" name="loStart" value="empty" checked><span><b>Start empty</b><small>Add mods to it after</small></span></label>
-      <label class="lo-opt"><input type="radio" name="loStart" value="copy"><span><b>Copy ${esc(current.name || "this loadout")}</b><small>${current.count || 0} ${current.count === 1 ? "item" : "items"} to start with</small></span></label>
+      <label class="lo-opt"><input type="radio" name="loStart" value="copy"><span><b>Copy ${esc(current.name || "this modpack")}</b><small>${current.count || 0} ${current.count === 1 ? "item" : "items"} to start with</small></span></label>
     </div>`}
     ${feat("covers") ? coverEditorHtml(lo && lo.custom, lo ? coverSrc(lo) : "") : ""}
     <div class="foot" style="justify-content:space-between">
-      ${lo ? `<button class="btn quiet" id="loDel" ${S.loadouts.length < 2 ? "disabled title='You need at least one loadout'" : ""}>Delete loadout</button>` : "<span></span>"}
-      <span class="actions"><button class="btn quiet" data-close>Cancel</button><button class="btn go" id="loSave">${lo ? "Save" : "Create loadout"}</button></span>
+      ${lo ? `<button class="btn quiet" id="loDel" ${S.loadouts.length < 2 ? "disabled title='You need at least one modpack'" : ""}>Delete modpack</button>` : "<span></span>"}
+      <span class="actions"><button class="btn quiet" data-close>Cancel</button><button class="btn go" id="loSave">${lo ? "Save" : "Create modpack"}</button></span>
     </div>`;
   openModal("#loModal");
   setTimeout(() => { $("#loName").focus(); $("#loName").select(); }, 30);
@@ -3462,7 +3477,7 @@ function openLoadout(id) {
   if (feat("covers")) wireCoverEditor(lo ? lo.id : null, draft);
   const del = $("#loDel");
   if (del) del.onclick = async () => {
-    if (!(await askConfirm("Your instances stay where they are.", {title: `Delete ${lo.name}?`, ok: "Delete", danger: true}))) return;
+    if (!(await askConfirm("What you installed from it stays where it is.", {title: `Delete ${lo.name}?`, ok: "Delete", danger: true}))) return;
     try { S = await api("/api/loadouts/delete", {id}); closeModals(); renderAll(); updateSteps(); toast(`Deleted ${lo.name}`); }
     catch (e) { toast(e.message); }
   };
@@ -3616,30 +3631,38 @@ function renameInstance(id) {
   inp.onkeydown = e => { if (e.key === "Enter") { e.preventDefault(); save(); } else if (e.key === "Escape") { e.preventDefault(); back(); } };
   inp.onblur = () => setTimeout(() => { if (!done && document.activeElement !== inp) save(); }, 120);
 }
+const chN = r => r.pending ? r.pending.added.length + r.pending.removed : 0;
+const chText = p => [p.added.length && `added ${p.added.slice(0, 3).join(", ")}${p.added.length > 3 ? ` and ${p.added.length - 3} more` : ""}`, p.removed && `removed ${plural(p.removed, "mod", "mods")}`].filter(Boolean).join(" and ");
+const upN = r => ((S.mod_updates || {}).items || []).filter(x => x.instance === r.id).length;
 function renderInstances() {
   const list = [...(S.installs || [])].sort((a, b) => (b.updated || "").localeCompare(a.updated || ""));
   $("#navInst").textContent = list.length || "";
-  $("#updAll").classList.toggle("hidden", !list.some(r => !r.export));
+  $("#syncOpen").classList.toggle("hidden", !list.some(r => !r.export));
+  $("#updAll").classList.toggle("hidden", list.filter(r => !r.export).length < 2); $("#updAll").classList.toggle("go", list.some(r => upN(r) || chN(r)));
   if (!list.length) {
-    $("#instList").innerHTML = `<div class="empty">${emptyArt("chest")}<h3>Nothing installed yet</h3><p>Instances you install from the Install page show up here, so you can update them later with one click.</p></div>`;
+    $("#instList").innerHTML = `<div class="empty">${emptyArt("chest")}<h3>Nothing installed yet</h3><p>When you install a modpack, it shows up here.</p><button class="btn go" data-go="install">Install my mods</button></div>`;
     return;
   }
   $("#instList").innerHTML = list.map(r => {
     const c = r.counts || {};
-    const what = [c.mod && `${c.mod} ${c.mod === 1 ? "mod" : "mods"}`, c.resourcepack && `${c.resourcepack} ${c.resourcepack === 1 ? "pack" : "packs"}`, c.shader && `${c.shader} ${c.shader === 1 ? "shader" : "shaders"}`].filter(Boolean).join(", ");
+    const what = [c.mod && `${c.mod} ${c.mod === 1 ? "mod" : "mods"}`, c.resourcepack && `${c.resourcepack} resource ${c.resourcepack === 1 ? "pack" : "packs"}`, c.shader && `${c.shader} ${c.shader === 1 ? "shader" : "shaders"}`].filter(Boolean).join(", ");
     return `<div class="inst" data-inst="${esc(r.id)}">
       <div class="inst-top"><div class="inst-ico">${esc(r.version)}</div>
         <div class="body"><div class="t"><span class="nm" title="${esc(r.name)}">${esc(r.name)}</span><button class="ren" data-iren="${esc(r.id)}" title="Rename" aria-label="Rename ${esc(r.name)}"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><path d="M4 20h4L19 9l-4-4L4 16v4z"/></svg></button></div>
           <div class="s">Minecraft ${esc(r.version)} with ${LOADER_NAMES[r.loader] || esc(r.loader)}, ${r.export ? "built for" : "in"} ${r.launcher === "folder" ? "a folder" : esc(r.launcher_name)}</div>
-          <div class="meta">${(S.crashes || []).some(c => c.install_id === r.id) ? `<span class="tag" style="color:var(--missing);background:rgba(255,90,95,.12)">Crashed</span>` : ""}<span class="tag lo">${esc(r.loadout_name || "My mods")}</span>${what ? `<span class="tag">${esc(what)}</span>` : ""}<span class="tag">Updated ${esc(timeAgo(r.updated))}</span></div>
+          <div class="meta">${(S.crashes || []).some(c => c.install_id === r.id) ? `<span class="tag" style="color:var(--missing);background:rgba(255,90,95,.12)">Crashed</span>` : ""}${(r.name || "").startsWith(r.loadout_name || "My mods") ? "" : `<span class="tag" title="The modpack it was made from">${esc(r.loadout_name || "My mods")}</span>`}${what ? `<span class="tag">${esc(what)}</span>` : ""}<span class="tag">Updated ${esc(timeAgo(r.updated))}</span>${chN(r) ? `<span class="tag warn">You ${esc(chText(r.pending))}</span>` : !r.export && !upN(r) && S.mod_updates ? `<span class="tag good">Up to date</span>` : ""}</div>
         </div></div>
       <div class="actions">
-        ${r.export ? `<button class="btn" data-iup="${esc(r.id)}">Build a fresh pack</button>` : `<button class="btn go" data-iup="${esc(r.id)}">Update</button>`}
-        ${r.export ? "" : `<button class="btn" data-icheck="${esc(r.id)}">Check for problems</button>`}
-        ${(r.last_changes || []).length ? `<button class="btn quiet" data-ichg="${esc(r.id)}">What changed</button>` : ""}
-        ${r.export || !["why", "tm"].some(f => (S.features || []).includes(f)) ? "" : `<button class="btn quiet" data-itools="${esc(r.id)}">Tools <span class="beta-tag">Beta</span></button>`}
-        ${r.open ? `<button class="btn quiet" data-iopen="${esc(r.open)}">Show folder</button>` : ""}
-        <button class="btn quiet" data-irm="${esc(r.id)}">Remove from list</button>
+        ${r.export ? `<button class="btn" data-iup="${esc(r.id)}">Build a fresh pack</button>` : `<button class="btn ${upN(r) || chN(r) ? "go" : ""}" data-iup="${esc(r.id)}">${chN(r) ? "Put my changes in" : upN(r) ? `Update ${plural(upN(r), "mod", "mods")}` : "Check for updates"}</button>`}
+        ${r.export || !feat("why") ? "" : `<button class="btn" data-itools="${esc(r.id)}" data-t="cfg">Mod settings</button>`}
+        ${r.export ? "" : `<button class="btn" data-icheck="${esc(r.id)}" title="Looks for mods that crash the game or don't work together, and fixes them">Fix problems</button>`}
+        <details class="menu"><summary class="btn quiet">More</summary><div class="menu-b">
+          ${r.export || !feat("why") ? "" : `<button data-itools="${esc(r.id)}" data-t="mods"><b>See the mods inside</b><small>And why each one is there</small></button>`}
+          ${r.export || !feat("tm") ? "" : `<button data-itools="${esc(r.id)}" data-t="tm"><b>Undo changes</b><small>Go back to how the mods were before</small></button>`}
+          ${(r.last_changes || []).length ? `<button data-ichg="${esc(r.id)}"><b>What changed</b><small>In the last update</small></button>` : ""}
+          ${r.open ? `<button data-iopen="${esc(r.open)}"><b>Show folder</b><small>Open its files on your computer</small></button>` : ""}
+          <button data-irm="${esc(r.id)}"><b>Remove from this list</b><small>Its files stay where they are</small></button>
+        </div></details>
       </div>
       <div class="res-line" data-iout></div>
     </div>`;
@@ -3649,7 +3672,7 @@ function renderInstances() {
   $$("[data-icheck]").forEach(b => b.onclick = () => checkInstance(b.dataset.icheck, b));
   $$("[data-ichg]").forEach(b => b.onclick = () => { const r = (S.installs || []).find(x => x.id === b.dataset.ichg); if (r) showChanges(r.last_changes, `What changed in ${r.name}` + (r.changes_at ? ` (${timeAgo(r.changes_at)})` : "")); });
   $$("[data-iopen]").forEach(b => b.onclick = () => api("/api/open", {path: b.dataset.iopen}).catch(e => toast(e.message)));
-  $$("[data-itools]").forEach(b => b.onclick = () => openTools(b.dataset.itools));
+  $$("[data-itools]").forEach(b => b.onclick = () => openTools(b.dataset.itools, b.dataset.t));
   $$("[data-iren]").forEach(b => b.onclick = () => renameInstance(b.dataset.iren));
   $$("[data-irm]").forEach(b => b.onclick = async () => {
     if (!(await askConfirm("Its files stay where they are.", {title: "Remove this from the list?", ok: "Remove"}))) return;
@@ -3721,12 +3744,12 @@ document.addEventListener("load", e => crispIcon(e.target), true);
 /* ---------- 4.5: sync keybinds and mod settings ---------- */
 const SYNC = {data: null, src: null, to: new Set()};
 $("#syncOpen").onclick = async () => {
-  openModal("#syncModal"); $("#syncBody").innerHTML = `<p class="help"><span class="spin"></span> Looking at your instances...</p>`;
+  openModal("#syncModal"); $("#syncBody").innerHTML = `<p class="help"><span class="spin"></span> Looking at your installed packs...</p>`;
   try { SYNC.data = await api("/api/keysync"); SYNC.src = null; SYNC.to = new Set(); drawSync(); } catch (e) { $("#syncBody").innerHTML = `<p class="help" style="color:var(--missing)">${esc(e.message)}</p>`; }
 };
 function drawSync() {
   const d = SYNC.data, places = d.places || [], w = d.what || {keys: true, configs: true};
-  if (places.length < 2) { $("#syncBody").innerHTML = `<div class="tools-empty"><b>You need two places to sync</b><p>Install your mods into at least two instances, or one instance plus the Minecraft Launcher, then come back.</p></div>`; return; }
+  if (places.length < 2) { $("#syncBody").innerHTML = `<div class="tools-empty"><b>You need two places to sync</b><p>Install your mods into at least two installed packs, or one installed pack plus the Minecraft Launcher, then come back.</p></div>`; return; }
   const ready = places.filter(p => p.keys || p.configs);
   if (!SYNC.src) SYNC.src = (ready.slice().sort((a, b) => (b.keys + b.configs) - (a.keys + a.configs))[0] || places[0]).id;
   if (!SYNC.to.size) places.forEach(p => { if (p.id !== SYNC.src) SYNC.to.add(p.id); });
@@ -3741,7 +3764,7 @@ function drawSync() {
       <div><h4>Copy to</h4>${places.filter(p => p.id !== SYNC.src).map(p => `<label class="sync-row"><input type="checkbox" data-to="${esc(p.id)}" ${SYNC.to.has(p.id) ? "checked" : ""}><span class="grow"><b>${esc(p.name)}</b><small>${esc(p.sub)}</small></span></label>`).join("")}</div>
     </div>
     <div class="actions"><button class="btn go" id="syncGo">Copy now</button></div>
-    <div class="sync-auto"><label class="check"><input type="checkbox" id="syncAuto" ${d.auto ? "checked" : ""}> <span><b>Keep them in sync</b><small>When you change a key or mod setting in ${d.auto && members.size ? "any of these" : "the instances above"}, ModHub copies it to the others after you quit the game.</small></span></label></div>`;
+    <div class="sync-auto"><label class="check"><input type="checkbox" id="syncAuto" ${d.auto ? "checked" : ""}> <span><b>Keep them in sync</b><small>When you change a key or mod setting in ${d.auto && members.size ? "any of these" : "the installed packs above"}, ModHub copies it to the others after you quit the game.</small></span></label></div>`;
   $("#syncFoot").textContent = d.last ? `Last synced ${timeAgo(d.last.at)}: ${d.last.from} to ${d.last.to.length ? d.last.to.join(", ") : "nowhere"}.` : "ModHub keeps a copy of each original settings file.";
   const what = () => ({keys: $("#swKeys").checked, configs: $("#swCfg").checked});
   $$("[name=syncSrc]").forEach(r => r.onchange = () => { SYNC.src = r.value; SYNC.to = new Set(); drawSync(); });
@@ -3814,7 +3837,7 @@ async function loadMods() {
 }
 function modWhy(m) {
   const by = f => TOOLS.mods.find(x => x.file === f);
-  if (m.source === "library") return `You added <b>${esc(m.name)}</b> to your library.`;
+  if (m.source === "library") return `You added <b>${esc(m.name)}</b> yourself.`;
   if (m.source === "hand") return `This file was put in the mods folder by hand (or by another app), not by ModHub.`;
   const chain = [], seen = new Set([m.file]);
   let cur = m;
@@ -3828,12 +3851,12 @@ function modWhy(m) {
   const root = chain[chain.length - 1], B = x => `<b>${esc(x.name)}</b>`;
   let t = `ModHub added ${B(m)} because ${B(chain[0])} needs it`;
   for (let i = 1; i < chain.length; i++) t += `. ${B(chain[i - 1])} is there for ${B(chain[i])}`;
-  return t + (root.source === "library" ? (chain.length === 1 ? `, and you added ${B(root)} to your library.` : `, which you added to your library.`) : ".");
+  return t + (root.source === "library" ? (chain.length === 1 ? `, and you added ${B(root)}.` : `, which you added.`) : ".");
 }
 function drawMods() {
   const q = TOOLS.modQ.toLowerCase(), list = TOOLS.mods.filter(m => !q || (m.name + " " + m.id).toLowerCase().includes(q));
-  const tag = m => !m.on ? `<span class="tag">Off</span>` : m.unneeded ? `<span class="tag warn">Not needed</span>` :
-    m.source === "library" ? `<span class="tag lib">Your library</span>` : m.source === "hand" ? `<span class="tag">Added by hand</span>` : `<span class="tag">Needed by ${m.needed_by.length}</span>`;
+  const tag = m => !m.on ? `<span class="tag">Off</span>` : m.unneeded ? `<span class="tag warn">Not needed any more</span>` :
+    m.source === "library" ? `<span class="tag">You added it</span>` : m.source === "hand" ? `<span class="tag">Added by hand</span>` : `<span class="tag">Needed by ${plural(m.needed_by.length, "mod", "mods")}</span>`;
   const n = f => (TOOLS.mods.find(x => x.file === f) || {}).name || f;
   const unneeded = TOOLS.mods.filter(m => m.unneeded).length;
   $("#toolsBody").innerHTML = `<div class="tools-bar"><input class="tools-q" id="modQ" placeholder="Search ${TOOLS.mods.length} mods" value="${esc(TOOLS.modQ)}" aria-label="Search mods"><span class="grow"></span>${unneeded ? `<span class="help">${plural(unneeded, "mod isn't", "mods aren't")} needed any more</span>` : ""}</div>
@@ -3844,7 +3867,7 @@ function drawMods() {
         <div><h5>Needed by</h5>${m.needed_by.length ? m.needed_by.map(f => `<button class="chip" data-jump="${esc(f)}">${esc(n(f))}</button>`).join("") : `<span class="help">No other mods</span>`}</div></div>
         ${m.unneeded ? `<button class="btn sm" data-modoff="${esc(m.file)}">Turn it off</button>` : ""}</div>` : ""}
     </div>`).join("")}</div>`;
-  $("#toolsFoot").textContent = "Tap a mod to see why it's in this instance.";
+  $("#toolsFoot").textContent = "Click a mod to see why it's there.";
   const qi = $("#modQ"); qi.oninput = () => { TOOLS.modQ = qi.value; const pos = qi.selectionStart; drawMods(); const x = $("#modQ"); x.focus(); x.setSelectionRange(pos, pos); };
   $$(".wm-h").forEach(b => b.onclick = () => { const f = b.parentElement.dataset.why; TOOLS.open = TOOLS.open === f ? null : f; drawMods(); });
   $$("[data-jump]").forEach(b => b.onclick = () => { TOOLS.open = b.dataset.jump; TOOLS.modQ = ""; drawMods(); const el = $(`[data-why="${CSS.escape(b.dataset.jump)}"]`); if (el) el.scrollIntoView({block: "nearest", behavior: "smooth"}); });
@@ -3864,7 +3887,7 @@ function drawTm(d) {
       <div class="grow"><div class="tm-when">${s.current ? `<b class="tm-now">Now</b> ` : ""}${esc(fmt(s.at))} <span class="help">${esc(timeAgo(s.at))}</span></div>
       <div class="tm-what">${esc(s.label)}</div>${s.detail ? `<div class="help">${esc(s.detail)}</div>` : ""}<div class="help">${plural(s.mods, "mod", "mods")}${s.off ? `, ${s.off} off` : ""}</div></div>
       ${s.current ? "" : `<button class="btn sm" data-tmgo="${esc(s.at)}">Go back to this</button>`}</li>`).join("")}</ol>`
-      : `<div class="tools-empty"><b>The timeline starts now</b><p>ModHub remembers this instance's mods every time they change, whether ModHub changed them or you did. Come back after your next update.</p></div>`);
+      : `<div class="tools-empty"><b>Nothing to undo yet</b><p>ModHub remembers this installed pack's mods every time they change, whether ModHub changed them or you did. Come back after your next update.</p></div>`);
   $("#toolsFoot").textContent = "Keeps the last 30 changes. Worlds and settings aren't touched, only mods.";
   $$("[data-tmgo]").forEach(b => b.onclick = async () => {
     if (!confirmInline(b, "Sure? Click again")) return;
@@ -3879,20 +3902,20 @@ function fmtBytes(n) { if (!n) return "0 MB"; const u = ["B", "KB", "MB", "GB", 
 const PART_NAMES = {saves: "Worlds", mods: "Mods", resourcepacks: "Resource packs", shaderpacks: "Shaders", screenshots: "Screenshots", logs: "Logs", "crash-reports": "Crash reports"};
 async function loadStorage() {
   const box = $("#storageBody");
-  box.innerHTML = `<p class="help"><span class="spin"></span> Measuring your instances...</p>`;
+  box.innerHTML = `<p class="help"><span class="spin"></span> Measuring your installed packs...</p>`;
   try { drawStorage(await follow((await api("/api/storage")).job)); } catch (e) { box.innerHTML = `<p class="help" style="color:var(--missing)">${esc(e.message)}</p><button class="btn" id="storageGo">Try again</button>`; $("#storageGo").onclick = loadStorage; }
 }
 function drawStorage(d) {
   const max = Math.max(1, ...d.instances.map(i => i.total)), total = d.instances.reduce((a, i) => a + i.total, 0) + Object.values(d.modhub).reduce((a, b) => a + b, 0);
   const keys = Object.keys(PART_NAMES);
-  $("#storageBody").innerHTML = `<p class="st-total"><b>${fmtBytes(total)}</b> in your instances and ModHub</p>
+  $("#storageBody").innerHTML = `<p class="st-total"><b>${fmtBytes(total)}</b> in your installed packs and ModHub</p>
     <div class="st-legend">${keys.map((k, i) => `<span><i class="sp${i}"></i>${PART_NAMES[k]}</span>`).join("")}</div>
     ${d.instances.map(r => `<div class="st-row"><div class="st-top"><b>${esc(r.name)}</b><span class="help">${r.played ? `Played ${esc(timeAgo(r.played))}` : "Not played yet"}</span><span class="grow"></span><b>${fmtBytes(r.total)}</b><button class="btn quiet sm" data-stopen="${esc(r.path)}">Show folder</button></div>
       <div class="st-bar" style="--w:${Math.max(2, r.total / max * 100)}%">${keys.map((k, i) => r.parts[k] ? `<i class="sp${i}" style="flex:${r.parts[k]}" title="${PART_NAMES[k]}: ${fmtBytes(r.parts[k])}"></i>` : "").join("")}</div></div>`).join("")}
     <div class="st-own"><h4>ModHub's own files</h4>${Object.entries(d.modhub).map(([k, v]) => `<span>${esc(k)} <b>${fmtBytes(v)}</b></span>`).join("")}</div>
     <h4 class="st-h">Safe to clear</h4>
     ${d.cleanups.map(c => `<label class="check st-clean"><input type="checkbox" data-sc="${c.key}" ${c.count ? "checked" : "disabled"}><span class="grow"><b>${esc(c.label)}</b><small>${esc(c.desc)}</small></span><b>${c.count ? fmtBytes(c.size) : "Nothing"}</b></label>`).join("")}
-    <label class="check st-clean"><input type="checkbox" data-sc="tm"><span class="grow"><b>Old time machine points</b><small>Points more than 30 days old. Each instance keeps at least its latest one.</small></span><b>${fmtBytes(d.modhub["Time machine"] || 0)} in all</b></label>
+    <label class="check st-clean"><input type="checkbox" data-sc="tm"><span class="grow"><b>Old undo points</b><small>Points more than 30 days old. Each installed pack keeps at least its latest one.</small></span><b>${fmtBytes(d.modhub["Time machine"] || 0)} in all</b></label>
     <div class="actions"><button class="btn go" id="storageClean">Clear selected</button><button class="btn quiet" id="storageGo">Measure again</button></div>`;
   $$("[data-stopen]").forEach(b => b.onclick = () => api("/api/open", {path: b.dataset.stopen}).catch(e => toast(e.message)));
   $("#storageGo").onclick = loadStorage;
@@ -3908,7 +3931,7 @@ let popData = null, popFor = "";
 async function renderHomePop() {
   const box = $("#homePop"); if (!box) return;
   const v = (S.last || {}).version || ((S.versions || []).find(x => x.type === "release") || {}).v || "", ld = (S.last || {}).loader || S.loader || "fabric";
-  const head = `<div class="hc-h"><div class="grow"><h3>Popular with ModHub players <span class="beta-tag">Beta</span></h3><small>${v ? `The mods ModHub players use most, for Minecraft ${esc(v)}` : ""}</small></div>
+  const head = `<div class="hc-h"><div class="grow"><h3>Popular with ModHub players</h3><small>${v ? `The mods ModHub players use most, for Minecraft ${esc(v)}` : ""}</small></div>
     <label class="check pop-share" title="Adds 1 to each of your mods' anonymous tally, once. Nothing about you is sent."><input type="checkbox" id="popShare" ${S.pop_share !== false ? "checked" : ""}> Count my mods</label></div>`;
   const key = v + "|" + ld;
   const paint = () => {
@@ -3965,11 +3988,12 @@ function renderHomeWatch() {
     box.innerHTML = `<div class="mini-row"><span class="mini-ico" aria-hidden="true">${BELL}</span><p><b>Waiting for a mod?</b> If one isn't out for your version yet, open its page and choose <b>Tell me when it's out</b>.</p></div>`;
     return;
   }
-  box.innerHTML = `<div class="hc-h"><div class="grow"><h3>Watching</h3><small>Mods you're waiting for. Checked every hour</small></div><button class="btn quiet sm" id="watchNow">Check now</button></div>`
-    + (list.length ? list.slice(0, 6).map((w, i) => `<div class="hrow">${ico(w)}<div class="body"><div class="t">${esc(w.name)}</div><div class="s">For ${esc(w.version)}${w.auto ? ", adds itself when it's out" : ""}. Since ${esc(timeAgo(w.since))}</div></div>
-        <button class="btn quiet sm icon-x" data-unwatch="${i}" aria-label="Stop watching ${esc(w.name)}" title="Stop watching">&times;</button></div>`).join("")
-        + (list.length > 6 ? `<p class="h-empty">And ${list.length - 6} more.</p>` : "")
-      : `<p class="h-empty">When a mod isn't out for your version yet, open its page and tap <b>Tell me when it's out</b>. Mods in your library are watched for you.</p>`);
+  const vers = [...new Set(list.map(w => w.version))], shown = renderHomeWatch.all ? list : list.slice(0, 4);
+  box.innerHTML = `<div class="hc-h"><div class="grow"><h3>Waiting for ${plural(list.length, "mod", "mods")}</h3><small>${vers.length === 1 ? `Not out for Minecraft ${esc(vers[0])} yet. ` : "Not out for your version yet. "}You don't have to do anything: ModHub looks every hour and tells you here.</small></div><button class="btn sm" id="watchNow">Check now</button></div>
+    <div class="waits">${shown.map((w, i) => `<div class="hrow">${ico(w)}<div class="body"><div class="t">${esc(w.name)}</div>${vers.length > 1 || w.auto ? `<div class="s">${[vers.length > 1 ? `For Minecraft ${esc(w.version)}` : "", w.auto ? "Adds itself when it's out" : ""].filter(Boolean).join(". ")}</div>` : ""}</div>
+        <button class="btn quiet sm" data-unwatch="${i}" aria-label="Stop waiting for ${esc(w.name)}">Stop</button></div>`).join("")}</div>
+    ${list.length > 4 ? `<button class="linkbtn" id="watchAll">${renderHomeWatch.all ? "Show fewer" : `Show all ${list.length}`}</button>` : ""}`;
+  if ($("#watchAll")) $("#watchAll").onclick = () => { renderHomeWatch.all = !renderHomeWatch.all; renderHomeWatch(); };
   $$("#homeWatch [data-unwatch]").forEach(b => b.onclick = async () => { try { S = await api("/api/watch/remove", {wk: list[+b.dataset.unwatch].wk}); renderHomeWatch(); } catch (e) { toast(e.message); } });
   const now = $("#watchNow");
   if (now) now.onclick = async () => {
@@ -4039,11 +4063,11 @@ function renderCatchUp() {
   $("#catchUp").innerHTML = packCards() + liveCards() + list.map(c => {
     const has = (S.installs || []).some(r => r.version === c.version && !r.export);
     if (c.auto_added) return `<div class="catch rise" data-ck="${esc(c.key)}|${esc(c.version)}">${ico(c)}
-      <div class="grow"><b>${esc(c.name)} is out for Minecraft ${esc(c.version)}</b><p>ModHub added it to your library${has ? " and your " + esc(c.version) + " instances" : ""}, like you asked.</p></div>
+      <div class="grow"><b>${esc(c.name)} is out for Minecraft ${esc(c.version)}</b><p>ModHub added it to your modpack${has ? " and your " + esc(c.version) + " installed packs" : ""}, like you asked.</p></div>
       <button class="btn quiet sm" data-cdismiss>OK</button></div>`;
     return `<div class="catch rise" data-ck="${esc(c.key)}|${esc(c.version)}">${ico(c)}
       <div class="grow"><b>${esc(c.name)} is now out for Minecraft ${esc(c.version)}</b><p>You were waiting for it${c.release ? `. Version ${esc(c.release)}` : ""}.</p></div>
-      <button class="btn go sm" data-capply>${has ? `Add it to my ${esc(c.version)} instances` : `Install for ${esc(c.version)}`}</button>
+      <button class="btn go sm" data-capply>${has ? `Add it to my ${esc(c.version)} installed packs` : `Install for ${esc(c.version)}`}</button>
       <button class="btn quiet sm" data-cdismiss>Dismiss</button></div>`;
   }).join("");
   wirePackCards();
@@ -4102,11 +4126,11 @@ function showProblems(problems, ctx = {}) {
   $("#probBody").innerHTML = `
     <h2 id="probTitle">${open.length ? (open.length === 1 ? "One thing needs you" : `${open.length} things need you`) : `ModHub fixed ${fixed.length === 1 ? "a problem" : fixed.length + " problems"}`}</h2>
     <p class="lede">${open.length
-      ? `Some mods in ${esc(ctx.name || "this instance")} don't work together, so the game would show an error. ${fixed.length ? `ModHub already fixed ${fixed.length}.` : ""}`
-      : `Some mods in ${esc(ctx.name || "this instance")} didn't work together. ModHub sorted it out, so the game should start normally.`}</p>
+      ? `Some mods in ${esc(ctx.name || "this installed pack")} don't work together, so the game would show an error. ${fixed.length ? `ModHub already fixed ${fixed.length}.` : ""}`
+      : `Some mods in ${esc(ctx.name || "this installed pack")} didn't work together. ModHub sorted it out, so the game should start normally.`}</p>
     ${open.map(p => row(p, problems.indexOf(p))).join("")}
     ${fixed.map(p => row(p, problems.indexOf(p))).join("")}
-    ${open.length && ctx.export ? `<p class="help" style="margin-top:12px">This was built as a modpack file, so remove one of the mods from your loadout and build it again.</p>` : ""}
+    ${open.length && ctx.export ? `<p class="help" style="margin-top:12px">This was built as a modpack file, so remove one of the mods from your modpack and build it again.</p>` : ""}
     <div class="foot"><button class="btn go" data-close>${open.length ? "Done" : "Great"}</button></div>`;
   openModal("#probModal");
   $$("#probBody [data-off]").forEach(b => b.onclick = async () => {
@@ -4116,7 +4140,7 @@ function showProblems(problems, ctx = {}) {
       await api("/api/problems/turn_off", {id: ctx.instanceId, file: b.dataset.file});
       rowEl.className = "prob off";
       rowEl.querySelector(".ic").textContent = "–";
-      rowEl.querySelector(".actions").innerHTML = `<span class="help" style="margin:0">Turned off ${esc(b.textContent.replace("Turn off ", ""))} in this instance. ModHub won't add it back here.</span>`;
+      rowEl.querySelector(".actions").innerHTML = `<span class="help" style="margin:0">Turned off ${esc(b.textContent.replace("Turn off ", ""))} in this installed pack. ModHub won't add it back here.</span>`;
       toast("Turned off");
     } catch (e) { toast(e.message); b.disabled = false; }
   });
@@ -4164,7 +4188,7 @@ function renderCrashes() {
     if (di) di.onclick = async () => { S.crashes = (await api("/api/crashes/dismiss", {id})).crashes; renderCrashes(); renderInstances(); };
   });
   const navI = $(".nav[data-tab=instances]");
-  if (list.length && !navI.querySelector(".dot-new")) navI.insertAdjacentHTML("beforeend", `<span class="dot-new" title="An instance crashed"></span>`);
+  if (list.length && !navI.querySelector(".dot-new")) navI.insertAdjacentHTML("beforeend", `<span class="dot-new" title="An installed pack crashed"></span>`);
 }
 function openCrash(id) {
   const c = (S.crashes || []).find(x => x.install_id === id);
@@ -4193,7 +4217,7 @@ function openCrash(id) {
     try {
       await api("/api/problems/turn_off", {id, file: b.dataset.coff});
       b.closest(".prob").className = "prob off"; b.closest(".prob").querySelector(".ic").textContent = "–";
-      b.parentElement.innerHTML = `<span class="help" style="margin:0">Turned off in this instance. Start the game again.</span>`;
+      b.parentElement.innerHTML = `<span class="help" style="margin:0">Turned off in this installed pack. Start the game again.</span>`;
       toast("Turned off");
     } catch (e) { toast(e.message); b.disabled = false; }
   });
@@ -4228,18 +4252,18 @@ window.addEventListener("focus", refreshCrashes);
 
 /* ---------- performance boost ---------- */
 $("#boostBtn").onclick = async () => {
-  $("#boostBody").innerHTML = `<h2 id="boostTitle">Performance boost</h2><p class="now"><span class="spin"></span>&nbsp; Checking which ones work with ${LOADER_NAMES[loader]}</p>`;
+  $("#boostBody").innerHTML = `<h2 id="boostTitle">Boost my FPS</h2><p class="now"><span class="spin"></span>&nbsp; Checking which ones work with ${LOADER_NAMES[loader]}</p>`;
   openModal("#boostModal");
   let mods;
   try { mods = (await api("/api/perf", {loader, version: getVersion()})).mods; }
-  catch (e) { $("#boostBody").innerHTML = `<h2>Performance boost</h2><div class="banner err"><div class="grow"><b>Couldn't load the list</b><p>${esc(e.message)}</p></div></div><div class="foot"><button class="btn" data-close>Close</button></div>`; return; }
+  catch (e) { $("#boostBody").innerHTML = `<h2>Boost my FPS</h2><div class="banner err"><div class="grow"><b>Couldn't load the list</b><p>${esc(e.message)}</p></div></div><div class="foot"><button class="btn" data-close>Close</button></div>`; return; }
   $("#boostBody").innerHTML = `
-    <h2 id="boostTitle">Performance boost</h2>
+    <h2 id="boostTitle">Boost my FPS</h2>
     <p class="lede">Popular, trusted mods that make Minecraft faster. They're picked to work together, for ${LOADER_NAMES[loader]}${getVersion() ? " and Minecraft " + esc(getVersion()) : ""}.</p>
     ${mods.map((m, i) => `<label class="pmod ${m.available ? "" : "na"}">
         <input type="checkbox" data-pm="${esc(m.id)}" ${m.in_library ? "checked disabled" : m.available ? "checked" : "disabled"}>
         ${ico(m)}<div class="grow"><b>${esc(m.name)}</b><p>${esc(m.why)}</p></div>
-        ${m.in_library ? `<span class="tag">In library</span>` : !m.available ? `<span class="tag">${esc(m.reason)}</span>` : ""}</label>`).join("")}
+        ${m.in_library ? `<span class="tag">Added</span>` : !m.available ? `<span class="tag">${esc(m.reason)}</span>` : ""}</label>`).join("")}
     <div class="foot"><button class="btn quiet" data-close>Cancel</button><button class="btn go" id="boostAdd"></button></div>`;
   const upd = () => { const n = $$("#boostBody [data-pm]:checked:not(:disabled)").length; $("#boostAdd").textContent = n ? `Add ${n} ${n === 1 ? "mod" : "mods"}` : "Nothing to add"; $("#boostAdd").disabled = !n; };
   $$("#boostBody [data-pm]").forEach(c => c.onchange = upd); upd();
@@ -4491,10 +4515,11 @@ function showJustUpdated(ju) {
   showWhatsNew(list, `ModHub updated to ${ju.to}`, `Here's what's new since ${ju.from}.`, list.map(e => e.version));  // small fixes update silently
 }
 $("#updNotes").onclick = () => showHistory();
+$("#themeAll").onclick = () => { $("#themeGrid").classList.remove("few"); $("#themeAll").remove(); };
 $("#aboutNotes").onclick = () => showHistory();
 $("#updPeek").onclick = () => {
   const u = S.update; if (!u) return;
-  showWhatsNew(u.changes, `What's coming in ModHub ${u.version}`, `You're on ${S.version}. Updating keeps your library and settings.`, (u.changes || []).map(e => e.version),
+  showWhatsNew(u.changes, `What's coming in ModHub ${u.version}`, `You're on ${S.version}. Updating keeps your modpacks and settings.`, (u.changes || []).map(e => e.version),
     {label: `Update to ${u.version}`, run: () => applyUpdate(u.path, u.version)});
 };
 
@@ -4503,7 +4528,7 @@ $("#bkSave").onclick = async () => {
   const b = $("#bkSave"); b.disabled = true;
   try {
     const r = await api("/api/backup/save");
-    $("#bkOut").innerHTML = `<div class="banner" style="margin-top:12px"><div class="grow"><b>Saved ${esc(r.file)}</b><p>In your ${esc(r.where)} folder: ${r.loadouts} ${r.loadouts === 1 ? "loadout" : "loadouts"}, ${r.items} items and ${r.files} of your own files. Copy it to your other PC, then Restore it there.</p></div><button class="btn sm" id="bkShow">Show in folder</button></div>`;
+    $("#bkOut").innerHTML = `<div class="banner" style="margin-top:12px"><div class="grow"><b>Saved ${esc(r.file)}</b><p>In your ${esc(r.where)} folder: ${r.loadouts} ${r.loadouts === 1 ? "modpack" : "modpacks"}, ${r.items} items and ${r.files} of your own files. Copy it to your other PC, then Restore it there.</p></div><button class="btn sm" id="bkShow">Show in folder</button></div>`;
     $("#bkShow").onclick = () => api("/api/open", {path: r.path}).catch(e => toast(e.message));
     toast("Backup saved");
   } catch (e) { toast(e.message); }
@@ -4516,7 +4541,7 @@ function showRestored(r) {
   const text = parts.length
     ? `ModHub ${parts.join(", and ")}. ${r.items} ${r.items === 1 ? "item" : "items"} and ${r.files} of your own files came back. Nothing was removed.`
     : "Everything in this backup was already here, so nothing changed.";
-  $("#bkOut").innerHTML = `<div class="banner" style="margin-top:12px"><div class="grow"><b>Restored your library${r.from ? " from " + esc(r.from) : ""}</b><p>${text}</p></div></div>`;
+  $("#bkOut").innerHTML = `<div class="banner" style="margin-top:12px"><div class="grow"><b>Restored your mods${r.from ? " from " + esc(r.from) : ""}</b><p>${text}</p></div></div>`;
   toast("Library restored");
 }
 $("#bkFile").onchange = async e => {
@@ -4546,7 +4571,7 @@ function renderNewVersion() {
   $("#newVerText").textContent = c
     ? (c.ready === c.total ? `All ${c.total} of your items are ready for it.`
        : `${c.ready} of ${c.total} of your items are ready for it.` + (c.not_ready.length ? ` Not out yet: ${c.not_ready.slice(0, 4).join(", ")}${c.not_ready.length > 4 ? " and more" : ""}.` : ""))
-    : (S.checking || n ? "Checking which of your mods are ready for it..." : "Add some mods to your library, then install them for it.");
+    : (S.checking || n ? "Checking which of your mods are ready for it..." : "Add some mods, then install them for it.");
   $("#newVerGo").textContent = `Install for ${v}`;
   clearTimeout(newVerPoll);
   if (!c && n) newVerPoll = setTimeout(refreshVersions, 4000);  // the check runs in the background
@@ -4790,15 +4815,15 @@ const after = fn => setTimeout(fn, 260);
 function palItems(q) {
   const out = [];
   const add = (g, t, run, o = {}) => out.push({g, t, run, s: o.s || "", ico: o.ico || "", rank: o.rank || 0});
-  [["library", "Library"], ["discover", "Discover"], ["install", "Install"], ["instances", "Instances"], ["ports", "Ports"], ["settings", "Settings"]]
+  [["discover", "Find mods"], ["library", "My mods"], ["install", "Install"], ["instances", "Installed"], ["ports", "Port a mod"], ["settings", "Settings"]]
     .forEach(([id, n]) => add("Pages", n, () => go(id), {ico: navIcon(id), s: "Page"}));
   const live = (S.installs || []).filter(r => !r.export);
   add("Actions", "Install my mods", () => go("install"), {ico: navIcon("install")});
-  if (live.length) add("Actions", "Update all my instances", () => { go("instances"); after(() => $("#updAll").click()); }, {ico: ICON.bolt, s: `${live.length} ${live.length === 1 ? "instance" : "instances"}`});
+  if (live.length) add("Actions", "Update all my installed packs", () => { go("instances"); after(() => $("#updAll").click()); }, {ico: ICON.bolt, s: `${live.length} ${live.length === 1 ? "installed pack" : "installed packs"}`});
   add("Actions", "Import mods from a launcher", () => openImport(), {ico: ICON.plus});
   add("Actions", "Add files from CurseForge", () => openFiles(), {ico: ICON.file});
-  add("Actions", "New loadout", () => openLoadout(), {ico: ICON.plus});
-  add("Actions", "Save a library backup", () => { go("settings"); after(() => $("#bkSave").click()); }, {ico: ICON.save});
+  add("Actions", "New modpack", () => openLoadout(), {ico: ICON.plus});
+  add("Actions", "Back up my modpacks", () => { go("settings"); after(() => $("#bkSave").click()); }, {ico: ICON.save});
   const dark = document.documentElement.dataset.mode !== "light";
   add("Actions", dark ? "Switch to light mode" : "Switch to dark mode", () => setTheme({mode: dark ? "light" : "dark"}), {ico: ICON.swap});
   if (q) ACCENTS.filter(a => a[0] !== (S.theme || {}).accent).forEach(([id, n, c]) =>
@@ -4809,11 +4834,11 @@ function palItems(q) {
   add("Actions", "What's new in ModHub", () => showHistory(), {ico: ICON.file, s: `Version ${S.version}`});
   add("Actions", "Check for ModHub updates", () => { go("settings"); after(() => $("#updCheck").click()); }, {ico: ICON.search});
   (S.loadouts || []).filter(l => l.id !== S.active_loadout).forEach(l =>
-    add("Loadouts", `Switch to ${l.name}`, () => switchLoadout(l.id), {ico: ICON.swap, s: `${l.count || 0} items`}));
-  live.forEach(r => add("Instances", `Update ${r.name}`, () => { go("instances"); after(() => { const b = $(`[data-iup="${CSS.escape(r.id)}"]`); if (b) { b.scrollIntoView({block: "center"}); b.click(); } }); },
+    add("Modpacks", `Switch to ${l.name}`, () => switchLoadout(l.id), {ico: ICON.swap, s: `${l.count || 0} items`}));
+  live.forEach(r => add("Installed", `Update ${r.name}`, () => { go("instances"); after(() => { const b = $(`[data-iup="${CSS.escape(r.id)}"]`); if (b) { b.scrollIntoView({block: "center"}); b.click(); } }); },
     {ico: navIcon("instances"), s: `Minecraft ${r.version}`}));
   if (q) {
-    S.favorites.forEach(m => add("Your library", m.name, () => {
+    S.favorites.forEach(m => add("Your mods", m.name, () => {
       if (m.source === "local") { openItem(m.id); return; }
       openModPage(m);
     }, {ico: ico(m, "x").replace(/^<div class="x">|<\/div>$/g, ""), s: KIND_LABEL[m.kind || "mod"]}));
@@ -4838,7 +4863,7 @@ function palRender() {
   let items = palItems(q);
   if (q) {
     items = items.map(x => ({...x, rank: palScore(x.t, q)})).filter(x => x.rank >= 0);
-    const order = ["Pages", "Actions", "Settings", "Loadouts", "Instances", "Colours", "Your library"];
+    const order = ["Pages", "Actions", "Settings", "Modpacks", "Installed", "Colours", "Your mods"];
     items.sort((a, b) => b.rank - a.rank || order.indexOf(a.g) - order.indexOf(b.g));
     items = items.slice(0, 12);
     items.push({g: "Modrinth", t: `Search Modrinth for "${$("#palQ").value.trim()}"`, ico: ICON.search, s: "Library", run: () => { go("library"); $("#q").value = $("#palQ").value.trim(); search(); }});
@@ -4863,7 +4888,7 @@ function openPal() {
   const d = document.createElement("div");
   d.className = "pal-scrim"; d.id = "pal";
   d.innerHTML = `<div class="pal" role="dialog" aria-label="Jump to anything">
-    <div class="pal-q">${ICON.search}<input id="palQ" placeholder="Type a page, a mod, a loadout or an action" autocomplete="off" spellcheck="false"></div>
+    <div class="pal-q">${ICON.search}<input id="palQ" placeholder="Type a page, a mod, a modpack or an action" autocomplete="off" spellcheck="false"></div>
     <div class="pal-list" id="palList" role="listbox"></div>
     <div class="pal-foot"><span><kbd>&uarr;</kbd><kbd>&darr;</kbd>to move</span><span><kbd>Enter</kbd>to open</span><span><kbd>Esc</kbd>to close</span></div></div>`;
   document.body.appendChild(d);
@@ -4915,7 +4940,7 @@ async function loadDiscover() {
     discData = d; renderDiscover();
   } catch (e) {
     if (seq !== discSeq) return;
-    out.innerHTML = `<div class="banner err"><div class="grow"><b>Couldn't load Discover</b><p>${esc(e.message)}</p></div><button class="btn sm" id="discRetry">Try again</button></div>`;
+    out.innerHTML = `<div class="banner err"><div class="grow"><b>Couldn't load mods</b><p>${esc(e.message)}</p></div><button class="btn sm" id="discRetry">Try again</button></div>`;
     $("#discRetry").onclick = loadDiscover;
   }
 }
@@ -4925,7 +4950,7 @@ function dcard(m, i, pick, shots) {
     ${shots ? "" : "<!--"}<div class="shot ${safeUrl(m.shot) ? "" : "empty"}">${safeUrl(m.shot) ? `<img src="${esc(m.shot)}" alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer" onerror="this.parentElement.classList.add('empty');this.remove()">` : ""}${art}</div>${shots ? "" : "-->"}
     <div class="top">${ico(m)}<div style="min-width:0"><div class="nm">${esc(m.name)}</div><div class="by">${m.author ? "by " + esc(m.author) : "Modrinth"}</div></div></div>
     ${pick && m.why ? `<div class="why"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7"/><path d="M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7"/></svg><span>${esc(m.why)}</span></div>` : `<div class="ds">${esc(m.desc)}</div>`}
-    <div class="ft"><span>${fmt(m.downloads)} downloads</span>${isFav(m) ? `<span class="added"><svg width="13" height="13" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="2.4"><path d="M2 7.5l3 3 7-7"/></svg>In library</span>` : `<button class="btn sm go" data-dadd>Add</button>`}</div>
+    <div class="ft"><span>${fmt(m.downloads)} downloads</span>${isFav(m) ? `<span class="added"><svg width="13" height="13" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="2.4"><path d="M2 7.5l3 3 7-7"/></svg>Added</span>` : `<button class="btn sm go" data-dadd>Add</button>`}</div>
   </div>`;
 }
 function renderDiscover() {
@@ -4938,7 +4963,7 @@ function renderDiscover() {
     return `<div class="disc-sec"><h3>${title}<small>${small}</small></h3><div class="dgrid">${list.map(m => { all.push(m); return dcard(m, all.length - 1, pick, shots); }).join("")}</div></div>`;
   };
   const ids = new Set((d.popular || []).map(m => m.id));
-  let h = sec("Goes with your library", "Picked for what you already have", d.picks, true)
+  let h = sec("Goes well with your mods", "Picked for what you already have", d.picks, true)
         + sec(`Popular for ${v}`, `The most followed ${K} that are out for ${v}`, d.popular)
         + sec("Recently updated", `Just updated for ${v}`, (d.updated || []).filter(m => !ids.has(m.id)));
   if (!h) h = `<div class="empty" style="margin-top:24px">${emptyArt("chest")}<h3>Nothing out for ${v} yet</h3><p>Mods take a little while to catch up after a new Minecraft version. Try an earlier version, or check back in a few days.</p></div>`;
@@ -4955,7 +4980,7 @@ async function addToLibrary(m, btn) {
   try {
     S.favorites = (await api("/api/favorites/add", {mod: {source: "modrinth", id: m.id, slug: m.slug, name: m.name, desc: m.desc, icon: m.icon, url: m.url, kind: m.kind || "mod"}})).favorites;
     renderInventory(); if (discData) renderDiscover(); if (lastResults.length) renderResults();
-    toast(`Added ${m.name} to your library`);
+    toast(`Added ${m.name} to your modpack`);
     return true;
   } catch (e) { toast(e.message); if (btn) btn.disabled = false; return false; }
 }
@@ -4992,9 +5017,9 @@ function watchBox(p, ctx, ldr) {
   const head = `<b>Not out for Minecraft ${v}${esc(ldr)} yet.</b> ${p.newest_mc ? `It supports up to ${esc(p.newest_mc)}.` : ""}`;
   if (!w) return `<div class="mp-status no"><span class="dot" style="background:var(--amber)"></span><span class="grow">${head}</span>
     <button class="btn sm bell" id="mpWatch">${BELL}Tell me when it's out</button></div>`;
-  return `<div class="mp-status no watching"><span class="bell-on" aria-hidden="true">${BELL}</span><span class="grow">${head} <b class="w-on">You're watching it.</b> ModHub checks every hour.
-    <label class="check w-auto"><input type="checkbox" id="mpAuto" ${w.auto ? "checked" : ""}> Add it to my library and instances when it's out</label></span>
-    <button class="btn sm quiet" id="mpUnwatch">Stop watching</button></div>`;
+  return `<div class="mp-status no watching"><span class="bell-on" aria-hidden="true">${BELL}</span><span class="grow">${head} <b class="w-on">You're waiting for it.</b> ModHub checks every hour.
+    <label class="check w-auto"><input type="checkbox" id="mpAuto" ${w.auto ? "checked" : ""}> Add it to my modpack when it's out</label></span>
+    <button class="btn sm quiet" id="mpUnwatch">Stop waiting</button></div>`;
 }
 function renderModPage(p, ctx) {
   const fav = isFav(p), kind = p.kind || "mod", v = esc(ctx.version || "");
@@ -5012,7 +5037,7 @@ function renderModPage(p, ctx) {
       <div class="grow"><h2 id="mpTitle">${esc(p.name)}</h2><div class="sub">${esc(p.desc)}</div>${p.author ? `<div class="help" style="margin-top:4px">by ${esc(p.author)}</div>` : ""}</div>
     </div>
     <div class="mp-acts" style="padding:0 30px 18px">
-      ${fav ? `<span class="added"><svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="2.4"><path d="M2 7.5l3 3 7-7"/></svg>In your library</span>` : `<button class="btn go" id="mpAdd">Add to my library</button>`}
+      ${fav ? `<span class="added"><svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="2.4"><path d="M2 7.5l3 3 7-7"/></svg>In your modpack</span>` : `<button class="btn go" id="mpAdd">Add to my modpack</button>`}
       ${safeUrl(p.url) ? `<a class="btn quiet" href="${esc(p.url)}" target="_blank" rel="noopener">Open on Modrinth</a>` : ""}
       <button class="btn quiet" data-close style="margin-left:auto">Close</button>
     </div>
@@ -5133,12 +5158,12 @@ const SECRET_PRESETS = {
 const SECRET_HINTS = {
   rainbow: "Old cheat codes never really die. It starts with up, up...",
   retro: "The logo gets a little dizzy if you keep clicking it.",
-  diamond: "The search box on the Library page understands chat commands. Give yourself something shiny.",
+  diamond: "The search box on the My mods page understands chat commands. Give yourself something shiny.",
   redstone: "Same search box. Ask for the red dust that powers everything.",
   void: "Chat command: what's the quickest way out of the world?",
   ghost: "Chat command: switch to the game mode where you can fly through walls.",
   nightowl: "Some themes only come out long after bedtime.",
-  golden: "Collectors get a shiny reward. Keep filling your library.",
+  golden: "Collectors get a shiny reward. Keep adding mods.",
 };
 let hintAt = -1;
 function mysteryTile() {
@@ -5387,7 +5412,7 @@ function runCommand(raw) {
     if (!S || !S.favorites) return;
     const h = new Date().getHours();
     if (h >= 2 && h < 5 && !has("nightowl")) unlockSecret("nightowl", "Still up?");
-    if (S.favorites.length >= 25 && !has("golden")) unlockSecret("golden", "25 mods in your library!");
+    if (S.favorites.length >= 25 && !has("golden")) unlockSecret("golden", "25 mods!");
   };
   setTimeout(check, 4000); setInterval(check, 30000);
 })();
@@ -5461,7 +5486,7 @@ const sheetMO = new MutationObserver(() => {
 $$(".scrim").forEach(m => sheetMO.observe(m, {attributes: true, attributeFilter: ["class"]}));
 
 /* ---------- 4.0: Home ---------- */
-let homePicks = null, homePicksFor = "", modCheckRunning = false;
+let modCheckRunning = false;
 const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
 function renderHome() {
   if (!S || !$("#tab-home")) return;
@@ -5470,56 +5495,40 @@ function renderHome() {
   const mu = S.mod_updates || null, ups = (mu && mu.items) || [];
   const inst = (S.installs || []).filter(r => !r.export);
   const navH = $("#navHome"); if (navH) navH.textContent = ups.length ? ups.length : "";
-  // live count question, asked once
-  // updates
-  let u = `<div class="hc-h"><div class="grow"><h3>Mod updates</h3><small>${mu ? `Checked ${esc(timeAgo(mu.at))}` : inst.length ? "Not checked yet" : ""}</small></div>${ups.length ? `<span class="n">${ups.length}</span>` : ""}</div>`;
-  if (!inst.length) u += `<p class="h-empty">Install your mods once and ModHub keeps an eye on updates for them here.</p><div class="h-more"><button class="btn go" data-go="install">Install my mods</button></div>`;
-  else if (modCheckRunning) u += `<p class="h-empty"><span class="spin"></span> Checking ${plural(inst.length, "instance", "instances")} for newer versions...</p>`;
-  else if (!ups.length) u += `<p class="h-empty">${mu ? "Everything's up to date." : "ModHub hasn't looked for updates yet."}</p><div class="h-more"><button class="btn" id="homeCheck">Check now</button></div>`;
-  else {
-    u += ups.slice(0, 5).map(x => `<div class="hrow">${ico(x)}<div class="body"><div class="t">${esc(x.name)}</div><div class="s">${esc(x.instance_name)}</div></div><div class="ver">${esc(x.from)} &rarr; <b>${esc(x.to)}</b></div></div>`).join("");
-    u += `<div class="h-more"><button class="btn go" id="homeUpdAll">Update all</button><button class="btn" id="homeUpdSee">See what's new${ups.length > 5 ? ` (${ups.length})` : ""}</button><button class="btn quiet" id="homeCheck">Check again</button></div>`;
-  }
+  const NAMES = {fabric: "Fabric", quilt: "Quilt", forge: "Forge", neoforge: "NeoForge"};
+  const recent = inst.slice().sort((a, b) => (b.updated || "").localeCompare(a.updated || ""));
+  // one box at the top: your modpack, how it's doing, and the next thing to press
+  const cur = (S.loadouts || []).find(l => l.id === S.active_loadout) || {}, mine = recent.find(r => r.loadout === cur.id), here = mine ? ups.filter(x => x.instance === mine.id).length : 0;
+  const top = (t, p, btns) => `<div class="hero"><img src="${cur.id ? coverSrc(cur) : ""}" alt=""><div class="grow"><small data-no-tr>${esc(cur.name || "")}</small><h2>${t}</h2><p>${p}</p><div class="actions">${btns}</div></div></div>`;
+  let u;
+  if (!S.favorites.length) u = top("Add your first mods", "Look through popular mods, or bring in the ones you already play with.", `<button class="btn go" data-go="discover">Find mods</button><button class="btn" id="heroImport">Import mods I already have</button>`);
+  else if (!mine) u = top("Ready to install", `You've picked ${countText(S.favorites)}. Install them to play.`, `<button class="btn go" data-go="install">Install</button><button class="btn" data-go="library">See my mods</button>`);
+  else if (modCheckRunning) u = top("Checking for updates", `<span class="spin"></span> Looking for newer versions of your mods...`, "");
+  else if (chN(mine)) u = top(`${plural(chN(mine), "change", "changes")} to put in`, `You ${esc(chText(mine.pending))} since you last installed. Update so you can play with ${chN(mine) === 1 ? "it" : "them"}.`, `<button class="btn go" id="heroPut">Put my changes in</button><button class="btn" data-go="library">See my mods</button>`);
+  else if (ups.length) u = top(here || !ups.length ? `${plural(ups.length, "update", "updates")} ready` : `${plural(ups.length, "update", "updates")} ready for ${esc(ups[0].instance_name)}`, esc(ups.slice(0, 4).map(x => x.name).join(", ")) + (ups.length > 4 ? ` and ${ups.length - 4} more` : ""), `<button class="btn go" id="homeUpdAll">Update all</button><button class="btn" id="homeUpdSee">See what's new</button>`);
+  else u = top("Ready to play", `Open ${mine.launcher_name && mine.launcher !== "folder" ? (mine.launcher === "lunar" ? "" : "the ") + esc(mine.launcher_name) : "your launcher"} and pick <b data-no-tr>${esc(mine.name)}</b>. ${mu ? `Your mods are up to date.` : ""}`, `<button class="btn" id="homeCheck">Check for updates</button><button class="btn" data-go="library">Change my mods</button>`);
   $("#homeUpd").innerHTML = u;
-  // instances
-  const recent = inst.slice().sort((a, b) => (b.updated || "").localeCompare(a.updated || "")).slice(0, 4);
-  $("#homeInst").innerHTML = `<div class="hc-h"><div class="grow"><h3>Your instances</h3><small>${inst.length ? plural(inst.length, "instance", "instances") : ""}</small></div></div>`
-    + (recent.length ? recent.map(r => `<div class="hrow"><div class="ico">${esc((r.launcher_name || "?")[0])}</div><div class="body"><div class="t">${esc(r.name)}</div><div class="s">Minecraft ${esc(r.version)} with ${esc(({fabric: "Fabric", quilt: "Quilt", forge: "Forge", neoforge: "NeoForge"})[r.loader] || r.loader)}, ${esc(r.launcher_name)}</div></div><div class="ver">${esc(timeAgo(r.updated))}</div></div>`).join("")
-       + `<div class="h-more"><button class="btn" data-go="instances">See all</button></div>`
-      : `<p class="h-empty">Nothing installed yet.</p><div class="h-more"><button class="btn" data-go="install">Install</button></div>`);
+  $("#heroPut") && ($("#heroPut").onclick = () => { go("instances"); setTimeout(() => { const b = $(`[data-iup="${CSS.escape(mine.id)}"]`); if (b) b.click(); }, 260); });
+  $("#heroImport") && ($("#heroImport").onclick = () => openImport());
+  // what's installed, when there's more than the one above
+  const more = recent.filter(r => r !== mine).slice(0, 4);
+  $("#homeInst").classList.toggle("hidden", !more.length);
+  $("#homeInst").innerHTML = `<div class="hc-h"><div class="grow"><h3>${mine ? "Also installed" : "Installed"}</h3></div><button class="btn quiet sm" data-go="instances">See all</button></div>`
+    + more.map(r => `<div class="hrow"><div class="ico">${esc((r.launcher_name || "?")[0])}</div><div class="body"><div class="t">${esc(r.name)}</div><div class="s">Minecraft ${esc(r.version)} with ${esc(NAMES[r.loader] || r.loader)}, ${esc(r.launcher_name)}</div></div></div>`).join("");
   // recent fixes
   const fixes = (S.crashes || []).filter(c => c.autofix && (c.autofix.fixed || []).length).slice(-3).reverse();
-  $("#homeFix").innerHTML = `<div class="hc-h"><div class="grow"><h3>Recent fixes</h3><small>Problems ModHub sorted out for you</small></div></div>`
-    + (fixes.length ? fixes.map(c => `<div class="hrow"><div class="ico" style="color:var(--ready)">&#10003;</div><div class="body"><div class="t">${esc(c.instance || "An instance")}</div><div class="s">${plural((c.autofix.fixed || []).length, "fix", "fixes")}${c.kind === "precheck" ? " before you played" : " after a crash"}</div></div><div class="ver">${esc(timeAgo(c.at || c.time || ""))}</div></div>`).join("")
+  $("#homeFix").classList.toggle("hidden", !fixes.length); $("#homeFix").classList.toggle("wide", !more.length); $("#homeInst").classList.toggle("wide", !fixes.length);
+  $("#homeFix").innerHTML = `<div class="hc-h"><div class="grow"><h3>Fixed for you</h3><small>Problems ModHub found and sorted out</small></div></div>`
+    + (fixes.length ? fixes.map(c => `<div class="hrow"><div class="ico" style="color:var(--ready)">&#10003;</div><div class="body"><div class="t">${esc(c.instance || "An installed pack")}</div><div class="s">${plural((c.autofix.fixed || []).length, "fix", "fixes")}${c.kind === "precheck" ? " before you played" : " after a crash"}</div></div><div class="ver">${esc(timeAgo(c.at || c.time || ""))}</div></div>`).join("")
       : `<p class="h-empty">Nothing's needed fixing lately. ModHub checks your mods whenever they change.</p>`);
   renderHomeWatch(); renderHomeLive();
-  $("#homePop").classList.toggle("hidden", !(S.features || []).includes("popular"));
   $("#storageCard").classList.toggle("hidden", !(S.features || []).includes("storage"));
-  if ((S.features || []).includes("popular")) renderHomePop();
   renderHomeWeek();
-  // picks
-  renderHomePicks();
   $("#homeCheck") && ($("#homeCheck").onclick = checkModUpdates);
   $("#homeUpdAll") && ($("#homeUpdAll").onclick = () => applyModUpdates());
   $("#homeUpdSee") && ($("#homeUpdSee").onclick = openModUpdates);
   // look for updates when they're old
   if (inst.length && !modCheckRunning && (!mu || Date.now() - Date.parse(mu.at) > 6 * 3600e3) && !renderHome.asked) { renderHome.asked = true; checkModUpdates(true); }
-}
-async function renderHomePicks() {
-  const box = $("#homePicks"); if (!box) return;
-  const v = (S.last || {}).version || ((S.versions || []).find(x => x.type === "release") || {}).v || "", ld = (S.last || {}).loader || S.loader || "fabric";
-  const head = `<div class="hc-h"><div class="grow"><h3>Worth a look</h3><small>${v ? `Picked for Minecraft ${esc(v)} and the mods you have` : ""}</small></div><button class="btn quiet sm" data-go="discover">Discover</button></div>`;
-  if (!S.favorites.length) { box.innerHTML = head + `<p class="h-empty">Add a few mods to your library and ModHub suggests ones that go with them.</p>`; return; }
-  const key = v + "|" + ld + "|" + S.favorites.length;
-  if (homePicks && homePicksFor === key) return paint();
-  box.innerHTML = head + `<div class="hpicks">${Array.from({length: 4}, () => `<div class="dskel" style="height:60px"></div>`).join("")}</div>`;
-  try { const d = await api("/api/discover", {kind: "mod", version: v, loader: ld}); homePicks = (d.picks && d.picks.length ? d.picks : d.popular || []).filter(m => !isFav(m)).slice(0, 6); homePicksFor = key; }
-  catch (e) { box.innerHTML = head + `<p class="h-empty">Couldn't load suggestions right now.</p>`; return; }
-  paint();
-  function paint() {
-    box.innerHTML = head + (homePicks.length ? `<div class="hpicks">${homePicks.map((m, i) => `<button class="hpick" data-hp="${i}">${ico(m)}<div class="body"><div class="t">${esc(m.name)}</div><div class="s">${esc(m.why || m.desc || "")}</div></div></button>`).join("")}</div>` : `<p class="h-empty">You've already got the popular ones. Nice.</p>`);
-    $$("#homePicks [data-hp]").forEach(b => b.onclick = () => openModPage(homePicks[+b.dataset.hp]));
-  }
 }
 async function checkModUpdates(quiet) {
   if (modCheckRunning) return;
@@ -5534,7 +5543,7 @@ async function checkModUpdates(quiet) {
 function openModUpdates() {
   const ups = (S.mod_updates || {}).items || [];
   const by = {}; ups.forEach(x => (by[x.instance] = by[x.instance] || []).push(x));
-  $("#updMBody").innerHTML = `<h2 id="updMTitle">Mod updates</h2><p class="lede">${plural(ups.length, "newer version", "newer versions")} across ${plural(Object.keys(by).length, "instance", "instances")}. Open one to see what changed.</p>`
+  $("#updMBody").innerHTML = `<h2 id="updMTitle">Mod updates</h2><p class="lede">${plural(ups.length, "newer version", "newer versions")} across ${plural(Object.keys(by).length, "installed pack", "installed packs")}. Open one to see what changed.</p>`
     + Object.entries(by).map(([iid, list]) => `<div class="um-inst"><h4>${esc(list[0].instance_name)}<small>Minecraft ${esc(list[0].version)}</small><button class="btn sm" data-umi="${esc(iid)}">Update</button></h4>`
       + list.map(x => `<details class="um-mod"><summary>${ico(x)}<span class="t">${esc(x.name)}</span><span class="ver">${esc(x.from)} &rarr; <b>${esc(x.to)}</b></span></summary><div class="um-log">${x.changelog ? esc(x.changelog.replace(/!\[[^\]]*\]\([^)]*\)/g, "").replace(/[#*`]/g, "").trim()) : "No changelog for this version."}</div></details>`).join("") + `</div>`).join("")
     + `<div class="foot"><button class="btn quiet" data-close>Close</button><button class="btn go" id="umAll">Update all</button></div>`;
@@ -5552,7 +5561,6 @@ async function applyModUpdates(ids) {
   } catch (e) { toast(e.message); }
 }
 $("#homeShare").onclick = () => openShare("give");
-$("#libShare").onclick = () => openShare("give");
 
 /* ---------- 4.0: sharing ---------- */
 function openShare(tab) {
@@ -5633,19 +5641,19 @@ $("#shareFileIn").onchange = async e => {
   } catch (err) { $("#sharePrev").innerHTML = `<p class="help" style="color:var(--missing)">${esc(err.message)}</p>`; }
 };
 function showSharePreview(p) {
-  const active = (S.loadouts || []).find(l => l.id === S.active_loadout) || {name: "your library"};
+  const active = (S.loadouts || []).find(l => l.id === S.active_loadout) || {name: "your modpack"};
   const n = p.items.length + (p.own || []).length;
   $("#sharePrev").innerHTML = `<h4 class="share-h">${esc(p.name)}</h4><p class="help">${plural(n, "item", "items")}${p.missing ? `. ${plural(p.missing, "mod couldn't", "mods couldn't")} be found on Modrinth and won't be added` : ""}.</p>
     <div class="sp-list">${p.items.map(m => `<div class="hrow">${ico(m)}<div class="body"><div class="t">${esc(m.name)}</div></div></div>`).join("")}${(p.own || []).map(f => `<div class="hrow"><div class="ico">+</div><div class="body"><div class="t">${esc(f)}</div><div class="s">Included file</div></div></div>`).join("")}</div>
-    ${p.live ? `<div class="live-note"><span class="live-dot"></span><span><b>This is a live pack.</b> When your friend changes it, ModHub offers you the update. To follow it, add it as a new loadout.</span></div>` : ""}
-    <div class="sp-mode"><label class="check"><input type="radio" name="spMode" value="new" checked> Add as a new loadout called <input id="spName" value="${esc(p.name)}" maxlength="40" style="margin-left:6px;width:200px"></label>
+    ${p.live ? `<div class="live-note"><span class="live-dot"></span><span><b>This is a live pack.</b> When your friend changes it, ModHub offers you the update. To follow it, add it as a new modpack.</span></div>` : ""}
+    <div class="sp-mode"><label class="check"><input type="radio" name="spMode" value="new" checked> Add as a new modpack called <input id="spName" value="${esc(p.name)}" maxlength="40" style="margin-left:6px;width:200px"></label>
     <label class="check"><input type="radio" name="spMode" value="add"> Add to ${esc(active.name)}</label></div>
     <div class="actions"><button class="btn go" id="spGo">Add to ModHub</button></div>`;
   $("#spGo").onclick = async () => {
     try {
       const mode = ($("input[name=spMode]:checked") || {}).value || "new";
       const r = await api("/api/share/import", {token: p.token, mode, name: $("#spName").value.trim()});
-      const {added, own, loadout, ...st} = r; S = st; renderAll(); closeModals(); go("library");
+      const {added, own, modpack, ...st} = r; S = st; renderAll(); closeModals(); go("library");
       toast(`Added ${plural(added + own, "item", "items")} to ${loadout}` + (r.following ? ". You're following it." : ""));
     } catch (e) { toast(e.message); }
   };
@@ -5739,9 +5747,9 @@ function wireDev() {
   if ($("#devUnpin")) $("#devUnpin").onclick = async () => { await api("/api/dev/versions/unpin"); S.pinned = false; await api("/api/update/check").catch(() => {}); toast("Back to normal updates. The newest version installs next time you open ModHub."); renderDev(); };
   if ($("#pvWn")) {
     $("#pvWn").onclick = () => { const v = $("#devPvVer").value, i = (S.changelog || []).findIndex(e => e.version === v), prev = (S.changelog[i + 1] || {}).version || v; showJustUpdated({from: prev, to: v}); };
-    $("#pvFix").onclick = () => { S.crashes = (S.crashes || []).concat([{id: "preview", install_id: "preview", kind: "precheck", instance: "Preview instance", at: new Date().toISOString(), file: "", autofix: {status: "fixed", fixed: ["Turned off the extra copy of Sodium, kept sodium-26.4.jar.", "Added Fabric API."], still: []}}]); renderCrashes(); go("home"); window.scrollTo(0, 0); setTimeout(() => { S.crashes = S.crashes.filter(c => c.id !== "preview"); }, 100); };
+    $("#pvFix").onclick = () => { S.crashes = (S.crashes || []).concat([{id: "preview", install_id: "preview", kind: "precheck", instance: "Preview installed pack", at: new Date().toISOString(), file: "", autofix: {status: "fixed", fixed: ["Turned off the extra copy of Sodium, kept sodium-26.4.jar.", "Added Fabric API."], still: []}}]); renderCrashes(); go("home"); window.scrollTo(0, 0); setTimeout(() => { S.crashes = S.crashes.filter(c => c.id !== "preview"); }, 100); };
     $("#pvMc").onclick = () => { const was = S.new_version; S.new_version = "99.1"; renderNewVersion(); go("home"); window.scrollTo(0, 0); setTimeout(() => { S.new_version = was; }, 100); toast("Showing a pretend Minecraft 99.1. It goes away when you refresh."); };
-    $("#pvUpd").onclick = () => { const was = S.mod_updates; S.mod_updates = {at: new Date().toISOString(), items: [{instance: "x", instance_name: "Preview instance", version: "26.4", name: "Sodium", icon: "", from: "0.9.2", to: "0.9.3", changelog: "Fixes a crash in the Nether.\nAbout 15% more FPS in caves."}, {instance: "x", instance_name: "Preview instance", version: "26.4", name: "Iris Shaders", icon: "", from: "1.11.7", to: "1.12.1", changelog: "Better shadows."}]}; go("home"); renderHome(); openModUpdates(); setTimeout(() => { S.mod_updates = was; }, 200); };
+    $("#pvUpd").onclick = () => { const was = S.mod_updates; S.mod_updates = {at: new Date().toISOString(), items: [{instance: "x", instance_name: "Preview installed pack", version: "26.4", name: "Sodium", icon: "", from: "0.9.2", to: "0.9.3", changelog: "Fixes a crash in the Nether.\nAbout 15% more FPS in caves."}, {instance: "x", instance_name: "Preview installed pack", version: "26.4", name: "Iris Shaders", icon: "", from: "1.11.7", to: "1.12.1", changelog: "Better shadows."}]}; go("home"); renderHome(); openModUpdates(); setTimeout(() => { S.mod_updates = was; }, 200); };
     $("#pvNotice").onclick = () => { renderNotice({text: ($("#anText") && $("#anText").value.trim()) || "This is how an announcement looks.", link: ($("#anLink") && $("#anLink").value.trim()) || "", label: ($("#anLabel") && $("#anLabel").value.trim()) || ""}, true); go("home"); window.scrollTo(0, 0); };
   }
   if ($("#anPreview")) {

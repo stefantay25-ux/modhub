@@ -59,3 +59,49 @@ input[type=number]{height:42px;padding:0 10px;border-radius:12px;border:1px soli
 .a11y .opt .opt-l{width:auto;flex:1}
 :root[data-motion="less"] .fx{display:none}
 @media (max-width:820px){.page-h{align-items:flex-start}}
+/* ---------- clearer: one main thing per page, words you can read ---------- */
+:root{--faint:#9a96a1}
+:root[data-mode="light"]{--faint:#66636e}
+/* the blocky letters stay on the big titles; everything you read or press is normal text */
+:root[data-font="pixel"] :is(.nav,.btn,.page-h .lede,.res .t,.dcard b,.inst b,.kbd,.seg button,.pill,.toast,.ico,.letter,.slot .letter,.inst-ico,.tag,.linkbtn){font-family:inherit;font-weight:600;letter-spacing:0;text-shadow:none}
+:root[data-font="pixel"] .page-h{text-shadow:none;font-family:var(--body,inherit)}
+:root[data-font="pixel"] .page-h :is(.lede,.btn){font-family:"Segoe UI Variable Text","Segoe UI",system-ui,sans-serif;font-family:var(--body,inherit)}
+:root[data-font="pixel"] .btn.go{text-shadow:none}
+.page-h .lede{color:var(--muted);max-width:62ch}
+.nav-gap{display:block;height:1px;margin:10px 12px;background:rgb(var(--hi) / .09);flex:none}
+.sp-new{display:flex;align-items:center;gap:10px;width:100%;padding:9px 12px;border:0;border-radius:10px;background:none;color:var(--muted);font-family:inherit;font-weight:600;font-size:13.5px;cursor:pointer;text-align:left;flex:none}
+.sp-new:hover{color:var(--text);background:rgb(var(--hi) / .05)}
+#spNew{display:none}
+.hero{display:flex;align-items:center;gap:24px}
+.hero > img{width:112px;height:112px;border-radius:18px;image-rendering:pixelated;flex:none}
+.hero small{color:var(--muted);font-size:14px;font-weight:600}
+.hero h2{margin:2px 0 6px;font:800 26px/1.2 var(--display)}
+.hero p{margin:0;color:var(--muted);max-width:60ch}
+.hero .actions{margin-top:16px;display:flex;flex-wrap:wrap;gap:10px}
+#homeUpd,.home-grid > .wide,#homeWatch,#homeWeek{grid-column:1/-1}
+.waits{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,340px),1fr));gap:0 28px;margin-top:8px}
+#watchAll{margin-top:12px}
+.packbar{display:flex;align-items:center;gap:14px;margin:0 0 18px;padding:14px 16px;border-radius:16px;background:color-mix(in srgb,var(--text) 5%,transparent)}
+.packbar img{width:48px;height:48px;border-radius:11px;image-rendering:pixelated;flex:none}
+.packbar b{display:block;font-size:17px}.packbar small{color:var(--muted);font-size:13px}
+@media (min-width:821px){#loBar{display:none}}
+.field-label.qn{display:flex;align-items:center;gap:10px;font-size:15.5px;margin-bottom:12px}
+.qn i{display:grid;place-items:center;width:24px;height:24px;border-radius:50%;font-family:inherit;font-weight:700;font-size:13px;line-height:1;font-style:normal;background:rgb(var(--acc));color:#fff;flex:none}
+.block.go-block{background:none;border:0;box-shadow:none;padding-left:0;padding-right:0;backdrop-filter:none}
+#outcome .chip{display:inline-flex;align-items:center;cursor:default}
+.badge.mine{background:color-mix(in srgb,var(--text) 18%,var(--deep));color:var(--text)}
+.tag.good{color:var(--ready);background:color-mix(in srgb,var(--ready) 14%,transparent)}
+.menu{position:relative}
+.menu > summary{list-style:none;cursor:pointer}.menu > summary::-webkit-details-marker{display:none}
+.menu > summary::after{content:"";width:7px;height:7px;margin:-3px 0 0 9px;border:solid currentColor;border-width:0 2px 2px 0;transform:rotate(45deg);display:inline-block}
+.menu-b{position:absolute;z-index:30;top:calc(100% + 6px);left:0;width:270px;padding:6px;border-radius:14px;background:var(--stone-2);border:1px solid var(--edge);box-shadow:0 18px 40px -12px rgb(0 0 0 / .7)}
+.menu-b button{display:block;width:100%;padding:9px 12px;border:0;border-radius:9px;background:none;color:inherit;font:inherit;text-align:left;cursor:pointer}
+.menu-b button:hover,.menu-b button:focus-visible{background:rgb(var(--hi) / .07)}
+.menu-b b{display:block;font-size:14px}.menu-b small{color:var(--muted);font-size:12.5px}
+.inst{overflow:visible}.inst:has(.menu[open]){position:relative;z-index:20}
+.theme-grid.few > :nth-child(n+11):not(.on):not([aria-checked="true"]){display:none}
+@media (max-width:820px){.nav-gap{display:none}.hero{align-items:flex-start}.hero > img{width:72px;height:72px}}
+.packbar .grow{flex:1;min-width:0}
+.waits .hrow,.waits .hrow:first-child{border-top:1px solid var(--line)}
+.side-packs{gap:2px}
+:root[data-font="pixel"] .page-h .lede{font-weight:400}

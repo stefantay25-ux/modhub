@@ -4,14 +4,9 @@
 const LANG_CODES = ["en", "es", "de", "fr", "pt", "zh", "ms"];
 const LANG_ROWS = `
 Home|Inicio|Start|Accueil|Início|首页|Laman utama
-Library|Biblioteca|Bibliothek|Bibliothèque|Biblioteca|库|Pustaka
-Discover|Descubrir|Entdecken|Découvrir|Descobrir|发现|Terokai
 Install|Instalar|Installieren|Installer|Instalar|安装|Pasang
-Instances|Instancias|Instanzen|Instances|Instâncias|实例|Contoh
-Ports|Adaptaciones|Portierungen|Portages|Portes|移植|Port
 Settings|Ajustes|Einstellungen|Paramètres|Configurações|设置|Tetapan
 Search|Buscar|Suchen|Rechercher|Pesquisar|搜索|Cari
-Your packs|Tus packs|Deine Packs|Tes packs|Seus packs|你的整合包|Pek anda
 How to use|Cómo usarlo|So geht's|Mode d'emploi|Como usar|使用说明|Cara guna
 What's new|Novedades|Neuigkeiten|Nouveautés|Novidades|更新内容|Apa yang baharu
 Give feedback|Enviar opinión|Feedback geben|Donner son avis|Enviar opinião|提供反馈|Beri maklum balas
@@ -19,43 +14,27 @@ Good morning|Buenos días|Guten Morgen|Bonjour|Bom dia|早上好|Selamat pagi
 Good afternoon|Buenas tardes|Guten Tag|Bon après-midi|Boa tarde|下午好|Selamat petang
 Good evening|Buenas noches|Guten Abend|Bonsoir|Boa noite|晚上好|Selamat malam
 Up late?|¿Aún despierto?|Noch wach?|Encore debout ?|Acordado até tarde?|还没睡？|Belum tidur?
-Here's what's going on with your mods.|Esto es lo que pasa con tus mods.|Das ist bei deinen Mods los.|Voici où en sont tes mods.|Veja o que há com seus mods.|看看你的模组有什么动态。|Inilah perkembangan mod anda.
 Share a modpack|Compartir un modpack|Modpack teilen|Partager un modpack|Compartilhar um modpack|分享整合包|Kongsi pek mod
 Mod updates|Actualizaciones de mods|Mod-Updates|Mises à jour des mods|Atualizações de mods|模组更新|Kemas kini mod
-Everything's up to date.|Todo está al día.|Alles ist aktuell.|Tout est à jour.|Tudo está atualizado.|全部都是最新的。|Semuanya terkini.
 Check now|Comprobar ahora|Jetzt prüfen|Vérifier|Verificar agora|立即检查|Semak sekarang
 Check again|Comprobar otra vez|Erneut prüfen|Vérifier à nouveau|Verificar de novo|再次检查|Semak semula
 Update all|Actualizar todo|Alle aktualisieren|Tout mettre à jour|Atualizar tudo|全部更新|Kemas kini semua
-See what's new|Ver novedades|Neuigkeiten ansehen|Voir les nouveautés|Ver novidades|查看更新内容|Lihat apa yang baharu
-Your instances|Tus instancias|Deine Instanzen|Tes instances|Suas instâncias|你的实例|Contoh anda
 See all|Ver todas|Alle ansehen|Tout voir|Ver todas|查看全部|Lihat semua
-Nothing installed yet.|Aún no hay nada instalado.|Noch nichts installiert.|Rien d'installé pour l'instant.|Nada instalado ainda.|还没有安装任何内容。|Belum ada yang dipasang.
 Nothing installed yet|Aún no hay nada instalado|Noch nichts installiert|Rien d'installé pour l'instant|Nada instalado ainda|还没有安装任何内容|Belum ada yang dipasang
 Install my mods|Instalar mis mods|Meine Mods installieren|Installer mes mods|Instalar meus mods|安装我的模组|Pasang mod saya
-Recent fixes|Arreglos recientes|Letzte Reparaturen|Corrections récentes|Correções recentes|最近的修复|Pembaikan terkini
-Problems ModHub sorted out for you|Problemas que ModHub resolvió por ti|Probleme, die ModHub für dich gelöst hat|Problèmes réglés par ModHub|Problemas que o ModHub resolveu para você|ModHub 已为你解决的问题|Masalah yang ModHub selesaikan untuk anda
 New this week|Nuevo esta semana|Neu diese Woche|Nouveau cette semaine|Novo esta semana|本周新增|Baharu minggu ini
 Just updated|Recién actualizados|Gerade aktualisiert|Mis à jour récemment|Atualizados agora|刚刚更新|Baru dikemas kini
-What's new this week|Novedades de esta semana|Das ist neu diese Woche|Les nouveautés de la semaine|Novidades desta semana|本周动态|Apa yang baharu minggu ini
 Welcome back|Hola de nuevo|Willkommen zurück|Content de te revoir|Bem-vindo de volta|欢迎回来|Selamat kembali
-The mods, packs and shaders you always play with.|Los mods, packs y shaders con los que siempre juegas.|Die Mods, Packs und Shader, mit denen du immer spielst.|Les mods, packs et shaders avec lesquels tu joues.|Os mods, pacotes e shaders que você sempre usa.|你常用的模组、资源包和光影。|Mod, pek dan shader yang selalu anda guna.
 Share|Compartir|Teilen|Partager|Compartilhar|分享|Kongsi
-Import from a launcher|Importar de un launcher|Aus einem Launcher importieren|Importer d'un launcher|Importar de um launcher|从启动器导入|Import dari pelancar
-+ New loadout|+ Nuevo conjunto|+ Neues Loadout|+ Nouvel ensemble|+ Novo conjunto|+ 新建配置|+ Set baharu
-New loadout|Nuevo conjunto|Neues Loadout|Nouvel ensemble|Novo conjunto|新建配置|Set baharu
 Mods|Mods|Mods|Mods|Mods|模组|Mod
 Resource packs|Paquetes de recursos|Ressourcenpakete|Packs de ressources|Pacotes de recursos|资源包|Pek sumber
 Shaders|Shaders|Shader|Shaders|Shaders|光影|Shader
 Performance boost|Más rendimiento|Mehr Leistung|Plus de performances|Mais desempenho|性能提升|Tingkatkan prestasi
 Any loader|Cualquier loader|Jeder Loader|Tous les loaders|Qualquer loader|任意加载器|Mana-mana loader
 Add|Añadir|Hinzufügen|Ajouter|Adicionar|添加|Tambah
-In library|En la biblioteca|In der Bibliothek|Dans la bibliothèque|Na biblioteca|已在库中|Dalam pustaka
 Remove|Quitar|Entfernen|Retirer|Remover|移除|Buang
-What's popular for your version, plus picks that suit your mods.|Lo más popular para tu versión, y sugerencias para tus mods.|Beliebtes für deine Version und Tipps, die zu deinen Mods passen.|Ce qui marche pour ta version, et des idées pour tes mods.|O que é popular na sua versão, e sugestões para seus mods.|适合你版本的热门内容，以及为你推荐的模组。|Yang popular untuk versi anda, serta cadangan yang sesuai.
-Pick a version and a launcher. ModHub does the rest.|Elige una versión y un launcher. ModHub hace el resto.|Wähle Version und Launcher. ModHub macht den Rest.|Choisis une version et un launcher. ModHub fait le reste.|Escolha uma versão e um launcher. O ModHub faz o resto.|选择版本和启动器，其余交给 ModHub。|Pilih versi dan pelancar. ModHub uruskan selebihnya.
 Minecraft version|Versión de Minecraft|Minecraft-Version|Version de Minecraft|Versão do Minecraft|Minecraft 版本|Versi Minecraft
 Loadout|Conjunto|Loadout|Ensemble|Conjunto|配置|Set
-Where should your mods go?|¿Dónde van tus mods?|Wohin sollen deine Mods?|Où installer tes mods ?|Para onde vão seus mods?|模组安装到哪里？|Di mana mod anda patut dipasang?
 On this computer|En este ordenador|Auf diesem Computer|Sur cet ordinateur|Neste computador|已在此电脑上|Pada komputer ini
 Show other launchers|Ver otros launchers|Andere Launcher anzeigen|Voir d'autres launchers|Mostrar outros launchers|显示其他启动器|Tunjuk pelancar lain
 Mods folder|Carpeta de mods|Mods-Ordner|Dossier des mods|Pasta de mods|模组文件夹|Folder mod
@@ -70,20 +49,15 @@ Check what's available without installing|Ver qué está disponible sin instalar
 Show details|Ver detalles|Details anzeigen|Voir les détails|Mostrar detalhes|显示详情|Tunjuk butiran
 Show in folder|Mostrar en la carpeta|Im Ordner zeigen|Afficher dans le dossier|Mostrar na pasta|在文件夹中显示|Tunjuk dalam folder
 Show folder|Abrir carpeta|Ordner zeigen|Ouvrir le dossier|Mostrar pasta|打开文件夹|Tunjuk folder
-Installed|Instalado|Installiert|Installé|Instalado|已安装|Dipasang
 Ready|Listo|Bereit|Prêt|Pronto|就绪|Sedia
 Not out yet|Aún no ha salido|Noch nicht erschienen|Pas encore sorti|Ainda não saiu|尚未发布|Belum keluar
 Needs you|Te necesita|Braucht dich|À toi de jouer|Precisa de você|需要你处理|Perlukan anda
 Skipped|Omitido|Übersprungen|Ignoré|Ignorado|已跳过|Dilangkau
-Everything ModHub has installed, ready to update.|Todo lo que ModHub ha instalado, listo para actualizar.|Alles, was ModHub installiert hat, bereit zum Aktualisieren.|Tout ce que ModHub a installé, prêt à être mis à jour.|Tudo que o ModHub instalou, pronto para atualizar.|ModHub 安装的全部内容，随时可更新。|Semua yang ModHub pasang, sedia dikemas kini.
 Sync settings|Sincronizar ajustes|Einstellungen abgleichen|Synchroniser les réglages|Sincronizar configurações|同步设置|Segerak tetapan
 Update|Actualizar|Aktualisieren|Mettre à jour|Atualizar|更新|Kemas kini
-Check for problems|Buscar problemas|Auf Probleme prüfen|Chercher les problèmes|Verificar problemas|检查问题|Semak masalah
 What changed|Qué ha cambiado|Was sich geändert hat|Ce qui a changé|O que mudou|更改内容|Apa yang berubah
 Tools|Herramientas|Werkzeuge|Outils|Ferramentas|工具|Alat
-Remove from list|Quitar de la lista|Aus der Liste entfernen|Retirer de la liste|Remover da lista|从列表移除|Buang dari senarai
 Build a fresh pack|Crear un pack nuevo|Neues Pack erstellen|Créer un nouveau pack|Criar um novo pacote|重新构建整合包|Bina pek baharu
-Why is this here?|¿Por qué está aquí?|Warum ist das hier?|Pourquoi c'est là ?|Por que isto está aqui?|为什么有这个？|Kenapa ini ada?
 Time machine|Máquina del tiempo|Zeitmaschine|Machine à remonter le temps|Máquina do tempo|时光机|Mesin masa
 Mod settings|Ajustes de los mods|Mod-Einstellungen|Réglages des mods|Configurações dos mods|模组设置|Tetapan mod
 Close|Cerrar|Schließen|Fermer|Fechar|关闭|Tutup
@@ -92,10 +66,8 @@ Save|Guardar|Speichern|Enregistrer|Salvar|保存|Simpan
 Not now|Ahora no|Nicht jetzt|Pas maintenant|Agora não|以后再说|Bukan sekarang
 Try again|Reintentar|Erneut versuchen|Réessayer|Tentar de novo|重试|Cuba lagi
 Continue|Continuar|Weiter|Continuer|Continuar|继续|Teruskan
-Stop|Detener|Stopp|Arrêter|Parar|停止|Henti
 Make ModHub look and work the way you like.|Haz que ModHub sea como tú quieras.|Mach ModHub so, wie du es magst.|Adapte ModHub à tes goûts.|Deixe o ModHub do seu jeito.|把 ModHub 调成你喜欢的样子。|Ubah ModHub mengikut citarasa anda.
 Appearance|Apariencia|Aussehen|Apparence|Aparência|外观|Penampilan
-Pick a theme. Open More options to fine-tune it.|Elige un tema. Abre Más opciones para ajustarlo.|Wähle ein Design. Unter Weitere Optionen geht es genauer.|Choisis un thème. Ouvre Plus d'options pour l'ajuster.|Escolha um tema. Abra Mais opções para ajustar.|选择主题，在“更多选项”中微调。|Pilih tema. Buka Lagi pilihan untuk melaras.
 Sound effects|Efectos de sonido|Soundeffekte|Effets sonores|Efeitos sonoros|音效|Kesan bunyi
 Colours|Colores|Farben|Couleurs|Cores|颜色|Warna
 Mode|Modo|Modus|Mode|Modo|模式|Mod paparan
@@ -120,12 +92,10 @@ Colour-blind friendly|Apto para daltónicos|Farbenblind-freundlich|Adapté aux d
 Less motion|Menos movimiento|Weniger Bewegung|Moins d'animations|Menos movimento|减少动态效果|Kurang gerakan
 Quieter sounds|Sonidos más suaves|Leisere Töne|Sons plus doux|Sons mais baixos|更轻的音效|Bunyi lebih perlahan
 Updates|Actualizaciones|Updates|Mises à jour|Atualizações|更新|Kemas kini
-Check for updates|Buscar actualizaciones|Nach Updates suchen|Rechercher des mises à jour|Procurar atualizações|检查更新|Semak kemas kini
 Update now|Actualizar ahora|Jetzt aktualisieren|Mettre à jour|Atualizar agora|立即更新|Kemas kini sekarang
 Storage|Almacenamiento|Speicher|Stockage|Armazenamento|存储|Storan
 See what takes up space, and clear out what you don't need.|Mira qué ocupa espacio y borra lo que no necesites.|Sieh, was Platz braucht, und räume auf.|Vois ce qui prend de la place et fais le tri.|Veja o que ocupa espaço e limpe o que não precisa.|查看占用空间的内容，清理不需要的部分。|Lihat apa yang guna ruang, dan buang yang tidak perlu.
 See what's using space|Ver qué ocupa espacio|Speicherplatz ansehen|Voir l'espace utilisé|Ver o que ocupa espaço|查看空间占用|Lihat penggunaan ruang
-Your library|Tu biblioteca|Deine Bibliothek|Ta bibliothèque|Sua biblioteca|你的库|Pustaka anda
 Save a backup|Guardar una copia|Backup speichern|Enregistrer une sauvegarde|Salvar um backup|保存备份|Simpan sandaran
 Restore from a backup|Restaurar una copia|Backup wiederherstellen|Restaurer une sauvegarde|Restaurar um backup|从备份恢复|Pulih dari sandaran
 Launcher folders|Carpetas de launchers|Launcher-Ordner|Dossiers des launchers|Pastas dos launchers|启动器文件夹|Folder pelancar
@@ -154,34 +124,79 @@ Updating|Actualizando|Wird aktualisiert|Mise à jour|Atualizando|正在更新|Me
 Adds {0}. Keeps the {1} you added.|Añade {0}. Conserva {1} que añadiste.|Neu: {0}. Behält {1}, die du hinzugefügt hast.|Ajoute {0}. Garde {1} que tu as ajoutés.|Adiciona {0}. Mantém {1} que você adicionou.|新增 {0}。保留你添加的 {1}。|Menambah {0}. Mengekalkan {1} yang anda tambah.
 Adds {0}.|Añade {0}.|Neu: {0}.|Ajoute {0}.|Adiciona {0}.|新增 {0}。|Menambah {0}.
 The same mods, with small changes.|Los mismos mods, con pequeños cambios.|Dieselben Mods mit kleinen Änderungen.|Les mêmes mods, avec de petits changements.|Os mesmos mods, com pequenas mudanças.|模组相同，仅有小改动。|Mod yang sama dengan perubahan kecil.
-Install your mods once and ModHub keeps an eye on updates for them here.|Instala tus mods una vez y ModHub vigilará aquí sus actualizaciones.|Installiere deine Mods einmal, dann behält ModHub hier ihre Updates im Blick.|Installe tes mods une fois et ModHub surveillera leurs mises à jour ici.|Instale seus mods uma vez e o ModHub acompanha as atualizações aqui.|安装一次模组后，ModHub 会在这里留意它们的更新。|Pasang mod anda sekali dan ModHub akan memantau kemas kininya di sini.
 Nothing's needed fixing lately. ModHub checks your mods whenever they change.|Últimamente no hubo nada que arreglar. ModHub revisa tus mods cada vez que cambian.|Zuletzt gab es nichts zu reparieren. ModHub prüft deine Mods bei jeder Änderung.|Rien à réparer récemment. ModHub vérifie tes mods à chaque changement.|Nada precisou de conserto ultimamente. O ModHub verifica seus mods sempre que eles mudam.|最近没有需要修复的问题。模组有变动时 ModHub 都会检查。|Tiada apa perlu dibaiki baru-baru ini. ModHub menyemak mod anda setiap kali ia berubah.
 Waiting for a mod?|¿Esperas un mod?|Wartest du auf einen Mod?|Tu attends un mod ?|Esperando um mod?|在等某个模组？|Menunggu sesuatu mod?
 If one isn't out for your version yet, open its page and choose|Si aún no está para tu versión, abre su página y elige|Wenn es ihn für deine Version noch nicht gibt, öffne seine Seite und wähle|S'il n'est pas encore sorti pour ta version, ouvre sa page et choisis|Se ainda não saiu para a sua versão, abra a página dele e escolha|如果它还没有支持你的版本，打开它的页面并选择|Jika ia belum keluar untuk versi anda, buka halamannya dan pilih
 Tell me when it's out|Avísame cuando salga|Sag mir Bescheid, wenn er da ist|Préviens-moi à sa sortie|Avise-me quando sair|发布时通知我|Beritahu saya apabila ia keluar
 For Minecraft {0} with {1}|Para Minecraft {0} con {1}|Für Minecraft {0} mit {1}|Pour Minecraft {0} avec {1}|Para Minecraft {0} com {1}|适用于 Minecraft {0}（{1}）|Untuk Minecraft {0} dengan {1}
-Worth a look|Merece la pena|Einen Blick wert|À découvrir|Vale a pena ver|值得一看|Patut dilihat
 Popular with ModHub players|Populares entre jugadores de ModHub|Beliebt bei ModHub-Spielern|Populaires chez les joueurs ModHub|Populares entre jogadores do ModHub|ModHub 玩家喜爱|Popular dalam kalangan pemain ModHub
 For Minecraft|Para Minecraft|Für Minecraft|Pour Minecraft|Para Minecraft|适用于 Minecraft|Untuk Minecraft
 {0} downloads|{0} descargas|{0} Downloads|{0} téléchargements|{0} downloads|{0} 次下载|{0} muat turun
 Your mods ({0})|Tus mods ({0})|Deine Mods ({0})|Tes mods ({0})|Seus mods ({0})|你的模组（{0}）|Mod anda ({0})
-Found it on CurseForge?|¿Lo encontraste en CurseForge?|Auf CurseForge gefunden?|Trouvé sur CurseForge ?|Encontrou no CurseForge?|在 CurseForge 上找到的？|Jumpa di CurseForge?
-Add from CurseForge|Añadir desde CurseForge|Von CurseForge hinzufügen|Ajouter depuis CurseForge|Adicionar do CurseForge|从 CurseForge 添加|Tambah dari CurseForge
-Adds a new profile with its own mods folder. Fabric and Quilt are fully automatic. Forge/NeoForge need the loader installed once.|Añade un perfil nuevo con su propia carpeta de mods. Fabric y Quilt son automáticos. Forge/NeoForge necesitan el loader instalado una vez.|Legt ein neues Profil mit eigenem Mods-Ordner an. Fabric und Quilt laufen automatisch. Bei Forge/NeoForge muss der Loader einmal installiert sein.|Ajoute un profil avec son propre dossier de mods. Fabric et Quilt sont automatiques. Forge/NeoForge demandent d'installer le loader une fois.|Cria um perfil novo com sua própria pasta de mods. Fabric e Quilt são automáticos. Forge/NeoForge precisam do loader instalado uma vez.|新建一个带独立模组文件夹的配置。Fabric 和 Quilt 全自动；Forge/NeoForge 需先安装一次加载器。|Menambah profil baharu dengan folder mod sendiri. Fabric dan Quilt automatik sepenuhnya. Forge/NeoForge perlukan loader dipasang sekali.
-Copies mods into any mods folder. Works with every launcher.|Copia los mods en cualquier carpeta. Sirve con todos los launchers.|Kopiert Mods in jeden Mods-Ordner. Geht mit jedem Launcher.|Copie les mods dans n'importe quel dossier. Marche avec tous les launchers.|Copia os mods para qualquer pasta. Funciona com todos os launchers.|把模组复制到任意文件夹，适用于所有启动器。|Menyalin mod ke mana-mana folder. Berfungsi dengan semua pelancar.
-Any launcher or folder|Cualquier launcher o carpeta|Beliebiger Launcher oder Ordner|N'importe quel launcher ou dossier|Qualquer launcher ou pasta|任意启动器或文件夹|Mana-mana pelancar atau folder
-Make more loadouts in Library, like PvP or Building.|Crea más conjuntos en Biblioteca, como PvP o Construcción.|Lege in der Bibliothek weitere Loadouts an, etwa PvP oder Bauen.|Crée d'autres loadouts dans Bibliothèque, comme PvP ou Construction.|Crie mais conjuntos na Biblioteca, como PvP ou Construção.|可在“库”中新建更多配置，例如 PvP 或建筑。|Buat lagi loadout di Pustaka, seperti PvP atau Pembinaan.
-No ports yet|Aún no hay adaptaciones|Noch keine Portierungen|Pas encore de portage|Nenhum porte ainda|还没有移植|Belum ada port
 ModHub checks for updates every few hours.|ModHub busca actualizaciones cada pocas horas.|ModHub sucht alle paar Stunden nach Updates.|ModHub cherche des mises à jour toutes les quelques heures.|O ModHub procura atualizações a cada poucas horas.|ModHub 每隔几小时检查一次更新。|ModHub menyemak kemas kini setiap beberapa jam.
 ModHub finds these on its own. Change them only if you moved a launcher.|ModHub las encuentra solo. Cámbialas solo si moviste un launcher.|ModHub findet sie selbst. Ändere sie nur, wenn du einen Launcher verschoben hast.|ModHub les trouve tout seul. Change-les seulement si tu as déplacé un launcher.|O ModHub encontra sozinho. Mude só se você moveu um launcher.|ModHub 会自动找到这些文件夹。只有移动过启动器才需要更改。|ModHub mencarinya sendiri. Ubah hanya jika anda memindahkan pelancar.
 ModHub keeps running in the background until you stop it.|ModHub sigue en segundo plano hasta que lo cierres.|ModHub läuft im Hintergrund weiter, bis du es beendest.|ModHub continue en arrière-plan jusqu'à ce que tu le quittes.|O ModHub continua em segundo plano até você encerrar.|ModHub 会在后台运行，直到你停止它。|ModHub terus berjalan di latar belakang sehingga anda menghentikannya.
-Uninstall ModHub and everything it added. Your Minecraft instances and mods stay.|Desinstala ModHub y todo lo que añadió. Tus instancias y mods se quedan.|Entfernt ModHub und alles, was es angelegt hat. Deine Instanzen und Mods bleiben.|Désinstalle ModHub et tout ce qu'il a ajouté. Tes instances et mods restent.|Desinstala o ModHub e tudo que ele criou. Suas instâncias e mods ficam.|卸载 ModHub 及其添加的内容。你的 Minecraft 实例和模组会保留。|Nyahpasang ModHub dan semua yang ditambahnya. Instance dan mod Minecraft anda kekal.
 Back to top|Volver arriba|Nach oben|Haut de page|Voltar ao topo|回到顶部|Kembali ke atas
 This translation is a first draft, and longer texts are still in English. Spotted a mistake? Give feedback from the sidebar.|Esta traducción es un primer borrador y los textos largos siguen en inglés. ¿Viste un error? Envía tu opinión desde el menú.|Diese Übersetzung ist ein erster Entwurf, längere Texte sind noch auf Englisch. Fehler gefunden? Gib Feedback über die Seitenleiste.|Cette traduction est une première version, et les textes longs sont encore en anglais. Une erreur ? Donne ton avis depuis le menu.|Esta tradução é um primeiro rascunho, e textos longos ainda estão em inglês. Viu um erro? Envie sua opinião pelo menu.|这是翻译初稿，较长的文字仍为英文。发现错误？请从侧边栏提供反馈。|Terjemahan ini draf pertama, dan teks panjang masih dalam bahasa Inggeris. Jumpa kesilapan? Beri maklum balas dari bar sisi.
 These aren't out for your version yet. Choose what to do with each one. Nothing is installed until you say so.|Estos aún no están para tu versión. Elige qué hacer con cada uno. No se instala nada hasta que lo digas.|Diese gibt es für deine Version noch nicht. Wähle, was mit jedem passieren soll. Installiert wird erst, wenn du es sagst.|Ceux-ci ne sont pas encore sortis pour ta version. Choisis quoi faire pour chacun. Rien n'est installé sans ton accord.|Estes ainda não saíram para a sua versão. Escolha o que fazer com cada um. Nada é instalado até você mandar.|这些模组还不支持你的版本。请为每个模组选择处理方式。在你确认之前不会安装任何内容。|Ini belum keluar untuk versi anda. Pilih tindakan bagi setiap satu. Tiada apa dipasang sehingga anda setuju.
 Not out for {0} yet|Aún no está para {0}|Noch nicht für {0} erschienen|Pas encore sorti pour {0}|Ainda não saiu para {0}|尚未支持 {0}|Belum keluar untuk {0}
 Changes save right away. Reset brings back how it was before ModHub.|Los cambios se guardan al momento. Restablecer lo deja como antes de ModHub.|Änderungen werden sofort gespeichert. Zurücksetzen stellt den Stand vor ModHub wieder her.|Les changements sont enregistrés aussitôt. Réinitialiser remet tout comme avant ModHub.|As mudanças são salvas na hora. Redefinir volta ao que era antes do ModHub.|更改会立即保存。重置会恢复到 ModHub 修改之前的样子。|Perubahan disimpan serta-merta. Tetapkan semula mengembalikan keadaan sebelum ModHub.
-Search {0} settings|Buscar en {0} ajustes|{0} Einstellungen durchsuchen|Rechercher dans {0} paramètres|Pesquisar {0} configurações|搜索 {0} 项设置|Cari {0} tetapan`;
+Search {0} settings|Buscar en {0} ajustes|{0} Einstellungen durchsuchen|Rechercher dans {0} paramètres|Pesquisar {0} configurações|搜索 {0} 项设置|Cari {0} tetapan
+Find mods|Buscar mods|Mods finden|Trouver des mods|Buscar mods|查找模组|Cari mod
+My mods|Mis mods|Meine Mods|Mes mods|Meus mods|我的模组|Mod saya
+Installed|Instalado|Installiert|Installé|Instalado|已安装|Dipasang
+Port a mod|Adaptar un mod|Mod portieren|Porter un mod|Portar um mod|移植模组|Port mod
+Your modpacks|Tus modpacks|Deine Modpacks|Tes modpacks|Seus modpacks|你的整合包|Pek mod anda
+New modpack|Nuevo modpack|Neues Modpack|Nouveau modpack|Novo modpack|新建整合包|Pek mod baharu
++ New modpack|+ Nuevo modpack|+ Neues Modpack|+ Nouveau modpack|+ Novo modpack|+ 新建整合包|+ Pek mod baharu
+Here's where your modpack is at, and what to do next.|Así va tu modpack y esto es lo siguiente que puedes hacer.|So steht es um dein Modpack, und das kommt als Nächstes.|Voici où en est ton modpack, et la suite.|Veja como está seu modpack e o que fazer agora.|你的整合包现状，以及下一步做什么。|Inilah keadaan pek mod anda dan langkah seterusnya.
+Ready to play|Listo para jugar|Bereit zum Spielen|Prêt à jouer|Pronto para jogar|可以开始玩了|Sedia untuk dimainkan
+Ready to install|Listo para instalar|Bereit zum Installieren|Prêt à installer|Pronto para instalar|可以安装了|Sedia untuk dipasang
+Add your first mods|Añade tus primeros mods|Füge deine ersten Mods hinzu|Ajoute tes premiers mods|Adicione seus primeiros mods|添加你的第一批模组|Tambah mod pertama anda
+Look through popular mods, or bring in the ones you already play with.|Mira los mods populares o trae los que ya usas.|Stöbere in beliebten Mods oder übernimm die, mit denen du schon spielst.|Parcours les mods populaires, ou importe ceux que tu utilises déjà.|Veja os mods populares ou traga os que você já usa.|浏览热门模组，或导入你正在使用的模组。|Lihat mod popular atau bawa masuk yang sudah anda guna.
+Your mods are up to date.|Tus mods están al día.|Deine Mods sind aktuell.|Tes mods sont à jour.|Seus mods estão atualizados.|你的模组都是最新的。|Mod anda terkini.
+Check for updates|Buscar actualizaciones|Nach Updates suchen|Chercher des mises à jour|Procurar atualizações|检查更新|Semak kemas kini
+Change my mods|Cambiar mis mods|Meine Mods ändern|Changer mes mods|Mudar meus mods|更改我的模组|Tukar mod saya
+See my mods|Ver mis mods|Meine Mods ansehen|Voir mes mods|Ver meus mods|查看我的模组|Lihat mod saya
+Put my changes in|Aplicar mis cambios|Meine Änderungen übernehmen|Appliquer mes changements|Aplicar minhas mudanças|应用我的更改|Masukkan perubahan saya
+{0} updates ready|{0} actualizaciones listas|{0} Updates bereit|{0} mises à jour prêtes|{0} atualizações prontas|{0} 个更新可用|{0} kemas kini sedia
+{0} changes to put in|{0} cambios por aplicar|{0} Änderungen zu übernehmen|{0} changements à appliquer|{0} mudanças para aplicar|{0} 项更改待应用|{0} perubahan untuk dimasukkan
+See what's new|Ver novedades|Neuerungen ansehen|Voir les nouveautés|Ver novidades|查看更新内容|Lihat apa yang baharu
+Also installed|También instalado|Auch installiert|Aussi installé|Também instalado|其他已安装|Turut dipasang
+Fixed for you|Arreglado para ti|Für dich repariert|Réparé pour toi|Consertado para você|已为你修复|Dibaiki untuk anda
+Problems ModHub found and sorted out|Problemas que ModHub encontró y resolvió|Probleme, die ModHub gefunden und gelöst hat|Problèmes trouvés et réglés par ModHub|Problemas que o ModHub achou e resolveu|ModHub 发现并解决的问题|Masalah yang ModHub temui dan selesaikan
+Waiting for {0} mods|Esperando {0} mods|Warten auf {0} Mods|En attente de {0} mods|Esperando {0} mods|正在等待 {0} 个模组|Menunggu {0} mod
+Show all {0}|Ver los {0}|Alle {0} zeigen|Tout voir ({0})|Ver todos ({0})|显示全部 {0} 个|Tunjuk semua {0}
+Show fewer|Ver menos|Weniger zeigen|Voir moins|Ver menos|收起|Tunjuk kurang
+Stop|Dejar|Stopp|Arrêter|Parar|停止|Berhenti
+New and updated mods|Mods nuevos y actualizados|Neue und aktualisierte Mods|Mods nouveaux et mis à jour|Mods novos e atualizados|新发布和更新的模组|Mod baharu dan dikemas kini
+Find more mods|Buscar más mods|Mehr Mods finden|Trouver plus de mods|Buscar mais mods|查找更多模组|Cari lagi mod
+Popular mods, and ones that go well with yours. Press Add to put one in your modpack.|Mods populares y otros que combinan con los tuyos. Pulsa Añadir para ponerlos en tu modpack.|Beliebte Mods und solche, die zu deinen passen. Mit Hinzufügen kommen sie in dein Modpack.|Des mods populaires, et d'autres qui vont bien avec les tiens. Appuie sur Ajouter pour les mettre dans ton modpack.|Mods populares e outros que combinam com os seus. Aperte Adicionar para colocar no seu modpack.|热门模组，以及与你的模组搭配的模组。点击“添加”即可放入整合包。|Mod popular dan yang sesuai dengan mod anda. Tekan Tambah untuk memasukkannya ke pek mod.
+The mods in your modpack. Add some here, then press Install to play with them.|Los mods de tu modpack. Añade algunos aquí y pulsa Instalar para jugar con ellos.|Die Mods in deinem Modpack. Füge hier welche hinzu und klicke auf Installieren, um damit zu spielen.|Les mods de ton modpack. Ajoutes-en ici, puis appuie sur Installer pour jouer avec.|Os mods do seu modpack. Adicione alguns aqui e aperte Instalar para jogar com eles.|整合包中的模组。在这里添加，然后点击“安装”即可游玩。|Mod dalam pek mod anda. Tambah di sini, kemudian tekan Pasang untuk bermain.
+Import mods I already have|Importar mis mods|Vorhandene Mods übernehmen|Importer mes mods|Importar meus mods|导入我已有的模组|Import mod sedia ada
+Rename or change picture|Cambiar nombre o imagen|Name oder Bild ändern|Changer le nom ou l'image|Mudar nome ou imagem|更改名称或图片|Tukar nama atau gambar
+Boost my FPS|Mejorar mis FPS|Mehr FPS|Booster mes FPS|Aumentar meu FPS|提升 FPS|Tingkatkan FPS
+Added|Añadido|Hinzugefügt|Ajouté|Adicionado|已添加|Ditambah
+Put your modpack into Minecraft. Answer three questions and ModHub does the rest.|Pon tu modpack en Minecraft. Responde tres preguntas y ModHub hace el resto.|Bring dein Modpack in Minecraft. Beantworte drei Fragen, den Rest macht ModHub.|Mets ton modpack dans Minecraft. Réponds à trois questions et ModHub fait le reste.|Coloque seu modpack no Minecraft. Responda três perguntas e o ModHub faz o resto.|把整合包装进 Minecraft。回答三个问题，其余交给 ModHub。|Masukkan pek mod ke Minecraft. Jawab tiga soalan dan ModHub uruskan selebihnya.
+Which modpack?|¿Qué modpack?|Welches Modpack?|Quel modpack ?|Qual modpack?|哪个整合包？|Pek mod yang mana?
+Which Minecraft version?|¿Qué versión de Minecraft?|Welche Minecraft-Version?|Quelle version de Minecraft ?|Qual versão do Minecraft?|哪个 Minecraft 版本？|Versi Minecraft yang mana?
+Which launcher do you play with?|¿Con qué launcher juegas?|Mit welchem Launcher spielst du?|Avec quel launcher joues-tu ?|Com qual launcher você joga?|你用哪个启动器？|Pelancar mana yang anda guna?
+Adds a separate profile, so your normal Minecraft stays as it is.|Añade un perfil aparte, así tu Minecraft normal no cambia.|Legt ein eigenes Profil an, dein normales Minecraft bleibt, wie es ist.|Ajoute un profil séparé, ton Minecraft normal ne change pas.|Cria um perfil separado, seu Minecraft normal continua igual.|新建独立配置，不影响你原来的 Minecraft。|Menambah profil berasingan, jadi Minecraft biasa anda kekal.
+Copies the mods into a folder you choose. Works with every launcher.|Copia los mods en la carpeta que elijas. Sirve con todos los launchers.|Kopiert die Mods in einen Ordner deiner Wahl. Geht mit jedem Launcher.|Copie les mods dans le dossier de ton choix. Marche avec tous les launchers.|Copia os mods para a pasta que você escolher. Funciona com todos os launchers.|把模组复制到你选择的文件夹，适用于所有启动器。|Menyalin mod ke folder pilihan anda. Berfungsi dengan semua pelancar.
+What you've installed. Open your launcher to play it, and update it from here.|Lo que has instalado. Abre tu launcher para jugar y actualízalo desde aquí.|Was du installiert hast. Zum Spielen öffnest du deinen Launcher, aktualisieren kannst du hier.|Ce que tu as installé. Ouvre ton launcher pour jouer, et mets à jour ici.|O que você instalou. Abra o launcher para jogar e atualize por aqui.|你已安装的内容。打开启动器即可游玩，在这里更新。|Apa yang anda pasang. Buka pelancar untuk bermain dan kemas kini dari sini.
+Fix problems|Arreglar problemas|Probleme beheben|Réparer les problèmes|Resolver problemas|修复问题|Baiki masalah
+More|Más|Mehr|Plus|Mais|更多|Lagi
+Up to date|Al día|Aktuell|À jour|Atualizado|已是最新|Terkini
+See the mods inside|Ver los mods|Enthaltene Mods ansehen|Voir les mods|Ver os mods|查看其中的模组|Lihat mod di dalam
+Undo changes|Deshacer cambios|Änderungen rückgängig machen|Annuler des changements|Desfazer mudanças|撤销更改|Buat asal perubahan
+Mods inside|Mods incluidos|Enthaltene Mods|Mods inclus|Mods incluídos|包含的模组|Mod di dalam
+Remove from this list|Quitar de esta lista|Aus dieser Liste entfernen|Retirer de cette liste|Tirar desta lista|从列表中移除|Buang daripada senarai ini
+Theme|Tema|Design|Thème|Tema|主题|Tema
+Pick how ModHub looks.|Elige el aspecto de ModHub.|Wähle, wie ModHub aussieht.|Choisis l'apparence de ModHub.|Escolha a aparência do ModHub.|选择 ModHub 的外观。|Pilih rupa ModHub.
+Show all themes|Ver todos los temas|Alle Designs zeigen|Voir tous les thèmes|Ver todos os temas|显示全部主题|Tunjuk semua tema
+Back up your modpacks|Copia de seguridad de tus modpacks|Modpacks sichern|Sauvegarder tes modpacks|Backup dos seus modpacks|备份你的整合包|Sandarkan pek mod anda
+Nothing ported yet|Aún no hay adaptaciones|Noch nichts portiert|Rien de porté pour l'instant|Nada portado ainda|还没有移植|Belum ada yang diport
+Copy settings|Copiar ajustes|Einstellungen kopieren|Copier les paramètres|Copiar configurações|复制设置|Salin tetapan`;
 const I18N = (() => {
   let exact = null, pats = [];
   const at = new Map(), SKIP = ".nm,.t,.wm-h b,pre,code,.md,.pick-name,[data-no-tr],script,style,textarea";

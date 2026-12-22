@@ -1390,7 +1390,7 @@ dependencies = [
 
 [[package]]
 name = "modhub"
-version = "5.0.0-beta.2"
+version = "5.0.0-beta.3"
 dependencies = [
  "arboard",
  "base64",

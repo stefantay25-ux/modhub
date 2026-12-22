@@ -502,7 +502,7 @@ pub fn live_check(only: &str) {
 fn apply_change(job: &Job, lid: &str, added: &[Value], removed: &[Value], done: impl FnOnce(&mut Map<String, Value>)) -> Res<Value> {
     let (name, n, recs) = {
         let mut c = cfg();
-        let lo = c.loadouts_mut().get_mut(lid).ok_or(UserError("That loadout isn't there any more.".into()))?;
+        let lo = c.loadouts_mut().get_mut(lid).ok_or(UserError("That modpack isn't there any more.".into()))?;
         let favs = lo["favorites"].as_array_mut().unwrap();
         favs.retain(|f| !(f["source"] == "modrinth" && removed.iter().any(|r| r["id"] == f["id"])));
         let new: Vec<Value> = added.iter().filter(|a| !favs.iter().any(|f| f["source"] == "modrinth" && f["id"] == a["id"])).cloned().collect();

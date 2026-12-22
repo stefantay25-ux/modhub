@@ -43,7 +43,7 @@ pub fn first_run_copy() {
         }
     }
     if let Err(e) = write_atomic(&new.join("config.json"), serde_json::to_string_pretty(&c).unwrap().as_bytes(), true) {
-        eprintln!("Couldn't copy your library: {e}");
+        eprintln!("Couldn't copy your mods: {e}");
     }
 }
 

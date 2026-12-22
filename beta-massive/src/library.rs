@@ -139,7 +139,7 @@ pub fn add(src: &Path, filename: &str, version: Option<String>, item: Option<&st
 
 pub fn change_file(id: &str, file: &str, version: Option<&str>) -> Res<()> {
     let mut c = cfg();
-    let Some(it) = c.favorites_mut().iter_mut().find(|f| f["source"] == "local" && f["id"] == id) else { return err("That item isn't in your library any more.") };
+    let Some(it) = c.favorites_mut().iter_mut().find(|f| f["source"] == "local" && f["id"] == id) else { return err("That isn't in your modpack any more.") };
     let mut files = list(&it["files"]).to_vec();
     match version {
         Some(v) => for f in files.iter_mut().filter(|f| f["file"] == file) {

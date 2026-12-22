@@ -21,7 +21,7 @@ pub fn rec(iid: &str) -> Res<Value> {
     let r = instance(iid).ok().filter(|r| !is_export(r) && !text(&r["path"]).is_empty());
     let Some(r) = r else { return err("ModHub can't look inside that instance.") };
     if !Path::new(&text(&r["path"])).is_dir() {
-        return err("That instance's folder isn't there any more.");
+        return err("Its folder isn't there any more.");
     }
     Ok(r)
 }

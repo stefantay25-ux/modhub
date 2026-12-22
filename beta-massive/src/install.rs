@@ -205,7 +205,7 @@ pub fn resolve(job: &Job, favorites: &[Value], gv: &str, loader: &str, ports: &V
 pub fn check_job(job: &Job, gv: &str, loader: &str) -> Res<Value> {
     let (favs, ports) = { let c = cfg(); (c.favorites().clone(), c.0["ports"].clone()) };
     if favs.is_empty() {
-        return err("Your library is empty. Add some mods in Library first.");
+        return err("Your modpack is empty. Add some mods on My mods first.");
     }
     remember(true);
     let items = resolve(job, &favs, gv, loader, &ports)?;
@@ -323,7 +323,7 @@ fn take_out(job: &Job, mods: &Path, before: &[Value], items: &[Value]) {
             v.shift_remove(k);
             hit = true;
             if safe_filename(&f).is_ok_and(|s| s == f) && !m.values().any(|x| *x == f.as_str()) && fs::remove_file(dir.join(&f)).is_ok() {
-                job.log(format!("  - {f} (not in the loadout any more)"));
+                job.log(format!("  - {f} (not in the modpack any more)"));
                 job.changed(re!(r"\.(jar|zip)$").replace(&f, "").as_ref());
             }
         }
@@ -645,7 +645,7 @@ fn export(c: &mut Ctx, launcher: &str) -> Res<()> {
 /// Copy settings into a new instance, never over ones already there.
 fn copy_settings(job: &Job, src: &Path, dst: &Path) -> Res<Vec<String>> {
     if !src.is_dir() {
-        return err("The instance to copy settings from isn't there any more.");
+        return err("The place to copy settings from isn't there any more.");
     }
     fs::create_dir_all(dst)?;
     if src.canonicalize().ok() == dst.canonicalize().ok() {
@@ -722,7 +722,7 @@ pub fn install(job: &Job, req: &Value, remember: bool) -> Res<Value> {
         (snap, lid.clone(), text(&lo["name"]), list(&lo["favorites"]).to_vec())
     };
     if favs.is_empty() {
-        return err(format!("The loadout \"{lname}\" is empty. Add some mods in Library first."));
+        return err(format!("The modpack \"{lname}\" is empty. Add some mods on My mods first."));
     }
     let name = Some(s("name")).filter(|n| !n.is_empty()).unwrap_or_else(|| if lname == "My mods" { format!("ModHub {gv}") } else { format!("{lname} {gv}") });
     let title = Some(s("title").chars().take(40).collect::<String>()).filter(|t| !t.is_empty()).unwrap_or(name.clone());
@@ -819,6 +819,8 @@ fn record(c: &Ctx, l: &Launcher, iid: &str, export: bool, lid: &str, lname: &str
         r["key_name"] = json!(c.name);
     }
     r["keys"] = json!(items.iter().map(|i| &i["key"]).collect::<Vec<_>>());
+    // what you had picked, so ModHub can tell when your modpack has changed since
+    r["picked"] = json!(list(&g.0["loadouts"][lid]["favorites"]).iter().map(|f| format!("{}:{}", text(&f["source"]), text(&f["id"]))).collect::<Vec<_>>());
     r["disabled"] = old.get("disabled").cloned().unwrap_or(json!([]));
     let sig = folder_sig(mods);
     if !export && !sig.is_empty() {
@@ -872,12 +874,12 @@ pub fn is_export(r: &Value) -> bool {
 pub fn rename(iid: &str, name: &str) -> Res<String> {
     let name: String = name.split_whitespace().collect::<Vec<_>>().join(" ").chars().filter(|c| !c.is_control()).take(40).collect();
     if name.is_empty() {
-        return err("Give the instance a name.");
+        return err("Give it a name.");
     }
-    let Ok(r) = instance(iid) else { return err("That instance isn't in the list any more.") };
+    let Ok(r) = instance(iid) else { return err("That isn't in the list any more.") };
     let c = cfg().0.clone();
     if list(&c["installs"]).iter().any(|x| x["id"] != iid && text(&x["name"]).to_lowercase() == name.to_lowercase()) {
-        return err(format!("You already have an instance called {name}."));
+        return err(format!("You already have one called {name}."));
     }
     let old = text(&r["name"]);
     let mut say = String::new();
@@ -970,13 +972,13 @@ pub fn update_one(job: &Job, iid: &str) -> Res<Value> {
 }
 
 pub fn instance(iid: &str) -> Res<Value> {
-    list(&cfg().0["installs"]).iter().find(|r| r["id"] == iid).cloned().ok_or(UserError("ModHub doesn't know that instance any more.".into()))
+    list(&cfg().0["installs"]).iter().find(|r| r["id"] == iid).cloned().ok_or(UserError("ModHub doesn't know that one any more.".into()))
 }
 
 pub fn update_all(job: &Job) -> Res<Value> {
     let recs: Vec<Value> = list(&cfg().0["installs"]).iter().filter(|r| r["export"] != true).cloned().collect();
     if recs.is_empty() {
-        return err("There's nothing to update yet. Instances appear here after you install.");
+        return err("There's nothing to update yet. What you install appears here.");
     }
     let mut sum = vec![];
     for (n, r) in recs.iter().enumerate() {
