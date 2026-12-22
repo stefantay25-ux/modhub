@@ -2911,10 +2911,11 @@ async function openPort(item, gv, ldr) {
     </details>
     <div class="foot">
       <button class="btn quiet" data-close>Cancel</button>
-      <button class="btn go" id="portGo" ${canStart ? "" : "disabled"}>Start port</button>
+      <button class="btn go" id="portGo" disabled>Start port</button>
     </div>`;
   wireCcGuide(body, () => openPort(item, gv, ldr));
   if ($("#useMH")) $("#useMH").onclick = async () => { await setEngine("modhub"); openPortModhub(item, gv, ldr); };
+  if ($("#portOk")) $("#portOk").onchange = e => { $("#portGo").disabled = !(canStart && e.target.checked); };
   $("#addJar").onclick = async () => {
     try {
       await api("/api/port/add_jar", {key: item.key, version: gv, loader: ldr, path: $("#jarPath").value, name: info.name, icon: info.icon, url: info.url});
@@ -2924,7 +2925,7 @@ async function openPort(item, gv, ldr) {
   $("#portGo").onclick = async () => {
     const b = $("#portGo"); b.disabled = true; b.innerHTML = `<span class="spin"></span> Downloading source`;
     try {
-      const {job} = await api("/api/port/start", {key: item.key, version: gv, loader: ldr});
+      const {job} = await api("/api/port/start", {key: item.key, version: gv, loader: ldr, agree: $("#portOk").checked});
       const r = await follow(job);
       if (r.launched) { closeModals(); toast("Claude Code is open in a new terminal window"); go("ports"); }
       else {
@@ -3652,10 +3653,10 @@ function renderInstances() {
       <div class="inst-top"><div class="inst-ico">${esc(r.version)}</div>
         <div class="body"><div class="t"><span class="nm" title="${esc(r.name)}">${esc(r.name)}</span><button class="ren" data-iren="${esc(r.id)}" title="Rename" aria-label="Rename ${esc(r.name)}"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><path d="M4 20h4L19 9l-4-4L4 16v4z"/></svg></button></div>
           <div class="s">Minecraft ${esc(r.version)} with ${LOADER_NAMES[r.loader] || esc(r.loader)}, ${r.export ? "built for" : "in"} ${r.launcher === "folder" ? "a folder" : esc(r.launcher_name)}</div>
-          <div class="meta">${(S.crashes || []).some(c => c.install_id === r.id) ? `<span class="tag" style="color:var(--missing);background:rgba(255,90,95,.12)">Crashed</span>` : ""}${(r.name || "").startsWith(r.loadout_name || "My mods") ? "" : `<span class="tag" title="The modpack it was made from">${esc(r.loadout_name || "My mods")}</span>`}${what ? `<span class="tag">${esc(what)}</span>` : ""}<span class="tag">Updated ${esc(timeAgo(r.updated))}</span>${chN(r) ? `<span class="tag warn">You ${esc(chText(r.pending))}</span>` : !r.export && !upN(r) && S.mod_updates ? `<span class="tag good">Up to date</span>` : ""}</div>
+          <div class="meta">${(S.crashes || []).some(c => c.install_id === r.id) ? `<span class="tag" style="color:var(--missing);background:rgba(255,90,95,.12)">Crashed</span>` : ""}${(r.name || "").startsWith(r.loadout_name || "My mods") ? "" : `<span class="tag" title="The modpack it was made from">${esc(r.loadout_name || "My mods")}</span>`}${what ? `<span class="tag">${esc(what)}</span>` : ""}<span class="tag">Updated ${esc(timeAgo(r.updated))}</span>${r.orphan ? `<span class="tag warn" title="It still works, but ModHub can't update it any more">Its modpack was deleted</span>` : chN(r) ? `<span class="tag warn">You ${esc(chText(r.pending))}</span>` : !r.export && !upN(r) && S.mod_updates ? `<span class="tag good">Up to date</span>` : ""}</div>
         </div></div>
       <div class="actions">
-        ${r.export ? `<button class="btn" data-iup="${esc(r.id)}">Build a fresh pack</button>` : `<button class="btn ${upN(r) || chN(r) ? "go" : ""}" data-iup="${esc(r.id)}">${chN(r) ? "Put my changes in" : upN(r) ? `Update ${plural(upN(r), "mod", "mods")}` : "Check for updates"}</button>`}
+        ${r.orphan ? "" : r.export ? `<button class="btn" data-iup="${esc(r.id)}">Build a fresh pack</button>` : `<button class="btn ${upN(r) || chN(r) ? "go" : ""}" data-iup="${esc(r.id)}">${chN(r) ? "Put my changes in" : upN(r) ? `Update ${plural(upN(r), "mod", "mods")}` : "Check for updates"}</button>`}
         ${r.export || !feat("why") ? "" : `<button class="btn" data-itools="${esc(r.id)}" data-t="cfg">Mod settings</button>`}
         ${r.export ? "" : `<button class="btn" data-icheck="${esc(r.id)}" title="Looks for mods that crash the game or don't work together, and fixes them">Fix problems</button>`}
         <details class="menu"><summary class="btn quiet">More</summary><div class="menu-b">
@@ -4052,7 +4053,7 @@ async function applyLive(lid, b) {
   try {
     const res = await follow((await api("/api/share/live/apply", {loadout: lid})).job);
     S = await api("/api/state"); renderAll();
-    toast(`${res.loadout} is up to date` + (res.instances.length ? `, and so ${res.instances.length === 1 ? "is" : "are"} ${res.instances.join(", ")}` : ""));
+    toast(packWaits(res) || `${res.loadout} is up to date` + (res.instances.length ? `, and so ${res.instances.length === 1 ? "is" : "are"} ${res.instances.join(", ")}` : ""));
     burst($("#catchUp") || document.body);
   } catch (e) { toast(e.message); if (b) { b.disabled = false; b.textContent = "Try again"; } }
 }
@@ -4065,7 +4066,7 @@ function liveCards() {
 function renderCatchUp() {
   // mods for the same version share one row, so ten at once don't fill the page
   const list = [], X = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>`;
-  (S.caught_up || []).forEach(c => { const g = list.find(x => x.version === c.version && !!x.auto_added === !!c.auto_added); if (g) g.all.push(c); else list.push({...c, all: [c]}); });
+  (S.caught_up || []).forEach(c => { const g = list.find(x => x.version === c.version && !!x.auto_added === !!c.auto_added && !!x.auto_wait === !!c.auto_wait); if (g) g.all.push(c); else list.push({...c, all: [c]}); });
   const navI = $(".nav[data-tab=home]"), some = list.length || S.library_note || (S.unfinished || []).length || (S.packs || []).some(p => p.update) || (S.live_packs || []).some(l => l.role === "follow" && l.pending && !l.pending.later);
   let dot = navI.querySelector(".msg-dot");
   if (some && !dot) navI.insertAdjacentHTML("beforeend", `<span class="dot-new msg-dot" title="Something new for you"></span>`);
@@ -4075,8 +4076,8 @@ function renderCatchUp() {
     const many = c.all.length > 1, names = c.all.slice(0, 4).map(x => x.name).join(", ") + (c.all.length > 4 ? ` and ${c.all.length - 4} more` : "");
     const title = many ? `${c.all.length} mods are out for Minecraft ${esc(c.version)}` : `${esc(c.name)} is out for Minecraft ${esc(c.version)}`;
     return `<div class="catch rise" data-ck="${list.indexOf(c)}">${ico(c)}
-      <div class="grow"><b>${title}</b><p>${many ? esc(names) + ". " : ""}${c.auto_added ? `ModHub added ${many ? "them" : "it"} for you.` : many ? "" : "You were waiting for it."}</p></div>
-      ${c.auto_added ? "" : `<button class="btn go sm" data-capply>${has ? (many ? "Add them" : "Add it") : "Install"}</button>`}
+      <div class="grow"><b>${title}</b><p>${many ? esc(names) + ". " : ""}${c.auto_wait ? `ModHub adds ${many ? "them" : "it"} by itself as soon as Minecraft is closed.` : c.auto_added ? `ModHub added ${many ? "them" : "it"} for you.` : many ? "" : "You were waiting for it."}</p></div>
+      ${c.auto_added || c.auto_wait ? "" : `<button class="btn go sm" data-capply>${has ? (many ? "Add them" : "Add it") : "Install"}</button>`}
       <button class="x" data-cdismiss title="Dismiss" aria-label="Dismiss">${X}</button></div>`;
   }).join("");
   wirePackCards(); wireCareCards();
@@ -4135,16 +4136,29 @@ function showProblems(problems, ctx = {}) {
     return `<div class="prob ${p.status}" data-prow="${i}"><div class="ic">${PROB_ICON[p.status] || "!"}</div>
       <div class="grow"><b>${esc(p.message)}</b><p>${tip}</p>${btns.length ? `<div class="actions">${btns.join("")}</div>` : ""}</div></div>`;
   };
+  const twice = canTurnOff ? open.filter(p => p.type === "duplicate" && p.tip) : [], rest = open.filter(p => !twice.includes(p));
+  const both = twice.length ? `<div class="prob open"><div class="ic">!</div><div class="grow"><b>${twice.length === 1 ? esc(twice[0].message) : `${twice.length} mods are in there twice`}</b>
+      <p>${twice.length > 1 ? esc(twice.slice(0, 5).map(p => p.mod).join(", ")) + (twice.length > 5 ? ` and ${twice.length - 5} more` : "") + ". " : ""}You had ${twice.length === 1 ? "one of these" : "copies of these"} already, so ModHub left ${twice.length === 1 ? "it" : "them"} alone. Minecraft only needs one of each.</p>
+      <div class="actions"><button class="btn sm go" id="keepOurs">Use ModHub's ${twice.length === 1 ? "copy" : "copies"}</button></div><p class="help" style="margin-top:8px">Yours ${twice.length === 1 ? "is" : "are"} turned off, not deleted.</p>
+      <details class="notes"><summary>Choose ${twice.length === 1 ? "myself" : "one by one"}</summary>${twice.map(p => row({...p, tip: ""}, problems.indexOf(p))).join("")}</details></div></div>` : "";
   $("#probBody").innerHTML = `
     <h2 id="probTitle">${open.length ? (open.length === 1 ? "One thing needs you" : `${open.length} things need you`) : `ModHub fixed ${fixed.length === 1 ? "a problem" : fixed.length + " problems"}`}</h2>
     <p class="lede">${open.length
       ? `Some mods in ${esc(ctx.name || "this installed pack")} don't work together, so the game would show an error. ${fixed.length ? `ModHub already fixed ${fixed.length}.` : ""}`
       : `Some mods in ${esc(ctx.name || "this installed pack")} didn't work together. ModHub sorted it out, so the game should start normally.`}</p>
-    ${open.map(p => row(p, problems.indexOf(p))).join("")}
+    ${both}${rest.map(p => row(p, problems.indexOf(p))).join("")}
     ${fixed.map(p => row(p, problems.indexOf(p))).join("")}
     ${open.length && ctx.export ? `<p class="help" style="margin-top:12px">This was built as a modpack file, so remove one of the mods from your modpack and build it again.</p>` : ""}
     <div class="foot"><button class="btn go" data-close>${open.length ? "Done" : "Great"}</button></div>`;
   openModal("#probModal");
+  if ($("#keepOurs")) $("#keepOurs").onclick = async e => {
+    const b = e.currentTarget; b.disabled = true; b.innerHTML = `<span class="spin"></span> Turning yours off`;
+    try {
+      const res = await follow((await api("/api/problems/keep_ours", {id: ctx.instanceId})).job);
+      toast(`Turned off ${plural(res.off, "older copy", "older copies")}`);
+      if (!(res.problems || []).some(p => p.status === "open")) closeModals(); else showProblems(res.problems, ctx);
+    } catch (err) { toast(err.message); b.disabled = false; b.textContent = "Try again"; }
+  };
   $$("#probBody [data-off]").forEach(b => b.onclick = async () => {
     const rowEl = b.closest(".prob");
     b.disabled = true;

@@ -95,7 +95,24 @@ pub fn window(url: String) {
 #[cfg(not(target_os = "linux"))]
 static FOCUS: Mutex<Option<tao::event_loop::EventLoopProxy<()>>> = Mutex::new(None);
 
+/// Closing, once everything is in place. Opening ModHub again in the meantime calls it off.
+static CLOSING: AtomicBool = AtomicBool::new(false);
+static RELOAD: AtomicBool = AtomicBool::new(false);
+pub fn close_soon(ms: u64) {
+    if !CLOSING.swap(true, Ordering::SeqCst) {
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(ms));
+            if crate::safe::settle(WAIT, || CLOSING.load(Ordering::SeqCst)) {
+                shutdown();
+            }
+        });
+    }
+}
+
 pub fn focus() -> bool {
+    if CLOSING.swap(false, Ordering::SeqCst) {
+        RELOAD.store(true, Ordering::SeqCst); // the page may already say goodbye
+    }
     #[cfg(not(target_os = "linux"))]
     if let Some(p) = FOCUS.lock().unwrap().as_ref() {
         return p.send_event(()).is_ok();
@@ -125,7 +142,6 @@ fn native(url: &str) {
         .with_navigation_handler(move |u: String| { let ok = u.starts_with(&home) || u.starts_with("about:") || u.starts_with("blob:"); if !ok { outside(&u) } ok })
         .with_new_window_req_handler(move |u: String, _| { outside(&u); wry::NewWindowResponse::Deny })
         .build(&win);
-    let closing = std::sync::Arc::new(AtomicBool::new(false));
     let view = match view {
         Ok(v) => v,
         Err(e) => return log(&format!("The window's web engine couldn't start: {e}")),
@@ -133,18 +149,19 @@ fn native(url: &str) {
     NATIVE.store(true, Ordering::SeqCst);
     IN_WINDOW.store(true, Ordering::SeqCst);
     *FOCUS.lock().unwrap() = Some(el.create_proxy());
+    let start = url.to_string();
     el.run(move |ev, _, flow| {
-        let _keep = &view;
         *flow = ControlFlow::Wait;
         match ev {
-            Event::UserEvent(()) => { closing.store(false, Ordering::SeqCst); win.set_visible(true); win.set_minimized(false); win.set_focus(); }
+            Event::UserEvent(()) => {
+                if RELOAD.swap(false, Ordering::SeqCst) {
+                    let _ = view.load_url(&start);
+                }
+                win.set_visible(true); win.set_minimized(false); win.set_focus(); }
             Event::WindowEvent { event: WindowEvent::CloseRequested, .. } => {
                 // the window goes right away; ModHub itself waits until your mods are whole. Opening it again brings the window back
                 win.set_visible(false);
-                if !closing.swap(true, Ordering::SeqCst) {
-                    let c = closing.clone();
-                    std::thread::spawn(move || if crate::safe::settle(WAIT, || c.load(Ordering::SeqCst)) { shutdown() });
-                }
+                close_soon(0);
             }
             _ => {}
         }

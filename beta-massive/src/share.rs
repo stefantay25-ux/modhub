@@ -515,7 +515,7 @@ fn apply_change(job: &Job, lid: &str, added: &[Value], removed: &[Value], done: 
         (name, n, recs)
     };
     job.log(format!("{name}: added {n}, removed {}", removed.len()));
-    let mut ok = vec![];
+    let (mut ok, mut wait) = (vec![], vec![]);
     for (i, r) in recs.iter().enumerate() {
         if !Path::new(&text(&r["path"])).parent().is_some_and(Path::exists) {
             continue;
@@ -523,11 +523,15 @@ fn apply_change(job: &Job, lid: &str, added: &[Value], removed: &[Value], done: 
         job.log(format!("--- {}", text(&r["name"])));
         match install::install(job, &install::request(r), false) {
             Ok(_) => ok.push(r["name"].clone()),
-            Err(e) => job.log(format!("{}: {e}", text(&r["name"]))),
+            Err(e) => { job.log(format!("{}: {e}", text(&r["name"]))); wait.push(json!({"name": r["name"], "why": e.0})) }
         }
         job.progress((i + 1) as f64 / recs.len() as f64);
     }
-    Ok(json!({"added": n, "removed": removed.len(), "instances": ok, "loadout": name}))
+    let mut out = json!({"added": n, "removed": removed.len(), "instances": ok, "loadout": name});
+    if !wait.is_empty() {
+        out["waiting"] = json!(wait);
+    }
+    Ok(out)
 }
 pub fn live_apply(job: &Job, lid: &str) -> Res<Value> {
     let p = cfg().0["loadouts"][lid]["live"]["pending"].clone();

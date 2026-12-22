@@ -765,6 +765,14 @@ pub fn fix_problems(job: &Job, folder: &Path, mut problems: Vec<Value>, gv: &str
     problems
 }
 
+/// You chose ModHub's copies over older ones you had: those are turned off, not deleted.
+pub fn keep_ours(folder: &Path, gv: &str, loader: &str) -> usize {
+    let m = read_json(&folder.join(crate::install::MANIFEST)).unwrap_or(Value::Null);
+    let ours = |f: &Value| m.as_object().is_some_and(|m| m.values().any(|v| v == f));
+    check_mods(folder, gv, loader).iter().filter(|p| p["type"] == "duplicate" && list(&p["copies"]).iter().any(ours))
+        .flat_map(|p| list(&p["copies"]).iter().filter(|f| !ours(f)).map(text).collect::<Vec<_>>()).filter(|f| off(folder, f)).count()
+}
+
 pub fn check_and_fix(job: &Job, folder: &Path, gv: &str, loader: &str, managed: bool) -> Vec<Value> {
     job.log("Checking that your mods work together...");
     if managed {

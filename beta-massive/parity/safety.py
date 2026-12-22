@@ -1,9 +1,10 @@
 """Nothing a player made is lost or changed behind their back, and an install is never left half done."""
-import io, json, os, shutil, subprocess, sys, threading, time, urllib.error, urllib.request, zipfile
+import io, json, os, shutil, subprocess, sys, tempfile, threading, time, urllib.error, urllib.request, zipfile
 from http.server import ThreadingHTTPServer
 from pathlib import Path
 HERE = Path(__file__).resolve().parent; sys.path.insert(0, str(HERE)); import fakenet as F
-GV, T, bad, n = F.GV, Path("/tmp/safety"), [], 0
+WIN = os.name == "nt"; GV, T, bad, n = F.GV, Path(tempfile.gettempdir()).resolve() / "safety", [], 0
+MC, PRISM = ("AppData/Roaming/.minecraft", "AppData/Roaming/PrismLauncher/instances") if WIN else (".minecraft", ".local/share/PrismLauncher/instances")
 shutil.rmtree(T, ignore_errors=True); T.mkdir(); ThreadingHTTPServer.handle_error = lambda *a: None
 NET = ThreadingHTTPServer(("127.0.0.1", 7760), F.H); threading.Thread(target=NET.serve_forever, daemon=True).start()
 def check(what, good, more=""):
@@ -17,10 +18,10 @@ class App:
     port = 7761
     def __init__(s, name, mods, **cfg):
         App.port += 1; s.p = App.port; s.H = T / name; s.D = s.H / ".modhub"; s.D.mkdir(parents=True); s.games = s.H / "games.txt"; s.games.write_text("")
-        (s.H / ".minecraft").mkdir(); (s.H / ".minecraft/launcher_profiles.json").write_text("{}"); (s.H / ".local/share/PrismLauncher/instances").mkdir(parents=True)
+        (s.H / MC).mkdir(parents=True); (s.H / MC / "launcher_profiles.json").write_text("{}"); (s.H / PRISM).mkdir(parents=True)
         (s.D / "session-key").write_text("k" * 32); (s.D / "config.json").write_text(json.dumps({"seen_newest": GV, "loadouts": {"a": {"name": "A", "favorites": [fav(m) if isinstance(m, str) else m for m in mods]}}, "active_loadout": "a", **cfg})); s.start()
     def start(s, **env):
-        s.srv = subprocess.Popen([str(HERE.parent / "target/debug/modhub"), "--no-browser"], env={**os.environ, "MODHUB_TEST_NET": "http://127.0.0.1:7760", "MODHUB_NO_OPEN": "1", "HOME": str(s.H), "MODHUB_DATA": str(s.D), "MODHUB_PORT": str(s.p), "MODHUB_TEST_RUNNING": str(s.games), **env}, stdout=open(s.H / "log", "a"), stderr=subprocess.STDOUT)
+        s.srv = subprocess.Popen([str(HERE.parent / ("target/debug/modhub" + (".exe" if WIN else ""))), "--no-browser"], env={**os.environ, "MODHUB_TEST_NET": "http://127.0.0.1:7760", "MODHUB_NO_OPEN": "1", "HOME": str(s.H), "USERPROFILE": str(s.H), "APPDATA": str(s.H / "AppData/Roaming"), "MODHUB_DATA": str(s.D), "MODHUB_PORT": str(s.p), "MODHUB_TEST_RUNNING": str(s.games), **env}, stdout=open(s.H / "log", "a"), stderr=subprocess.STDOUT)
         for _ in range(100):
             try: s.call("/api/state"); return
             except OSError: time.sleep(.05)
@@ -64,7 +65,7 @@ for l, name in (("forge", "META-INF/mods.toml"), ("neoforge", "META-INF/neoforge
     a.stop()
 
 # ---- 2. an instance you already had in Prism ----
-a = App("prism", ["MM"]); root = a.H / ".local/share/PrismLauncher/instances"; own = root / "Mine"; (own / ".minecraft/saves/World").mkdir(parents=True); (own / ".minecraft/saves/World/level.dat").write_text("w")
+a = App("prism", ["MM"]); root = a.H / PRISM; own = root / "Mine"; (own / ".minecraft/saves/World").mkdir(parents=True); (own / ".minecraft/saves/World/level.dat").write_text("w")
 theirs = {"formatVersion": 1, "components": [{"uid": "net.minecraft", "version": "1.21.4"}, {"uid": "custom.jar", "version": "7"}]}; (own / "mmc-pack.json").write_text(json.dumps(theirs))
 r = a.install(launcher="prism", name="Mine"); check("your own Prism instance isn't touched", json.loads((own / "mmc-pack.json").read_text()) == theirs and not (own / ".minecraft/mods").exists(), names(root)); check("ModHub made another one", (root / "Mine (2)/.minecraft/mods").is_dir() and "left that one alone" in r["message"], r["message"])
 pk = root / "Mine (2)/mmc-pack.json"; d = json.loads(pk.read_text()); d["components"].append({"uid": "custom.jar", "version": "7"}); [c.update(version="99.0") for c in d["components"] if c["uid"] == "net.fabricmc.fabric-loader"]; pk.write_text(json.dumps(d)); iid = a.cfg()["installs"][0]["id"]
@@ -73,7 +74,7 @@ s = root / "Mine (2)/.minecraft/saves/W"; s.mkdir(parents=True); (s / "level.dat
 check("worlds are backed up before the Minecraft version moves", len(list((a.D / "world-backups").rglob("*.zip"))) == 1 and json.loads(pk.read_text())["components"][0]["version"] == GV, list(a.D.iterdir())); a.stop()
 
 # ---- 3. settings that follow you ----
-a = App("sync", ["MM"]); [a.install(launcher="prism", name=x) for x in ("One", "Two")]; ids = {i["name"]: i["id"] for i in a.cfg()["installs"]}; g = {x: a.H / f".local/share/PrismLauncher/instances/{x}/.minecraft" for x in ids}
+a = App("sync", ["MM"]); [a.install(launcher="prism", name=x) for x in ("One", "Two")]; ids = {i["name"]: i["id"] for i in a.cfg()["installs"]}; g = {x: a.H / PRISM / x / ".minecraft" for x in ids}
 def put(x, keys=None, **f):
     if keys: (g[x] / "options.txt").write_text("fov:1\n" + "".join(f"key_{k}:{v}\n" for k, v in keys.items()))
     for k, v in f.items(): (g[x] / "config").mkdir(exist_ok=True); (g[x] / "config" / (k + ".json")).write_text(v)
@@ -134,9 +135,45 @@ r = a.call("/api/instance/mod_on", {"id": iid, "file": fn + ".disabled"}); check
 # ---- 12. a damaged library ----
 a = App("damaged", ["MM", "HID"], gemini={"key": "secret-key"}); a.call("/api/loadouts/rename", {"id": "a", "name": "My pack"}); a.stop(); bk = list((a.D / "library-backups").iterdir()); check("copies of the library are kept, without your key", len(bk) == 1 and "secret-key" not in bk[0].read_text(), bk); c = (a.D / "config.json").read_text(); (a.D / "config.json").write_text(c[:len(c) // 2]); a.start(); st = a.call("/api/state")
 check("a damaged library comes back from the last copy", len(st["favorites"]) == 2 and st["library_note"]["found"] is True, st["library_note"]); check("and the damaged file is kept", (a.D / "config.json.unreadable").read_text() == c[:len(c) // 2]); st = a.call("/api/library_note/dismiss"); check("the message can be closed", st["library_note"] is None); a.stop()
-shutil.rmtree(a.D / "library-backups"); (a.D / "config.json").write_text("{oops"); a.start(); st = a.call("/api/state"); check("without a copy, ModHub says so", st["library_note"]["found"] is False, st["library_note"]); a.stop()
+shutil.rmtree(a.D / "library-backups"); os.remove(a.D / "config.json.previous"); (a.D / "config.json").write_text("{oops"); a.start(); st = a.call("/api/state"); check("without a copy, ModHub says so", st["library_note"]["found"] is False, st["library_note"]); a.stop()
+
+# ---- a second look: the modpack it was made from, and what's been deleted since ----
+a = App("orphan", ["MM"], ); a.call("/api/loadouts/create", {"name": "Beta"}); [a.call("/api/favorites/add", {"mod": fav(x)}) for x in ("LITH",)]; bid = a.call("/api/state")["active_loadout"]; a.install(loadout="a"); iid = a.cfg()["installs"][0]["id"]; m = Path(a.cfg()["installs"][0]["path"]); was = names(m)
+a.call("/api/loadouts/delete", {"id": "a"}); r = a.ask("/api/instances/update", {"id": iid}); check("a deleted modpack's install never gets another modpack's mods", "was deleted" in r.get("error", "") and names(m) == was and a.call("/api/state")["installs"][0]["orphan"] is True, (r, names(m))); a.stop()
+a = App("gone", ["MM", "HID"]); a.install(); rec = a.cfg()["installs"][0]; m = Path(rec["path"]); os.remove(m / names(m)[0]); undo = slow(1); a.call("/api/instances/update", {"id": rec["id"]}); time.sleep(.6); a.stop(); undo(); check("(it was cut off)", (a.D / "unfinished.json").exists()); a.games.write_text("java net.minecraft.client"); a.start(); st = a.call("/api/instances/remove", {"id": rec["id"]}); check("removing it means there's nothing to finish", st["unfinished"] == [] and not (a.D / "unfinished.json").exists(), st["unfinished"]); a.stop()
+a = App("gone2", ["MM", "HID"]); a.install(); rec = a.cfg()["installs"][0]; m = Path(rec["path"]); os.remove(m / names(m)[0]); undo = slow(1); a.call("/api/instances/update", {"id": rec["id"]}); time.sleep(.6); a.stop(); undo(); shutil.rmtree(m.parent); a.start(); time.sleep(3.5); check("a folder you deleted isn't built again", not m.parent.exists() and a.call("/api/state")["unfinished"] == [], a.call("/api/state")["unfinished"]); a.stop()
+# added by itself, once the game is closed
+F.proj("SOON", "soon", "Soon"); F.ver("SOON", "0.1", "2024-01-01", F.jar(F.fm("soon", "0.1")), gvs=("1.20.1",)); a = App("auto", ["MM", "SOON"]); a.install(); rec = a.cfg()["installs"][0]; m = Path(rec["path"]); wk = a.call("/api/state")["watch_list"][0]["wk"]; a.call("/api/watch/auto", {"wk": wk, "on": True}); F.ver("SOON", "1.0", "2024-06-01", F.jar(F.fm("soon", "1.0")))
+a.games.write_text(f"java --gameDir {m.parent} net.minecraft.client"); a.call("/api/watch/check"); c = a.call("/api/state")["caught_up"]; check("while you play, a mod that came out waits", len(c) == 1 and c[0].get("auto_wait") and not c[0].get("auto_added") and not any("soon" in x for x in names(m)), c)
+a.games.write_text(""); a.call("/api/dev/tick", {"what": "auto"}); c = a.call("/api/state")["caught_up"]; check("and goes in once you're done, and says so", len(c) == 1 and c[0].get("auto_added") and any("soon-1.0" in x for x in names(m)), (c, names(m))); a.stop()
+# a folder you already had mods in
+a = App("import", ["MM", "LITH"]); m = a.H / "g/mods"; m.mkdir(parents=True); [(m / f"{i}-old.jar").write_bytes(F.jar(F.fm(i, "0.1"))) for i in ("modmenu", "lithium")]; (m / "private.jar").write_bytes(F.jar(F.fm("private", "1"))); r = a.install(launcher="folder", folder=str(m)); iid = a.cfg()["installs"][0]["id"]; check("your older copies are left until you say so", len([p for p in r["problems"] if p["type"] == "duplicate" and p.get("tip")]) == 2 and "lithium-old.jar" in names(m), r["problems"])
+r = a.ask("/api/problems/keep_ours", {"id": iid}); check("one answer sorts them all out", r["off"] == 2 and r["problems"] == [] and {"modmenu-old.jar.disabled", "lithium-old.jar.disabled", "private.jar"} <= set(names(m)), (r, names(m))); a.stop()
+# worlds first, in the Minecraft Launcher too
+a = App("worlds", ["MM"]); a.install(name="Same"); c = a.cfg(); rec = c["installs"][0]; g = Path(rec["path"]).parent; (g / "saves/W").mkdir(parents=True); (g / "saves/W/level.dat").write_text("w"); a.stop(); rec["version"] = "1.20.1"; (a.D / "config.json").write_text(json.dumps(c)); (a.D / "world-backups").write_text("in the way"); lp = a.H / MC / "launcher_profiles.json"; was = lp.read_text(); a.start()
+r = a.install(name="Same"); check("no backup, no new Minecraft version", "back up your worlds" in r.get("error", "") and lp.read_text() == was, r); os.remove(a.D / "world-backups"); r = a.install(name="Same"); check("with a backup it goes ahead", "error" not in r and len(list((a.D / "world-backups").rglob("*.zip"))) == 1, r); a.stop()
+# off stays off, whichever button you press
+a = App("off2", ["MM", "HID"]); a.install(); iid = a.cfg()["installs"][0]["id"]; m = Path(a.cfg()["installs"][0]["path"]); fn = json.loads((m / ".modhub.json").read_text())["modrinth:MM"]; a.call("/api/instance/mod_off", {"id": iid, "file": fn}); a.install(); check("installing again keeps a mod off", fn not in names(m) and fn + ".disabled" in names(m), names(m)); r = a.call("/api/instance/mod_on", {"id": iid, "file": fn + ".disabled"}); check("and it can still be turned on", fn in names(m), r); a.stop()
+# the library as it was a moment ago
+a = App("recent", ["MM"]); a.install(); a.call("/api/loadouts/rename", {"id": "a", "name": "Latest"}); a.stop(); (a.D / "config.json").write_text("{"); a.start(); st = a.call("/api/state"); check("a damaged library loses at most the last change", len(st["installs"]) == 1 and st["library_note"]["found"] and st["library_note"]["from"], (st["library_note"], len(st["installs"]))); a.stop()
+# a log that keeps growing while ModHub can't see the game
+a = App("log2", ["MM"]); a.install(); lg = Path(a.cfg()["installs"][0]["path"]).parent / "logs"; lg.mkdir(); (lg / "latest.log").write_text("[1/WARN]: Mixin apply failed x.json\nfine\n"); a.call("/api/crashes/scan"); check("a log that's still being written isn't a crash", a.call("/api/state")["crashes"] == []); (lg / "latest.log").write_text("[1/ERROR]: Incompatible mods found!\n - Remove mod 'Zed' (zed) 1\n"); os.utime(lg / "latest.log", (time.time() + 5,) * 2); a.call("/api/crashes/scan"); time.sleep(.3); one = len(a.call("/api/state")["crashes"])
+a.call("/api/crashes/dismiss", {"id": a.cfg()["installs"][0]["id"]}); os.utime(lg / "latest.log", (time.time() + 50,) * 2); a.call("/api/crashes/scan"); time.sleep(.3); check("a crash you closed doesn't come back", one == 1 and a.call("/api/state")["crashes"] == [], one)
+# opened again while closing
+undo = slow(1); m = Path(a.cfg()["installs"][0]["path"]); [os.remove(x) for x in m.glob("*.jar")]; a.call("/api/instances/update", {"id": a.cfg()["installs"][0]["id"]}); time.sleep(.3); a.call("/api/quit"); time.sleep(.5); a.call("/api/focus"); time.sleep(2.5); undo(); check("opening ModHub again calls off closing", a.srv.poll() is None and a.call("/api/ping").get("ok")); a.call("/api/quit"); a.srv.wait(10); check("and quitting still works", a.srv.poll() == 0)
 
 # ---- 6. porting asks first ----
-a = App("port", ["OLD"]); r = a.call("/api/port/start_builtin", {"key": "modrinth:OLD", "version": GV, "loader": "fabric"}); check("porting doesn't start before you agree", "Tick the box" in r.get("error", ""), r)
+a = App("port", ["OLD"]); r = a.call("/api/port/start_builtin", {"key": "modrinth:OLD", "version": GV, "loader": "fabric"}); check("porting doesn't start before you agree", "Tick the box" in r.get("error", "") and "Tick the box" in a.call("/api/port/start", {"key": "modrinth:OLD", "version": GV, "loader": "fabric"}).get("error", ""), r)
 (a.D / "world-backups/x").mkdir(parents=True); (a.D / "world-backups/x/w.zip").write_text("w"); (a.H / "Documents").mkdir(); p = a.call("/api/uninstall/preview"); r = a.call("/api/uninstall", {"confirm": "remove"}); a.srv.wait(15); time.sleep(4); check("removing ModHub keeps your world backups", (a.H / "Documents/Kept from ModHub/World backups/x/w.zip").exists() and not a.D.exists() and p["kept"] == ["World backups"], (p, r, a.D.exists()))
+# ---- a real game, and on Windows a file that's really locked ----
+if shutil.which("java"):
+    a = App("real", ["MM"]); a.stop()  # this time without the pretend list of games
+    a.games = None; a.srv = subprocess.Popen([str(HERE.parent / ("target/debug/modhub" + (".exe" if WIN else ""))), "--no-browser"], env={**os.environ, "MODHUB_TEST_NET": "http://127.0.0.1:7760", "MODHUB_NO_OPEN": "1", "HOME": str(a.H), "USERPROFILE": str(a.H), "APPDATA": str(a.H / "AppData/Roaming"), "MODHUB_DATA": str(a.D), "MODHUB_PORT": str(a.p)}, stdout=open(a.H / "log", "a"), stderr=subprocess.STDOUT); time.sleep(2)
+    a.install(); rec = a.cfg()["installs"][0]; m = Path(rec["path"]); (T / "Sleep.java").write_text("class Sleep { public static void main(String[] a) throws Exception { Thread.sleep(600000); } }")
+    game = lambda d: subprocess.Popen(["java", str(T / "Sleep.java"), "net.minecraft.client.main.Main", "--gameDir", str(d)]); g1 = game(m.parent); time.sleep(4); r = a.ask("/api/instances/update", {"id": rec["id"]}); check("a real game that's open is noticed", "Minecraft is open" in r.get("error", ""), r); g1.kill(); g1.wait()
+    g1 = game(T / "elsewhere"); time.sleep(4); r = a.ask("/api/instances/update", {"id": rec["id"]}); check("and one in another folder isn't in the way", "error" not in r, r); g1.kill(); g1.wait()
+    if WIN:
+        fn = names(m)[0]; os.rename(m / fn, m / "modmenu-9.jar"); (m / ".modhub.json").write_text('{"modrinth:MM": "modmenu-9.jar"}'); (m / "modmenu-9.jar").write_bytes(F.jar(F.fm("modmenu", "9.0"))); held = open(m / "modmenu-9.jar", "rb"); r = a.ask("/api/instances/update", {"id": rec["id"]})
+        check("a mod Windows has locked isn't called fixed", [p["status"] for p in r["problems"]] == ["open"] and "in use" in r["problems"][0]["tip"] and set(names(m)) == {fn, "modmenu-9.jar"}, (r["problems"], names(m))); held.close(); r = a.ask("/api/instances/update", {"id": rec["id"]}); check("and is gone as soon as it's free", names(m) == [fn] and r["problems"] == [], (names(m), r["problems"]))
+    a.stop()
 print(f"{n - len(bad)} of {n} safety checks passed"); os._exit(bool(bad))

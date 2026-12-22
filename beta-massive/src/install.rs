@@ -465,6 +465,8 @@ struct Ctx<'a> {
     message: String,
     stage: Option<tempfile::TempDir>,
     lv: String,
+    /// The Minecraft version that's there now, if this is an update.
+    was: String,
 }
 
 fn official(c: &mut Ctx) -> Res<PathBuf> {
@@ -514,6 +516,7 @@ fn official(c: &mut Ctx) -> Res<PathBuf> {
     };
     let game = mc.join("modhub-instances").join(safe_name(&c.name));
     fs::create_dir_all(&game)?;
+    guard_worlds(c.job, &game, &c.was, &c.gv)?;
     for p in profiles {
         // a profiles file that can't be read is left alone rather than replaced with an empty one
         let Some(mut data) = read_json(&p).filter(Value::is_object) else {
@@ -788,7 +791,10 @@ fn put_in(job: &Job, req: &Value, remember: bool, begun: &mut Option<String>) ->
             c.0["last"] = json!({"version": gv, "loader": loader, "launcher": launcher, "settings_from": s("settings_from"), "folders": folders});
             c.save()?;
         }
-        let lid = Some(s("loadout")).filter(|l| c.loadouts().contains_key(l)).unwrap_or(c.active());
+        let lid = if s("loadout").is_empty() { c.active() } else { s("loadout") };
+        if !c.loadouts().contains_key(&lid) {
+            return err("The modpack this was made from was deleted, so ModHub left it as it is. To change its mods, install another modpack.");
+        }
         let n = text(&c.loadouts()[&lid]["name"]);
         (lid, n)
     };
@@ -811,13 +817,13 @@ fn put_in(job: &Job, req: &Value, remember: bool, begun: &mut Option<String>) ->
     if !crate::compat::jars_in(&there).is_empty() && crate::crash::running_in(there.parent().unwrap_or(&there)) {
         return err("Minecraft is open, and it keeps its mods in use. Close it, then try again.");
     }
-    let mut c = Ctx { job, cfg: snap, gv: gv.clone(), loader: loader.clone(), name, title, folder: s("folder"), open: PathBuf::new(), message: String::new(), stage: None, lv: String::new() };
+    let mut c = Ctx { job, cfg: snap, gv: gv.clone(), loader: loader.clone(), name, title, folder: s("folder"), open: PathBuf::new(), message: String::new(), stage: None, lv: String::new(), was: text(&before["version"]) };
     job.log(format!("Installing {lname} for Minecraft {gv} ({loader}) -> {}", l.name));
     let u0 = job.updates().len();
     let ports = c.cfg["ports"].clone();
     let mut items = resolve(job, &favs, &gv, &loader, &ports)?;
     crate::modrinth::remember(false);
-    let skip: HashSet<String> = list(&req["skip"]).iter().map(text).collect();
+    let skip: HashSet<String> = list(&req["skip"]).iter().map(text).chain(still_off(&before).iter().map(text)).collect();
     for it in items.iter_mut().filter(|i| skip.contains(&text(&i["key"]))) {
         it["status"] = json!("off");
         note(it, "turned off for this instance".into());
@@ -852,14 +858,15 @@ fn put_in(job: &Job, req: &Value, remember: bool, begun: &mut Option<String>) ->
         c.message += &format!(" You already had an instance called \"{wanted}\", so ModHub left that one alone.");
     }
     if !export_now {
-        if launcher != "prism" && before["path"] == json!(mods) {
+        if !matches!(launcher.as_str(), "prism" | "official") && before["path"] == json!(mods) {
             guard_worlds(job, mods.parent().unwrap_or(&mods), &text(&before["version"]), &gv)?;
         }
         let mut again = req.clone();
         for (k, v) in [("loadout", &lid), ("name", &c.name), ("title", &c.title)] {
             again[k] = json!(v);
         }
-        safe::begin(&iid, &c.title, &again);
+        fs::create_dir_all(&mods)?;
+        safe::begin(&iid, &c.title, &again, &mods);
         *begun = Some(iid.clone());
     }
     let mut brought = vec![];

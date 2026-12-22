@@ -385,6 +385,7 @@ pub fn set_settings(b: &Value) -> Res<Value> {
             let mut c = cfg();
             g_mut(&mut c.0).as_object_mut().unwrap().shift_remove("key");
             c.save()?;
+            c.save()?; // twice, so the copy of the last save forgets the key too
             drop(c);
             return Ok(settings());
         }

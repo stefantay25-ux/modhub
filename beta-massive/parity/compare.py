@@ -50,7 +50,7 @@ def reword(s):
     return s
 def norm(v, h):
     if isinstance(v, dict) and "accent" in v and "strength" in v: v = {k: x for k, x in v.items() if k not in ("contrast", "vision")}
-    if isinstance(v, dict): return {k.replace(str(h), "$H"): norm(x, h) for k, x in v.items() if not (k in ("updated", "installed", "at", "since", "played", "modified", "changes_at", "partner_date", "created", "lastUsed", "checked_sig", "picked", "pending", "library_note", "unfinished", "tip", "hashes", "uploaded", "added_at", "crash_seen", "keys", "token", "checked", "added") and not (k == "added" and isinstance(x, (list, int))) and not (k == "keys" and isinstance(x, (int, bool))) and k != "updated_list")or (k == "updated" and isinstance(x, list))}
+    if isinstance(v, dict): return {k.replace(str(h), "$H"): norm(x, h) for k, x in v.items() if not (k in ("updated", "installed", "at", "since", "played", "modified", "changes_at", "partner_date", "created", "lastUsed", "checked_sig", "picked", "pending", "library_note", "unfinished", "tip", "hashes", "crash_sig", "orphan", "uploaded", "added_at", "crash_seen", "keys", "token", "checked", "added") and not (k == "added" and isinstance(x, (list, int))) and not (k == "keys" and isinstance(x, (int, bool))) and k != "updated_list")or (k == "updated" and isinstance(x, list))}
     if isinstance(v, list): return [norm(x, h) for x in v]
     if isinstance(v, str): return reword(v.replace(str(h), "$H"))
     return v
@@ -94,7 +94,7 @@ def tree(name):
     h = S[name][0]; out = {}
     for f in sorted(h.rglob("*")):
         rel = str(f.relative_to(h))
-        if not f.is_file() or rel.startswith((".modhub/library-backups", ".modhub/sync-", ".modhub/config-backups", ".modhub/unfinished", ".modhub/icons", ".modhub/session", ".modhub/startup", ".modhub/port", ".cache", ".modhub/versions")) or rel.endswith((".tmp", ".log", "modhub-pack.json", "modhub-instance.json", ".modhub", ".pickle")) or rel.startswith((".modhub/timemachine", ".modhub/game", ".modhub/share")): continue
+        if not f.is_file() or rel.startswith((".modhub/library-backups", ".modhub/sync-", ".modhub/config-backups", ".modhub/unfinished", ".modhub/config.json.previous", ".modhub/icons", ".modhub/session", ".modhub/startup", ".modhub/port", ".cache", ".modhub/versions")) or rel.endswith((".tmp", ".log", "modhub-pack.json", "modhub-instance.json", ".modhub", ".pickle")) or rel.startswith((".modhub/timemachine", ".modhub/game", ".modhub/share")): continue
         if f.suffix in (".json", ".modhub-backup"):
             v = norm(json.loads(f.read_text()), h)
             if rel == ".modhub/config.json": [v.pop(k, None) for k in ("update_last_check", "notice", "newest_check", "endpoints")]

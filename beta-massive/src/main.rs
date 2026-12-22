@@ -24,7 +24,7 @@ mod tweaks;
 use std::fmt;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-pub const APP_VERSION: &str = "5.0.0-beta.5";
+pub const APP_VERSION: &str = "5.0.0-beta.6";
 pub const RELEASE_NAME: &str = "Beta Massive";
 pub const APP_NAME: &str = "ModHub Beta Massive";
 pub const REPO: &str = "stefantay25-ux/modhub";

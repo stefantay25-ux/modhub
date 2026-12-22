@@ -324,18 +324,39 @@ pub fn minecraft_running() -> bool {
 }
 /// Is the game open in this folder? If a game doesn't say which folder it uses, it could be this one.
 pub fn running_in(game: &Path) -> bool {
-    let g = game.to_string_lossy().to_lowercase();
-    running().iter().any(|l| l.contains(&g) || !l.contains("--gamedir"))
+    let path = |p: &Path| p.to_string_lossy().to_lowercase().replace('\\', "/");
+    // Prism names the instance's folder, one up from the game's own
+    let inst = game.parent().filter(|_| game.file_name().is_some_and(|n| n == ".minecraft" || n == "minecraft") && game.parent().is_some_and(|p| p.join("instance.cfg").exists()));
+    let mine: Vec<String> = std::iter::once(game).chain(inst).map(path).collect();
+    running().iter().any(|l| {
+        let here = |m: &String| l.match_indices(m.as_str()).any(|(i, _)| !l[i + m.len()..].starts_with(|c: char| c.is_alphanumeric() || c == ' ' && l[i + m.len()..].starts_with(" (")));
+        mine.iter().any(here) || !(l.contains("--gamedir") || l.contains("/natives"))
+    })
 }
 fn running() -> Vec<String> {
     if cfg!(debug_assertions) {
         if let Ok(t) = std::env::var("MODHUB_TEST_RUNNING") {
-            return fs::read_to_string(t).unwrap_or_default().lines().map(str::to_lowercase).collect(); // tests: a pretend list of open games
+            return fs::read_to_string(t).unwrap_or_default().lines().map(|l| l.to_lowercase().replace('\\', "/")).collect(); // tests: a pretend list of open games
         }
     }
-    let mut c = if cfg!(windows) { let mut c = Command::new("tasklist"); c.args(["/V", "/FO", "CSV", "/NH"]); c } else { let mut c = Command::new("ps"); c.args(["-axo", "command"]); c };
-    let Ok(o) = quiet(&mut c).output() else { return vec![] };
-    String::from_utf8_lossy(&o.stdout).to_lowercase().lines().filter(|l| !l.contains("gradle")).filter(|l| if cfg!(windows) { (l.contains("javaw.exe") || l.contains("java.exe")) && l.contains("minecraft") } else { l.contains("java") && (l.contains("minecraft") || l.contains("net.fabricmc")) }).map(String::from).collect()
+    let out = |c: &mut Command| quiet(c).output().map(|o| String::from_utf8_lossy(&o.stdout).to_lowercase()).unwrap_or_default();
+    let lines = if cfg!(windows) {
+        // a quick look first; asking Windows for full command lines is slower, so only if some Java program is open
+        let java = |t: &str| t.contains("javaw.exe") || t.contains("java.exe");
+        if !java(&out(Command::new("tasklist").args(["/FO", "CSV", "/NH"]))) {
+            return vec![];
+        }
+        let ask = "[Console]::OutputEncoding = [Text.Encoding]::UTF8; Get-CimInstance Win32_Process -Filter \"Name='javaw.exe' OR Name='java.exe'\" | ForEach-Object { $_.CommandLine }";
+        let t = out(Command::new("powershell").args(["-NoProfile", "-NonInteractive", "-Command", ask]));
+        // no answer: go by the window titles
+        if t.trim().is_empty() { out(Command::new("tasklist").args(["/V", "/FO", "CSV", "/NH"])).lines().filter(|l| java(l)).collect::<Vec<_>>().join("\n") } else { t }
+    } else {
+        out(Command::new("ps").args(["-axo", "command"])).lines().filter(|l| l.contains("java")).collect::<Vec<_>>().join("\n")
+    };
+    lines.replace('\\', "/").lines().filter(|l| is_game(l)).map(String::from).collect()
+}
+fn is_game(l: &str) -> bool {
+    !l.contains("gradle") && ["minecraft", "net.fabricmc", "org.quiltmc", "neoforge", "prismlauncher", "multimc", "newlaunch.jar", "lunarclient"].iter().any(|w| l.contains(w))
 }
 
 fn stamp(p: &Path) -> f64 {
@@ -350,6 +371,17 @@ fn tail(s: &str, n: usize) -> &str {
 }
 pub fn head(s: &str, n: usize) -> &str {
     &s[..(0..=n.min(s.len())).rev().find(|i| s.is_char_boundary(*i)).unwrap_or(0)]
+}
+
+/// A log that's still being written to belongs to a game that's still open, even if ModHub can't see it.
+fn log_quiet(f: &Path, t: &str) -> bool {
+    let need = if MARKERS.iter().any(|m| !m.starts_with("Mixin") && t.contains(m)) { 10 } else { 90 };
+    fs::metadata(f).and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok()).is_none_or(|a| a.as_secs() >= need)
+}
+/// Which error this was, so that the same line in the same run of the game is only reported once.
+fn crash_sig(f: &Path, t: &str) -> Option<String> {
+    let l = t.lines().rfind(|l| MARKERS.iter().any(|m| l.contains(m)))?;
+    f.ends_with("latest.log").then(|| crate::net::hex(&<sha1::Sha1 as sha1::Digest>::digest(l))[..16].to_string())
 }
 
 /// Did this run of the game end in an error? Plenty of harmless problems are logged while playing, so an error only
@@ -376,7 +408,7 @@ fn newest_crash(game: &Path, after: f64) -> Option<(PathBuf, String)> {
         let Some(t) = read_lossy(&f) else { continue };
         if f.ends_with("latest.log") {
             let t = tail(&t, 60000);
-            if ended_badly(t) {
+            if log_quiet(&f, t) && ended_badly(t) {
                 return Some((f.clone(), t.into()));
             }
             continue;
@@ -395,6 +427,10 @@ pub fn scan() {
         let mods = PathBuf::from(text(&r["path"]));
         let since = chrono::DateTime::parse_from_rfc3339(&text(&r["updated"])).map(|t| t.timestamp() as f64).unwrap_or(0.0);
         let Some((f, t)) = mods.parent().and_then(|g| newest_crash(g, since.max(r["crash_seen"].as_f64().unwrap_or(0.0)))) else { continue };
+        let sig = crash_sig(&f, &t);
+        if sig.is_some() && r["crash_sig"].as_str() == sig.as_deref() {
+            continue;
+        }
         let mut d = diagnose(&t, &mods);
         let at = chrono::DateTime::from_timestamp(stamp(&f) as i64, 0).unwrap_or_default().format("%Y-%m-%dT%H:%M:%S.000Z").to_string();
         for (k, v) in [("install_id", r["id"].clone()), ("instance", r["name"].clone()), ("version", r["version"].clone()), ("loader", r["loader"].clone()), ("file", json!(f)), ("at", json!(at))] {
@@ -406,6 +442,9 @@ pub fn scan() {
             let mut c = cfg();
             for x in c.0["installs"].as_array_mut().unwrap().iter_mut().filter(|x| x["id"] == r["id"]) {
                 x["crash_seen"] = json!(stamp(&f));
+                if let Some(s) = &sig {
+                    x["crash_sig"] = json!(s);
+                }
             }
             let l = c.0["crashes"].as_array_mut().unwrap();
             l.retain(|x| x["install_id"] != r["id"]);

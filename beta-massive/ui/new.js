@@ -41,6 +41,7 @@ async function renderHomeWeek() {
 }
 
 /* ---------- 5.0: a modpack you imported has a new version ---------- */
+const packWaits = r => (r.waiting || []).length ? `${r.loadout} has the new mods. ${r.waiting[0].why}` : "";
 function packCards() {
   const names = l => l.slice(0, 3).map(x => esc(x.name)).join(", ") + (l.length > 3 ? ` and ${l.length - 3} more` : "");
   return (S.packs || []).filter(p => p.update && !(packCards.later || {})[p.loadout + p.update.version]).map(p => {
@@ -58,7 +59,7 @@ function wirePackCards() {
       b.disabled = true; b.innerHTML = `<span class="spin"></span> Updating`;
       try {
         const r = await follow((await api("/api/packs/apply", {loadout: p.loadout})).job);
-        S = await api("/api/state"); renderAll(); toast(`${r.loadout} is up to date` + (r.instances.length ? `, and so ${r.instances.length === 1 ? "is" : "are"} ${r.instances.join(", ")}` : ""));
+        S = await api("/api/state"); renderAll(); toast(packWaits(r) || `${r.loadout} is up to date` + (r.instances.length ? `, and so ${r.instances.length === 1 ? "is" : "are"} ${r.instances.join(", ")}` : ""));
       } catch (e) { toast(e.message); b.disabled = false; b.textContent = "Try again"; }
     };
   });

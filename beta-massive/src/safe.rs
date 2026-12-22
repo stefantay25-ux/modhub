@@ -120,8 +120,8 @@ fn edit(f: impl FnOnce(&mut Map<String, Value>)) {
     f(&mut m);
     let _ = if m.is_empty() { fs::remove_file(p) } else { write_json(&p, &Value::Object(m)) };
 }
-pub fn begin(id: &str, name: &str, req: &Value) {
-    edit(|m| { m.insert(id.into(), json!({"name": name, "request": req, "at": crate::files::now_iso()})); });
+pub fn begin(id: &str, name: &str, req: &Value, mods: &Path) {
+    edit(|m| { m.insert(id.into(), json!({"name": name, "request": req, "dir": mods, "at": crate::files::now_iso()})); });
 }
 pub fn finished(id: &str) {
     edit(|m| { m.shift_remove(id); });
@@ -154,11 +154,16 @@ pub fn resume() {
             std::thread::sleep(Duration::from_secs(20));
         }
         if !load().contains_key(&id) {
-            continue; // finished or dismissed in the meantime
+            continue; // finished, dismissed or removed in the meantime
+        }
+        if !Path::new(&text(&x["dir"])).is_dir() {
+            finished(&id); // you deleted it: there's nothing to finish
+            continue;
         }
         let j = Job::default();
         j.log(format!("ModHub was closed before {} was finished. Finishing it now...", text(&x["name"])));
-        if let Err(e) = install(&j, &x["request"], false) {
+        let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| install(&j, &x["request"], false))).unwrap_or(Err(UserError("Something went wrong. Try again.".into())));
+        if let Err(e) = r {
             j.log(format!("Couldn't finish it: {e}"));
             failed(&id, &e.0);
         }

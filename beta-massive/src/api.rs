@@ -193,6 +193,9 @@ fn installs_view(o: &Value) -> Vec<Value> {
                 r["pending"] = json!({"added": added, "removed": gone});
             }
         }
+        if !text(&r["loadout"]).is_empty() && favs.is_null() {
+            r["orphan"] = json!(true); // its modpack was deleted
+        }
         r.as_object_mut().unwrap().remove("picked");
         r
     }).collect()
@@ -394,6 +397,25 @@ fn import(job: &jobs::Job, folder: &str) -> Res<Value> {
 
 // ---- mods that catch up, and updates ----
 
+/// Put mods you wanted added by themselves into what you've installed: right away, or once Minecraft is closed.
+fn auto_add() {
+    let wait: Vec<Value> = list(&cfg().0["caught_up"]).iter().filter(|w| w["auto_wait"] == true).cloned().collect();
+    for mut w in wait {
+        let (k, v) = (text(&w["key"]), text(&w["version"]));
+        if apply_caught_up(&jobs::Job::default(), &k, &v).is_err_and(|e| e.0 != NOT_INSTALLED) {
+            continue; // the game is open, or there's no internet: next time
+        }
+        w.as_object_mut().unwrap().shift_remove("auto_wait");
+        w["auto_added"] = json!(true);
+        let mut c = cfg();
+        let l = c.0["caught_up"].as_array_mut().unwrap();
+        l.retain(|x| !(x["key"] == k.as_str() && x["version"] == v.as_str()));
+        l.push(w);
+        let _ = c.save();
+    }
+}
+const NOT_INSTALLED: &str = "Nothing you've installed for that version uses this mod. Add it from the Install page.";
+
 fn check_watched() -> Vec<Value> {
     let watching: Vec<(String, Value)> = cfg().0["watch"].as_object().into_iter().flatten().map(|(k, v)| (k.clone(), v.clone())).collect();
     let got = pmap(&watching, 8, |(_, w)| {
@@ -411,7 +433,7 @@ fn check_watched() -> Vec<Value> {
         let cu = c.0["caught_up"].as_array_mut().unwrap();
         cu.retain(|x| !(x["key"] == w["key"] && x["version"] == w["version"]));
         if w["auto"] == true {
-            w["auto_added"] = json!(true);
+            w["auto_wait"] = json!(true);
         }
         cu.push(w.clone());
         if w["auto"] == true && !c.favorites().iter().any(|f| f["source"] == "modrinth" && f["id"] == w["id"]) {
@@ -424,12 +446,7 @@ fn check_watched() -> Vec<Value> {
         let _ = c.save();
     }
     drop(c);
-    for w in out.iter().filter(|w| w["auto"] == true) {
-        let (k, v) = (text(&w["key"]), text(&w["version"]));
-        if list(&cfg().0["installs"]).iter().any(|r| r["version"] == v.as_str() && r["export"] != true) {
-            jobs::start(move |j| apply_caught_up(j, &k, &v));
-        }
-    }
+    auto_add();
     out
 }
 
@@ -443,7 +460,7 @@ fn apply_caught_up(job: &jobs::Job, key: &str, version: &str) -> Res<Value> {
         }).cloned().collect()
     };
     if recs.is_empty() {
-        return err("Nothing you've installed for that version uses this mod. Add it from the Install page.");
+        return err(NOT_INSTALLED);
     }
     for r in &recs {
         job.log(format!("--- {}", text(&r["name"])));
@@ -692,6 +709,7 @@ pub fn background() {
     every(30, 90, crash::precheck);
     every(40, 45, care::tm_tick);
     every(45, 30, care::sync_tick);
+    every(50, 60, auto_add);
     every(60, 60, share::live_push);
     every(70, 1800, care::pop_count);
     every(90, 3600, || { check_watched(); });
@@ -1013,11 +1031,26 @@ pub fn call(path: &str, b: &Value) -> Res<Value> {
         }
         "/api/instances/remove" => {
             change(|c| { c.0["installs"].as_array_mut().unwrap().retain(|r| r["id"] != s("id").as_str()); Ok(()) })?;
+            safe::finished(&s("id"));
             state()
         }
         "/api/instance/mods" => instance_mods(&s("id")),
         "/api/instance/mod_off" => { turn_off(&s("id"), &s("file"))?; instance_mods(&s("id")) }
         "/api/instance/mod_on" => { turn_on(&s("id"), &s("file"))?; instance_mods(&s("id")) }
+        "/api/problems/keep_ours" => {
+            let i = s("id");
+            Ok(jobs::start(move |j| {
+                let _held = safe::hold(j, &i);
+                let r = install::instance(&i)?;
+                let dir = PathBuf::from(text(&r["path"]));
+                if crash::running_in(dir.parent().unwrap_or(&dir)) {
+                    return err("Minecraft is open, and it keeps its mods in use. Close it, then try again.");
+                }
+                let (gv, l) = (text(&r["version"]), text(&r["loader"]));
+                let n = compat::keep_ours(&dir, &gv, &l);
+                Ok(json!({"off": n, "problems": compat::check_and_fix(j, &dir, &gv, &l, true), "install_id": i, "instance": r["name"]}))
+            }))
+        }
         "/api/unfinished/finish" => safe::finish(&s("id")),
         "/api/unfinished/dismiss" => { safe::finished(&s("id")); state() }
         "/api/library_note/dismiss" => { change(|c| { c.0.as_object_mut().unwrap().shift_remove("library_note"); Ok(()) })?; state() }
@@ -1150,7 +1183,7 @@ pub fn call(path: &str, b: &Value) -> Res<Value> {
         "/api/popular/share" => { change(|c| { c.0["pop_share"] = json!(b["on"] == true); Ok(()) })?; state() }
         "/api/instances/rename" => install::rename(&s("id"), &s("name")).and_then(|m| merge(json!({ "message": m }))),
         "/api/port/info" => porting::info(&s("key"), &s("version"), loader()),
-        "/api/port/start" => Ok(porting::start_job(b, true)),
+        "/api/port/start" => if b["agree"] == true { Ok(porting::start_job(b, true)) } else { err("Tick the box first: porting runs code from this mod's author on your computer.") },
         // building a mod runs its author's code on this computer, so it only starts once you've agreed to that
         "/api/port/start_builtin" => if b["agree"] == true { Ok(porting::start_job(b, false)) } else { err("Tick the box first: porting runs code from this mod's author on your computer.") },
         "/api/ports" => Ok(porting::view()),
@@ -1220,11 +1253,11 @@ pub fn call(path: &str, b: &Value) -> Res<Value> {
         "/api/dev/downloads" => app::downloads(),
         "/api/dev/versions" => app::versions(),
         "/api/dev/versions/unpin" => Ok(json!({"pinned": false})),
-        "/api/dev/tick" if cfg!(debug_assertions) => { if s("what") == "sync" { care::sync_tick() } else { care::tm_tick() } Ok(json!({})) } // tests: don't wait for the clock
+        "/api/dev/tick" if cfg!(debug_assertions) => { match s("what").as_str() { "sync" => care::sync_tick(), "auto" => auto_add(), _ => care::tm_tick() } Ok(json!({})) } // tests: don't wait for the clock
         "/api/dev/debug" => app::debug(&s("action")),
         "/api/dev/notice" => app::publish_notice(b),
         "/api/quit" => {
-            std::thread::spawn(|| { std::thread::sleep(Duration::from_millis(300)); app::shutdown() });
+            app::close_soon(300);
             Ok(json!({"ok": true}))
         }
         _ => err("Not found"),

@@ -47,6 +47,9 @@ pub fn first_run_copy() {
     }
 }
 
+fn previous() -> PathBuf {
+    data_dir().join("config.json.previous")
+}
 /// Copies of your library from the last days, oldest first.
 fn backups() -> Vec<PathBuf> {
     let mut v: Vec<PathBuf> = std::fs::read_dir(data_dir().join("library-backups")).into_iter().flatten().flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|e| e == "json")).collect();
@@ -90,8 +93,10 @@ impl Cfg {
             if std::fs::rename(&path, &aside).is_err() {
                 let _ = std::fs::copy(&path, &aside);
             }
-            let good = backups().into_iter().rev().find_map(|p| Some((read_json(&p).filter(Value::is_object)?, p)));
-            let note = json!({"found": good.is_some(), "from": good.as_ref().map(|g| g.1.file_stem().unwrap_or_default().to_string_lossy().chars().take(16).collect::<String>())});
+            // first the one from just before the last change, then the copies from the last days
+            let good = std::iter::once(previous()).chain(backups().into_iter().rev()).find_map(|p| Some((read_json(&p).filter(|c| c["loadouts"].is_object())?, p)));
+            let when = |p: &PathBuf| std::fs::metadata(p).and_then(|m| m.modified()).ok().map(|t| chrono::DateTime::<chrono::Local>::from(t).format("%Y-%m-%d %H-%M").to_string());
+            let note = json!({"found": good.is_some(), "from": good.as_ref().and_then(|g| when(&g.1))});
             let mut c = good.map(|g| g.0).unwrap_or_else(|| json!({}));
             c["library_note"] = note;
             raw = Some(c);
@@ -150,6 +155,10 @@ impl Cfg {
 
     pub fn save(&self) -> Res<()> {
         keep_copy();
+        let path = data_dir().join("config.json");
+        if path.exists() {
+            let _ = std::fs::copy(&path, previous());
+        }
         write_atomic(&data_dir().join("config.json"), serde_json::to_string_pretty(&self.0).unwrap().as_bytes(), true)?;
         Ok(())
     }
