@@ -81,9 +81,6 @@ input[type=number]{height:42px;padding:0 10px;border-radius:12px;border:1px soli
 #homeUpd,.home-grid > .wide,#homeWatch,#homeWeek{grid-column:1/-1}
 .waits{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,340px),1fr));gap:0 28px;margin-top:8px}
 #watchAll{margin-top:12px}
-.packbar{display:flex;align-items:center;gap:14px;margin:0 0 18px;padding:14px 16px;border-radius:16px;background:color-mix(in srgb,var(--text) 5%,transparent)}
-.packbar img{width:48px;height:48px;border-radius:11px;image-rendering:pixelated;flex:none}
-.packbar b{display:block;font-size:17px}.packbar small{color:var(--muted);font-size:13px}
 @media (min-width:821px){#loBar{display:none}}
 .field-label.qn{display:flex;align-items:center;gap:10px;font-size:15.5px;margin-bottom:12px}
 .qn i{display:grid;place-items:center;width:24px;height:24px;border-radius:50%;font-family:inherit;font-weight:700;font-size:13px;line-height:1;font-style:normal;background:rgb(var(--acc));color:#fff;flex:none}
@@ -101,7 +98,31 @@ input[type=number]{height:42px;padding:0 10px;border-radius:12px;border:1px soli
 .inst{overflow:visible}.inst:has(.menu[open]){position:relative;z-index:20}
 .theme-grid.few > :nth-child(n+11):not(.on):not([aria-checked="true"]){display:none}
 @media (max-width:820px){.nav-gap{display:none}.hero{align-items:flex-start}.hero > img{width:72px;height:72px}}
-.packbar .grow{flex:1;min-width:0}
 .waits .hrow,.waits .hrow:first-child{border-top:1px solid var(--line)}
 .side-packs{gap:2px}
 :root[data-font="pixel"] .page-h .lede{font-weight:400}
+/* messages: one quiet list on Home */
+.msgs:not(:has(.catch)){display:none}
+.msgs{margin:0 0 22px;border-radius:16px;border:1px solid var(--line);background:color-mix(in srgb,var(--stone-2) 80%,transparent);overflow:hidden}
+.msgs .catch{margin:0;padding:11px 10px 11px 14px;gap:12px;border:0;border-radius:0;background:none}
+.msgs > div + div .catch,.msgs .catch + .catch{border-top:1px solid var(--line)}
+.msgs > div:empty + div .catch:first-child{border-top:0}
+.msgs .catch .ico,.msgs .notice .ni{width:34px;height:34px;border-radius:9px}
+.msgs .catch b{font-size:14.5px;font-weight:650}.msgs .catch p{margin:0;font-size:13px}
+.msgs .notice .ni{background:rgb(var(--acc) / .16);color:rgb(var(--acc2))}
+.msgs .x{display:grid;place-items:center;width:34px;height:34px;flex:none;border:0;border-radius:9px;background:none;color:var(--faint);cursor:pointer}
+.msgs .x:hover{color:var(--text);background:rgb(var(--hi) / .07)}
+/* the modpack you're in, right under the title */
+.packline button{display:inline-flex;align-items:center;gap:9px;margin:2px 0 0 -6px;padding:5px 10px 5px 6px;border:0;border-radius:10px;background:none;color:var(--muted);font:inherit;cursor:pointer}
+.packline button:hover{color:var(--text);background:rgb(var(--hi) / .06)}
+.packline img{width:26px;height:26px;border-radius:7px;image-rendering:pixelated}
+.packline b{font-size:15.5px;font-weight:650;color:var(--text)}.packline svg{opacity:.7}
+:root[data-font="pixel"] .packline{font-family:var(--body)}
+/* banners made from the mod's icon, for mods without a picture */
+.dcard .shot .art{position:absolute;inset:0;overflow:hidden;background:linear-gradient(120deg,hsl(var(--h) 45% 26%),hsl(calc(var(--h) + 35) 45% 15%))}
+.dcard .shot .art .wash{position:absolute;inset:-35%;width:170%;height:170%;object-fit:cover;filter:blur(26px) saturate(1.5) brightness(.75)}
+.dcard .shot .art .big{position:absolute;right:7%;top:50%;height:104%;aspect-ratio:1;border-radius:20px;object-fit:cover;transform:translateY(-38%) rotate(-9deg);box-shadow:0 14px 34px -10px rgb(0 0 0 / .6);display:grid;place-items:center;font:800 84px/1 var(--body);color:hsl(var(--h) 60% 82%);background:hsl(var(--h) 40% 34%)}
+.dcard .shot .art img.big{background:none;box-shadow:none;filter:drop-shadow(0 10px 16px rgb(0 0 0 / .55))}
+.dcard .shot > img.pic{z-index:1}
+#homePop{margin-top:26px}
+.page-h .lede{max-width:78ch}

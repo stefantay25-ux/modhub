@@ -1629,15 +1629,7 @@ section.enter > :nth-child(n+6){animation-delay:.2s}
 
   <div class="topbar" id="topbar"><span class="tt" id="topTitle"></span><button class="btn sm quiet top-up" id="topUp" title="Back to the top">Back to top</button></div>
   <main>
-    <div class="newver hidden" id="newVer" role="status">
-      <div class="big" id="newVerNum"></div>
-      <div class="grow"><b id="newVerTitle"></b><p id="newVerText"></p></div>
-      <button class="btn go" id="newVerGo"></button>
-      <button class="btn quiet" id="newVerLater">Not now</button>
-    </div>
-    <div id="noticeBox"></div>
     <div id="crashBox"></div>
-    <div id="catchUp"></div>
     <!-- LIBRARY -->
     <!-- HOME -->
     <section id="tab-home">
@@ -1648,6 +1640,13 @@ section.enter > :nth-child(n+6){animation-delay:.2s}
         </div>
         <div class="actions"><button class="btn" id="homeShare">Share a modpack</button></div>
       </div>
+      <div class="newver hidden" id="newVer" role="status">
+        <div class="big" id="newVerNum"></div>
+        <div class="grow"><b id="newVerTitle"></b><p id="newVerText"></p></div>
+        <button class="btn go" id="newVerGo"></button>
+        <button class="btn quiet" id="newVerLater">Not now</button>
+      </div>
+      <div class="msgs"><div id="catchUp"></div><div id="noticeBox"></div></div>
       <div class="home-grid">
         <section class="card home-upd" id="homeUpd"></section>
         <section class="card" id="homeInst"></section>
@@ -1662,9 +1661,9 @@ section.enter > :nth-child(n+6){animation-delay:.2s}
       <div class="page-h">
         <div>
           <h1>My mods</h1>
-          <p class="lede">The mods in your modpack. Add some here, then press Install to play with them.</p>
+          <div class="packline" id="packBar"></div>
         </div>
-        <div class="actions"><button class="btn" onclick="openImport()">Import mods I already have</button><button class="btn go" data-go="install">Install</button></div>
+        <div class="actions"><button class="btn quiet" id="pbShare">Share</button><button class="btn" onclick="openImport()">Import mods I already have</button><button class="btn go" data-go="install">Install</button></div>
       </div>
 
       <div class="banner warn acc hidden" id="nativeBanner" style="margin:0 0 24px">
@@ -1687,7 +1686,6 @@ section.enter > :nth-child(n+6){animation-delay:.2s}
       <div id="starter" class="hidden" style="margin-bottom:26px"></div>
       <div id="importNote" style="margin-bottom:10px"></div>
 
-      <div class="packbar" id="packBar"></div>
       <div class="lobar" id="loBar" aria-label="Modpacks"></div>
       <div class="seg kindseg" id="kindSeg" role="tablist">
         <button class="on" data-kind="mod" role="tab">Mods</button><button data-kind="resourcepack" role="tab">Resource packs</button><button data-kind="shader" role="tab">Shaders</button>
@@ -3312,8 +3310,7 @@ function renderLoadouts() {
   renderSidePacks();
   const cur = los.find(l => l.id === S.active_loadout);
   if (cur) {
-    $("#packBar").innerHTML = `<img src="${coverSrc(cur)}" alt=""><div class="grow"><b data-no-tr>${esc(cur.name)}</b><small>${los.length > 1 ? "This is the modpack you're changing. Pick another one on the left." : "This is your modpack. Make more with New modpack on the left."}</small></div>
-      <button class="btn sm" id="pbEdit">Rename or change picture</button><button class="btn sm" id="pbShare">Share</button>`;
+    $("#packBar").innerHTML = `<button id="pbEdit" title="Rename or change picture"><img src="${coverSrc(cur)}" alt=""><b data-no-tr>${esc(cur.name)}</b><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16v4z"/></svg></button>`;
     $("#pbEdit").onclick = () => openLoadout(cur.id); $("#pbShare").onclick = () => openShare("give");
   }
   const sel = $("#loSel");
@@ -4055,20 +4052,21 @@ function liveCards() {
 }
 /* ---------- mods that caught up ---------- */
 function renderCatchUp() {
-  const list = S.caught_up || [];
-  const navI = $(".nav[data-tab=instances]");
-  let dot = navI.querySelector(".dot-new");
-  if (list.length && !dot) { navI.insertAdjacentHTML("beforeend", `<span class="dot-new" title="A mod you were waiting for is out"></span>`); $("#navInst").style.display = "none"; }
-  if (!list.length && dot) { dot.remove(); $("#navInst").style.display = ""; }
+  // mods for the same version share one row, so ten at once don't fill the page
+  const list = [], X = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>`;
+  (S.caught_up || []).forEach(c => { const g = list.find(x => x.version === c.version && !!x.auto_added === !!c.auto_added); if (g) g.all.push(c); else list.push({...c, all: [c]}); });
+  const navI = $(".nav[data-tab=home]"), some = list.length || (S.packs || []).some(p => p.update) || (S.live_packs || []).some(l => l.role === "follow" && l.pending && !l.pending.later);
+  let dot = navI.querySelector(".msg-dot");
+  if (some && !dot) navI.insertAdjacentHTML("beforeend", `<span class="dot-new msg-dot" title="Something new for you"></span>`);
+  if (!some && dot) dot.remove();
   $("#catchUp").innerHTML = packCards() + liveCards() + list.map(c => {
     const has = (S.installs || []).some(r => r.version === c.version && !r.export);
-    if (c.auto_added) return `<div class="catch rise" data-ck="${esc(c.key)}|${esc(c.version)}">${ico(c)}
-      <div class="grow"><b>${esc(c.name)} is out for Minecraft ${esc(c.version)}</b><p>ModHub added it to your modpack${has ? " and your " + esc(c.version) + " installed packs" : ""}, like you asked.</p></div>
-      <button class="btn quiet sm" data-cdismiss>OK</button></div>`;
-    return `<div class="catch rise" data-ck="${esc(c.key)}|${esc(c.version)}">${ico(c)}
-      <div class="grow"><b>${esc(c.name)} is now out for Minecraft ${esc(c.version)}</b><p>You were waiting for it${c.release ? `. Version ${esc(c.release)}` : ""}.</p></div>
-      <button class="btn go sm" data-capply>${has ? `Add it to my ${esc(c.version)} installed packs` : `Install for ${esc(c.version)}`}</button>
-      <button class="btn quiet sm" data-cdismiss>Dismiss</button></div>`;
+    const many = c.all.length > 1, names = c.all.slice(0, 4).map(x => x.name).join(", ") + (c.all.length > 4 ? ` and ${c.all.length - 4} more` : "");
+    const title = many ? `${c.all.length} mods are out for Minecraft ${esc(c.version)}` : `${esc(c.name)} is out for Minecraft ${esc(c.version)}`;
+    return `<div class="catch rise" data-ck="${list.indexOf(c)}">${ico(c)}
+      <div class="grow"><b>${title}</b><p>${many ? esc(names) + ". " : ""}${c.auto_added ? `ModHub added ${many ? "them" : "it"} for you.` : many ? "" : "You were waiting for it."}</p></div>
+      ${c.auto_added ? "" : `<button class="btn go sm" data-capply>${has ? (many ? "Add them" : "Add it") : "Install"}</button>`}
+      <button class="x" data-cdismiss title="Dismiss" aria-label="Dismiss">${X}</button></div>`;
   }).join("");
   wirePackCards();
   $$("#catchUp .live-catch").forEach(el => {
@@ -4077,16 +4075,17 @@ function renderCatchUp() {
     el.querySelector("[data-llater]").onclick = async () => { try { S = await api("/api/share/live/later", {loadout: lid}); renderCatchUp(); renderHomeLive(); } catch (e) { toast(e.message); } };
   });
   $$("#catchUp .catch[data-ck]").forEach(el => {
-    const [key, version] = el.dataset.ck.split("|");
-    el.querySelector("[data-cdismiss]").onclick = async () => { S = await api("/api/caught_up/dismiss", {key, version}); renderCatchUp(); };
+    const {all, version} = list[+el.dataset.ck];
+    el.querySelector("[data-cdismiss]").onclick = async () => { for (const c of all) S = await api("/api/caught_up/dismiss", {key: c.key, version}); renderCatchUp(); };
     if (!el.querySelector("[data-capply]")) return;
     el.querySelector("[data-capply]").onclick = async ev => {
       const b = ev.currentTarget;
       if (!(S.installs || []).some(r => r.version === version && !r.export)) { go("install"); renderVersions(version); updateSteps(); return; }
       b.disabled = true; b.innerHTML = `<span class="spin"></span> Adding`;
       try {
-        const {job} = await api("/api/caught_up/apply", {key, version});
-        const res = await follow(job);
+        let res, bad;
+        for (const c of all) { try { res = await follow((await api("/api/caught_up/apply", {key: c.key, version})).job); } catch (e) { bad = e; } }
+        if (!res) throw bad;
         S = await api("/api/state"); renderCatchUp(); renderInstances();
         toast(`Added to ${res.instances.join(", ")}`); burst($("#catchUp") || document.body);
       } catch (e) { toast(e.message); b.disabled = false; b.textContent = "Try again"; }
@@ -4188,6 +4187,7 @@ function renderCrashes() {
     if (di) di.onclick = async () => { S.crashes = (await api("/api/crashes/dismiss", {id})).crashes; renderCrashes(); renderInstances(); };
   });
   const navI = $(".nav[data-tab=instances]");
+  if (!list.length && navI.querySelector(".dot-new")) navI.querySelector(".dot-new").remove();
   if (list.length && !navI.querySelector(".dot-new")) navI.insertAdjacentHTML("beforeend", `<span class="dot-new" title="An installed pack crashed"></span>`);
 }
 function openCrash(id) {
@@ -4944,10 +4944,12 @@ async function loadDiscover() {
     $("#discRetry").onclick = loadDiscover;
   }
 }
-function dcard(m, i, pick, shots) {
-  const art = `<span class="mid">${ico(m)}</span>`;
-  return `<div class="dcard ${shots ? "has-shot" : ""} ${pick ? "pick" : ""}" data-dk="${i}" role="button" tabindex="0" aria-label="${esc(m.name)}">
-    ${shots ? "" : "<!--"}<div class="shot ${safeUrl(m.shot) ? "" : "empty"}">${safeUrl(m.shot) ? `<img src="${esc(m.shot)}" alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer" onerror="this.parentElement.classList.add('empty');this.remove()">` : ""}${art}</div>${shots ? "" : "-->"}
+const hue = t => [...String(t || "?")].reduce((h, c) => (h * 31 + c.charCodeAt(0)) % 360, 7);
+function dcard(m, i, pick) {
+  const ic = safeUrl(m.icon) ? esc(m.icon) : "", shot = safeUrl(m.shot);
+  const art = `<span class="art" style="--h:${hue(m.name)}">${ic ? `<img class="wash" src="${ic}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.remove()"><img class="big" src="${ic}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.remove()">` : `<i class="big">${esc((m.name || "?")[0])}</i>`}</span>`;
+  return `<div class="dcard has-shot ${pick ? "pick" : ""}" data-dk="${i}" role="button" tabindex="0" aria-label="${esc(m.name)}">
+    <div class="shot">${art}${shot ? `<img class="pic" src="${esc(m.shot)}" alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer" onerror="this.remove()">` : ""}</div>
     <div class="top">${ico(m)}<div style="min-width:0"><div class="nm">${esc(m.name)}</div><div class="by">${m.author ? "by " + esc(m.author) : "Modrinth"}</div></div></div>
     ${pick && m.why ? `<div class="why"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7"/><path d="M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7"/></svg><span>${esc(m.why)}</span></div>` : `<div class="ds">${esc(m.desc)}</div>`}
     <div class="ft"><span>${fmt(m.downloads)} downloads</span>${isFav(m) ? `<span class="added"><svg width="13" height="13" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="2.4"><path d="M2 7.5l3 3 7-7"/></svg>Added</span>` : `<button class="btn sm go" data-dadd>Add</button>`}</div>
@@ -4959,8 +4961,7 @@ function renderDiscover() {
   const all = [];
   const sec = (title, small, list, pick) => {
     if (!list || !list.length) return "";
-    const shots = list.filter(m => safeUrl(m.shot)).length >= list.length / 2;
-    return `<div class="disc-sec"><h3>${title}<small>${small}</small></h3><div class="dgrid">${list.map(m => { all.push(m); return dcard(m, all.length - 1, pick, shots); }).join("")}</div></div>`;
+    return `<div class="disc-sec"><h3>${title}<small>${small}</small></h3><div class="dgrid">${list.map(m => { all.push(m); return dcard(m, all.length - 1, pick); }).join("")}</div></div>`;
   };
   const ids = new Set((d.popular || []).map(m => m.id));
   let h = sec("Goes well with your mods", "Picked for what you already have", d.picks, true)
@@ -5665,9 +5666,10 @@ function renderNotice(n, preview) {
   n = n || (S && S.notice);
   const box = $("#noticeBox"); if (!box) return;
   if (!n || !n.text) { box.innerHTML = ""; return; }
-  box.innerHTML = `<div class="notice ${preview ? "preview" : ""}" role="status"><span class="ni"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 11v2a1 1 0 0 0 1 1h2l5 4V6L6 10H4a1 1 0 0 0-1 1z"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/></svg></span>
+  if (preview) go("home");
+  box.innerHTML = `<div class="catch notice ${preview ? "preview" : ""}" role="status"><span class="ni"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 11v2a1 1 0 0 0 1 1h2l5 4V6L6 10H4a1 1 0 0 0-1 1z"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/></svg></span>
     <div class="grow">${esc(n.text)}${preview ? ` <b style="color:var(--muted)">(preview, only you can see this)</b>` : ""}</div>
-    ${safeUrl(n.link) ? `<a class="btn sm" href="${esc(n.link)}" target="_blank" rel="noopener">${esc((n.label || "").trim() || "Learn more")}</a>` : ""}<button class="btn sm quiet" id="noticeX">${preview ? "Close preview" : "Dismiss"}</button></div>`;
+    ${safeUrl(n.link) ? `<a class="btn sm" href="${esc(n.link)}" target="_blank" rel="noopener">${esc((n.label || "").trim() || "Learn more")}</a>` : ""}<button class="x" id="noticeX" title="${preview ? "Close preview" : "Dismiss"}" aria-label="${preview ? "Close preview" : "Dismiss"}"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>`;
   $("#noticeX").onclick = async () => { if (!preview) { await api("/api/notice/dismiss").catch(() => {}); S.notice = null; } renderNotice(); };
 }
 
