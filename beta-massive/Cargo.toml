@@ -1,6 +1,6 @@
 [package]
 name = "modhub"
-version = "5.0.0-beta.6"
+version = "5.0.0"
 edition = "2021"
 description = "All your Minecraft mods in one place."
 license-file = "LICENSE"
@@ -27,6 +27,9 @@ arboard = { version = "3", default-features = false }
 [target.'cfg(not(target_os = "linux"))'.dependencies]
 wry = "0.53"
 tao = "0.34"
+
+[target.'cfg(windows)'.build-dependencies]
+winresource = "0.1"
 
 [profile.release]
 opt-level = "s"

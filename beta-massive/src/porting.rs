@@ -824,20 +824,49 @@ fn passes(jar: &Path, gv: &str, loader: &str, game: &classes::Game) -> Res<Vec<S
     if !m.accepts(gv, loader) {
         return Ok(vec![format!("it still says it isn't for Minecraft {gv}")]);
     }
-    classes::check(jar, game)
+    let mut bad = classes::check(jar, game)?;
+    // the smaller mods packed inside whose limit was in the way too
+    let mut z = zip::ZipArchive::new(fs::File::open(jar)?).map_err(|_| UserError("That mod's file couldn't be read.".into()))?;
+    for n in z.file_names().filter(|n| n.starts_with(LOOSE)).map(String::from).collect::<Vec<_>>() {
+        let mut t = tempfile::NamedTempFile::new()?;
+        std::io::copy(&mut z.by_name(&n).map_err(|_| UserError("That mod's file couldn't be read.".into()))?, &mut t)?;
+        bad.extend(classes::check(t.path(), game)?);
+    }
+    Ok(bad)
 }
+/// How a packed-in mod is named when its own limit had to change.
+const LOOSE: &str = "META-INF/jars/modhub-";
 
 /// Step 1: often the mod would work fine and only its version limit is in the way. Make a copy with that limit loosened.
-fn loosen(from: &Path, to: &Path, gv: &str) -> Res<bool> {
+fn loosen(from: &Path, to: &Path, gv: &str, loader: &str) -> Res<bool> {
     let bad = |e: zip::result::ZipError| UserError(format!("That mod's file couldn't be read. ({e})"));
     let mut z = zip::ZipArchive::new(fs::File::open(from)?).map_err(bad)?;
     let mut w = zip::ZipWriter::new(fs::File::create(to)?);
     let mut changed = false;
-    for i in 0..z.len() {
+    let mut inside: Vec<(String, String)> = vec![];
+    // the list of what's packed inside is written last, once their names are known
+    let mut order: Vec<usize> = (0..z.len()).collect();
+    order.sort_by_key(|i| z.name_for_index(*i).is_some_and(|n| n == "fabric.mod.json" || n == "quilt.mod.json"));
+    for i in order {
         let f = z.by_index_raw(i).map_err(bad)?;
         let name = f.name().to_string();
         // the author's signature can't match a changed copy, and Java refuses a file with a broken one
         if re!(r"^META-INF/[^/]+\.(SF|RSA|DSA|EC)$").is_match(&name) {
+            continue;
+        }
+        if name.ends_with(".jar") && name.starts_with("META-INF/jars/") {
+            drop(f);
+            let (a, b) = (tempfile::NamedTempFile::new()?, tempfile::NamedTempFile::new()?);
+            std::io::copy(&mut z.by_index(i).map_err(bad)?, &mut fs::File::create(a.path())?)?;
+            let m = crate::compat::jar_meta(a.path());
+            if m.main.is_some() && !m.accepts(gv, loader) && loosen(a.path(), b.path(), gv, loader)? {
+                let to = format!("{LOOSE}{}", &name["META-INF/jars/".len()..]);
+                w.start_file(&to, zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored)).map_err(bad)?;
+                std::io::copy(&mut fs::File::open(b.path())?, &mut w)?;
+                inside.push((name, to));
+            } else {
+                w.raw_copy_file(z.by_index_raw(i).map_err(bad)?).map_err(bad)?;
+            }
             continue;
         }
         let json_meta = name == "fabric.mod.json" || name == "quilt.mod.json";
@@ -849,6 +878,21 @@ fn loosen(from: &Path, to: &Path, gv: &str) -> Res<bool> {
         let Some(t) = zread_any(&mut z, &name) else { return Ok(false) };
         let new = if json_meta {
             let Some(mut v) = loose_json(&t) else { return Ok(false) };
+            for j in v.get_mut("jars").and_then(Value::as_array_mut).into_iter().flatten() {
+                if let Some((_, to)) = inside.iter().find(|x| j["file"] == x.0.as_str()) {
+                    j["file"] = json!(to);
+                }
+            }
+            for j in v.get_mut("quilt_loader").and_then(|q| q.get_mut("jars")).and_then(Value::as_array_mut).into_iter().flatten() {
+                if let Some((_, to)) = inside.iter().find(|x| *j == x.0.as_str()) {
+                    *j = json!(to);
+                }
+            }
+            for k in ["breaks", "conflicts"] {
+                if let Some(o) = v.get_mut(k).and_then(Value::as_object_mut) {
+                    o.shift_remove("minecraft");
+                }
+            }
             if name == "fabric.mod.json" {
                 if v["depends"]["minecraft"].is_null() {
                     changed = true;
@@ -965,7 +1009,7 @@ fn work(id: &str, run: &Run, resume: bool) -> Result<(), Stop> {
                 let tmp = tempfile::tempdir().map_err(UserError::from)?;
                 let (a, b) = (tmp.path().join("original.jar"), tmp.path().join("port.jar"));
                 download(&text(&f["url"]), &a, f["hashes"]["sha1"].as_str())?;
-                if loosen(&a, &b, &gv)? {
+                if loosen(&a, &b, &gv, &loader)? {
                     let bad = passes(&b, &gv, &loader, g)?;
                     if bad.is_empty() {
                         let n = text(&f["filename"]).trim_end_matches(".jar").to_string();
@@ -997,7 +1041,11 @@ fn work(id: &str, run: &Run, resume: bool) -> Result<(), Stop> {
                 let v = if version_tuple(&gv) >= version_tuple("26.1") { 25 } else { 21 };
                 let j = java(v, &|m| step(id, m))?;
                 let mut t = Tools { id, folder: folder.clone(), repo: repo.clone(), java: Some(j), run };
-                let (ok, _) = t.build("build")?;
+                let (ok, said) = t.build("build")?;
+                if !ok {
+                    let why: Vec<&str> = said.lines().filter(|l| re!(r"(?i)error:|what went wrong|could not|unsupported|not found|failed").is_match(l)).take(12).collect();
+                    update(id, json!({"log": cut(&why.join(" / "), 900)}));
+                }
                 if halted() {
                     return Err(Stop::Halt);
                 }

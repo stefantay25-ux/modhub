@@ -41,6 +41,11 @@ def mod(pid, body, extra=None, repo=None):
     F.P[pid]["source_url"] = repo or ""
     F.ver(pid, "1.0", "2024-01-01", pack(c, "m/", **{"fabric.mod.json": json.dumps(F.fm(pid.lower(), "1.0", depends={"minecraft": "~1.20.1", "fabricloader": "*"})), "META-INF/X.SF": "sig"}), gvs=("1.20.1",))
 mod("FINE", "void f() { Pig p = Pig.make(); p.tick(); p.hurt(2); p.hp = 3; p.hashCode(); }")
+mod("LISTS", "Pig[] f(Pig p, int a, int b, String s) { Pig.make().tick(); return null; }", {"m/L.java": "package m; public interface L { void go(net.minecraft.Pig p, int a, int b, int c, String s, java.util.List<net.minecraft.Pig> l); }"})
+inner = pack(javac("inner", {"i/I.java": "package i; public class I { void f() { net.minecraft.Pig.make().tick(); } }"}, str(O)), "i/", **{"fabric.mod.json": json.dumps(F.fm("inner", "1.0", depends={"minecraft": "1.20.1"}))})
+F.proj("NEST", "nest", "Nest"); F.P["NEST"]["source_url"] = ""
+z_ = io.BytesIO(); z = zipfile.ZipFile(z_, "w"); z.writestr("META-INF/jars/inner.jar", inner); z.writestr("fabric.mod.json", json.dumps({**F.fm("nest", "1.0", depends={"minecraft": "~1.20.1"}), "breaks": {"minecraft": ">1.20.1"}, "jars": [{"file": "META-INF/jars/inner.jar"}]})); z.close()
+F.ver("NEST", "1.0", "2024-01-01", z_.getvalue(), gvs=("1.20.1",))
 mod("LOST", "void f() { new Gone(); }")
 mod("MOVED", "void f() { Pig.make().oink(); }", repo="https://github.com/x/moved")
 imp = "package m; import org.spongepowered.asm.mixin.*; import org.spongepowered.asm.mixin.injection.*; import net.minecraft.*; "
@@ -94,6 +99,8 @@ try:
     # built-in porting
     p = port("FINE"); check("only the version limit was in the way", p["status"] == "built" and p.get("how") == "limit" and "Unofficial" in p["notes"], p)
     z = zipfile.ZipFile(p["jar"]); m = json.loads(z.read("fabric.mod.json")); check("the copy's limit now includes this version", GV in m["depends"]["minecraft"] and "META-INF/X.SF" not in z.namelist() and m["id"] == "fine", m)
+    p = port("LISTS"); check("a list of types isn't mistaken for something missing", p["status"] == "built", (p, (Path(p["dir"]) / "CHANGED_IN_GAME.txt").read_text() if (Path(p["dir"]) / "CHANGED_IN_GAME.txt").exists() else ""))
+    p = port("NEST"); check("a mod packed inside another gets its limit changed too", p["status"] == "built", p); z = zipfile.ZipFile(p["jar"]); m = json.loads(z.read("fabric.mod.json")); j = m["jars"][0]["file"]; check("and the outer one points at the changed copy", j in z.namelist() and GV in str(json.loads(zipfile.ZipFile(io.BytesIO(z.read(j))).read("fabric.mod.json"))["depends"]["minecraft"]) and "minecraft" not in m["breaks"], (m, z.namelist()))
     p = port("MIXOK"); check("a mixin whose targets are still there passes", p["status"] == "built", p)
     p = port("LOST"); check("a missing class is caught, and with no source it stops", p["status"] == "failed" and "source" in p["error"], p); txt = (Path(p["dir"]) / "CHANGED_IN_GAME.txt").read_text(); check("and it names what's gone", "net.minecraft.Gone" in txt, txt)
     p = port("MIXBAD"); txt = (Path(p["dir"]) / "CHANGED_IN_GAME.txt").read_text(); check("a mixin's missing hook, field and call are all caught", p["status"] == "failed" and all(x in txt for x in ("Pig.oink", "Pig.gone", "Gone")), txt)

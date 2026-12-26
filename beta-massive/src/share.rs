@@ -318,7 +318,7 @@ pub fn register() {
     if cfg().0["links"] != true {
         return;
     }
-    let Ok(exe) = std::env::current_exe() else { return };
+    let Ok(exe) = crate::me() else { return };
     let exe = exe.to_string_lossy().into_owned();
     if cfg!(windows) {
         let run = format!("\"{exe}\" \"%1\"");

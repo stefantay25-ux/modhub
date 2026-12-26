@@ -1,3 +1,4 @@
-target/
-parity/rules.jsonl
 __pycache__/
+dist/
+parity/rules.jsonl
+target/

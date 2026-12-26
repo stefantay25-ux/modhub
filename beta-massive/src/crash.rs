@@ -351,7 +351,13 @@ fn running() -> Vec<String> {
         // no answer: go by the window titles
         if t.trim().is_empty() { out(Command::new("tasklist").args(["/V", "/FO", "CSV", "/NH"])).lines().filter(|l| java(l)).collect::<Vec<_>>().join("\n") } else { t }
     } else {
-        out(Command::new("ps").args(["-axo", "command"])).lines().filter(|l| l.contains("java")).collect::<Vec<_>>().join("\n")
+        // only programs that are Java themselves: another program may just have those words in what it was asked to do
+        let split = |t: &str| t.lines().filter_map(|l| l.trim_start().split_once(' ').map(|(p, c)| (p.to_string(), c.trim().to_string()))).collect::<Vec<_>>();
+        let java: Vec<String> = split(&out(Command::new("ps").args(["-axo", "pid=,comm="]))).into_iter().filter(|(_, c)| matches!(c.rsplit('/').next(), Some("java" | "javaw"))).map(|x| x.0).collect();
+        if java.is_empty() {
+            return vec![];
+        }
+        split(&out(Command::new("ps").args(["-axo", "pid=,command="]))).into_iter().filter(|(p, _)| java.contains(p)).map(|x| x.1).collect::<Vec<_>>().join("\n")
     };
     lines.replace('\\', "/").lines().filter(|l| is_game(l)).map(String::from).collect()
 }

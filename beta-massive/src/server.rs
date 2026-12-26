@@ -117,6 +117,7 @@ fn handle(mut r: Request, port: u16) {
             if path == "/" {
                 let given = q.split('&').find_map(|p| p.strip_prefix("t=")).unwrap_or("");
                 if same(given, token()) {
+                    crate::app::page_opened();
                     return send(r, 200, page().into_bytes(), "text/html; charset=utf-8", &[]);
                 }
                 // only navigations the browser itself started get the key; websites can't fake this header
@@ -181,6 +182,11 @@ pub fn run(open: bool, code: Option<String>) {
         }
         return;
     }
+    if let Err(e) = crate::move_in::take_over(std::env::args().any(|a| a == "--after-restart")) {
+        crate::app::log(&e.0);
+        std::process::exit(1);
+    }
+    crate::move_in::first_time();
     let want: u16 = std::env::var("MODHUB_PORT").ok().and_then(|p| p.parse().ok()).unwrap_or(0);
     let srv = match Server::http(("127.0.0.1", want)) {
         Ok(s) => Arc::new(s),
@@ -191,8 +197,11 @@ pub fn run(open: bool, code: Option<String>) {
     };
     let port = srv.server_addr().to_ip().map(|a| a.port()).unwrap_or(want);
     let url = format!("http://127.0.0.1:{port}/?t={}", token());
-    println!("ModHub {} ({}) is running at {url}", crate::APP_VERSION, crate::RELEASE_NAME);
+    crate::app::log(&format!("ModHub {} is running", crate::APP_VERSION));
+    println!("{url}");
     let _ = write_atomic(&data_dir().join("port"), port.to_string().as_bytes(), true);
+    crate::move_in::running(port, token());
+    std::thread::spawn(crate::move_in::settled);
     std::thread::spawn(api::background);
     if let Some(c) = code {
         share::incoming(&c);

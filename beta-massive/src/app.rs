@@ -109,6 +109,12 @@ pub fn close_soon(ms: u64) {
     }
 }
 
+/// For the log: how long it took until the window asked for its page.
+pub fn page_opened() {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| log(&format!("The page opened after {:.2}s{}", crate::started().elapsed().as_secs_f32(), if NATIVE.load(Ordering::SeqCst) { ", in ModHub's own window" } else { "" })));
+}
+
 pub fn focus() -> bool {
     if CLOSING.swap(false, Ordering::SeqCst) {
         RELOAD.store(true, Ordering::SeqCst); // the page may already say goodbye
@@ -133,7 +139,7 @@ fn native(url: &str) {
         Ok(w) => w,
         Err(e) => return log(&format!("The window couldn't open: {e}")),
     };
-    let mut ctx = wry::WebContext::new(Some(data_dir().join("webview")));
+    let mut ctx = wry::WebContext::new(Some(data_dir().join("webview5")));
     let home = url.split("/?").next().unwrap_or(url).to_string();
     let outside = |u: &str| if u.starts_with("https://") || u.starts_with("http://") || u.starts_with("mailto:") { open_url(u) };
     let view = wry::WebViewBuilder::new_with_web_context(&mut ctx)
@@ -153,6 +159,17 @@ fn native(url: &str) {
     el.run(move |ev, _, flow| {
         *flow = ControlFlow::Wait;
         match ev {
+            #[cfg(target_os = "macos")]
+            Event::Opened { urls } => {
+                let args: Vec<String> = urls.iter().map(|u| if u.scheme() == "file" { u.to_file_path().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default() } else { u.to_string() }).collect();
+                if let Some(c) = share::code_from_args(&args) {
+                    share::incoming(&c);
+                    let _ = view.evaluate_script("window.checkPending && checkPending(false)");
+                }
+                win.set_visible(true); win.set_minimized(false); win.set_focus();
+            }
+            #[cfg(target_os = "macos")]
+            Event::Reopen { .. } => { win.set_visible(true); win.set_focus(); }
             Event::UserEvent(()) => {
                 if RELOAD.swap(false, Ordering::SeqCst) {
                     let _ = view.load_url(&start);
@@ -172,6 +189,7 @@ fn native(url: &str) {
 pub const WAIT: Duration = Duration::from_secs(900);
 pub fn shutdown() -> ! {
     crate::safe::settle(WAIT, || true);
+    crate::move_in::not_running();
     let _ = fs::remove_file(data_dir().join("port"));
     drop(cfg()); // let a save that's under way finish
     std::process::exit(0)
@@ -181,7 +199,8 @@ pub fn restart() {
         std::thread::sleep(Duration::from_millis(1200));
         crate::safe::settle(WAIT, || true);
         let _ = fs::remove_file(data_dir().join("port"));
-        if let Ok(e) = std::env::current_exe() {
+        crate::move_in::not_running();
+        if let Ok(e) = crate::me() {
             let _ = Command::new(e).arg("--after-restart").spawn();
         }
         shutdown()
@@ -193,8 +212,68 @@ pub fn restart() {
 fn applications() -> PathBuf {
     home().join(".local/share/applications")
 }
+/// Shortcuts lead to a copy that won't be tidied away with your downloads.
+fn lasting_copy() -> Res<PathBuf> {
+    let me = crate::me()?;
+    let l = me.to_string_lossy().to_lowercase();
+    let temporary = l.contains("downloads") || me.starts_with(std::env::temp_dir()) || dirs_like(&me, "desktop");
+    if cfg!(target_os = "macos") || !temporary {
+        return Ok(me);
+    }
+    let to = install_dir().join("5").join(if cfg!(windows) { "ModHub.exe" } else { "ModHub" });
+    fs::create_dir_all(to.parent().unwrap())?;
+    let tmp = to.with_extension("copy");
+    fs::copy(&me, &tmp)?;
+    fs::rename(&tmp, &to)?;
+    Ok(to)
+}
+fn dirs_like(p: &Path, n: &str) -> bool {
+    p.parent().and_then(Path::file_name).is_some_and(|d| d.to_string_lossy().eq_ignore_ascii_case(n))
+}
+/// Where ModHub puts itself: next to the older app, which lives in the same folder.
+pub fn install_dir() -> PathBuf {
+    if cfg!(windows) {
+        std::env::var_os("LOCALAPPDATA").map(PathBuf::from).unwrap_or(home().join(r"AppData\Local")).join("Programs").join("ModHub")
+    } else {
+        home().join(".local/share/ModHub")
+    }
+}
+/// Make the shortcuts that already exist open this command. The test version's own shortcut goes away.
+pub fn point_shortcuts(cmd: &[String]) -> Res<()> {
+    let Some((exe, args)) = cmd.split_first() else { return Ok(()) };
+    let args = args.iter().map(|a| format!("\"{a}\"")).collect::<Vec<_>>().join(" ");
+    if cfg!(windows) {
+        let ps = "$ws = New-Object -ComObject WScript.Shell; \
+            foreach ($d in @([Environment]::GetFolderPath('Desktop'), [Environment]::GetFolderPath('Programs'), (Join-Path $env:APPDATA 'Microsoft\\Internet Explorer\\Quick Launch\\User Pinned\\TaskBar'))) { \
+            $b = Join-Path $d 'ModHub Beta Massive.lnk'; $p = Join-Path $d 'ModHub.lnk'; \
+            if (Test-Path $b) { if (Test-Path $p) { Remove-Item $b } else { Move-Item $b $p } } \
+            if (Test-Path $p) { $s = $ws.CreateShortcut($p); if ($s.TargetPath -like '*modhub*' -or $s.TargetPath -like '*python*') { \
+            $s.TargetPath = $env:MH_TARGET; $s.Arguments = $env:MH_ARGS; $s.WorkingDirectory = $env:MH_DIR; $s.IconLocation = $env:MH_ICON; $s.Save() } } }";
+        let icon = if args.is_empty() { PathBuf::from(exe) } else { data_dir().join("icons").join("modhub.ico") };
+        let dir = Path::new(exe).parent().unwrap_or(Path::new("")).to_path_buf();
+        let o = quiet(Command::new("powershell").args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", ps]).env("MH_TARGET", exe).env("MH_ARGS", &args).env("MH_DIR", dir).env("MH_ICON", icon)).output()?;
+        if !o.status.success() {
+            return err(String::from_utf8_lossy(&o.stderr).trim().chars().take(300).collect::<String>());
+        }
+    } else if cfg!(target_os = "linux") {
+        for d in [applications(), home().join("Desktop")] {
+            let (b, p) = (d.join("modhub-beta-massive.desktop"), d.join("modhub.desktop"));
+            if b.exists() {
+                if p.exists() { fs::remove_file(&b)? } else { fs::rename(&b, &p)? }
+            }
+            if let Ok(t) = fs::read_to_string(&p) {
+                let run = format!("Exec=\"{exe}\"{}{args}", if args.is_empty() { "" } else { " " });
+                let t: Vec<String> = t.lines().map(|l| if l.starts_with("Exec=") { run.clone() } else { l.replace("ModHub Beta Massive", "ModHub") }).collect();
+                write_atomic(&p, (t.join("\n") + "\n").as_bytes(), false)?;
+                #[cfg(unix)]
+                fs::set_permissions(&p, std::os::unix::fs::PermissionsExt::from_mode(0o755))?;
+            }
+        }
+    }
+    Ok(())
+}
 pub fn shortcuts() -> Res<Value> {
-    let exe = std::env::current_exe()?;
+    let exe = lasting_copy()?;
     if cfg!(windows) {
         let ps = "$ws = New-Object -ComObject WScript.Shell; foreach ($d in @([Environment]::GetFolderPath('Desktop'), [Environment]::GetFolderPath('Programs'))) { \
             $s = $ws.CreateShortcut((Join-Path $d ($env:MH_NAME + '.lnk'))); $s.TargetPath = $env:MH_TARGET; $s.WorkingDirectory = $env:MH_DIR; $s.IconLocation = $env:MH_TARGET; \
@@ -234,13 +313,27 @@ fn mine() -> (Vec<PathBuf>, Vec<PathBuf>) {
     } else if cfg!(target_os = "linux") {
         f.extend([applications().join(desktop_name()), h.join("Desktop").join(desktop_name())]);
     }
-    if let Ok(e) = std::env::current_exe() {
+    let ours = |p: &Path| p.file_name().is_some_and(|n| n.to_string_lossy().to_lowercase().contains("modhub"));
+    f.extend(list(&cfg().0["app_copies"]).iter().map(|x| PathBuf::from(text(x))).filter(|p| ours(p) && p.is_file()));
+    if let Ok(e) = crate::me() {
         if e.file_name().is_some_and(|n| n.to_string_lossy().to_lowercase().contains("modhub")) && !e.components().any(|c| c.as_os_str() == "target") {
             f.push(e);
         }
     }
     f.retain(|p| p.exists());
-    (f, vec![data_dir()].into_iter().filter(|p| p.exists()).collect())
+    let mut d = vec![data_dir()];
+    if std::env::var_os("MODHUB_DATA").is_none() {
+        d.push(home().join(".modhub-beta-massive"));
+    }
+    if !cfg!(target_os = "macos") {
+        d.push(install_dir());
+    } else if let Some(app) = bundle().filter(|a| ours(a)) {
+        d.push(app);
+        f.clear();
+    }
+    f.sort();
+    f.dedup();
+    (f, d.into_iter().filter(|p| p.exists()).collect())
 }
 /// What can't be downloaded again: backups of your worlds and settings, and mods you added as files.
 fn only_yours() -> Vec<(&'static str, PathBuf)> {
@@ -309,17 +402,16 @@ pub fn check_update() -> Value {
     let _ = c.save();
     r
 }
-pub fn apply_update() -> Res<Value> {
+pub fn apply_update(now: bool) -> Res<Value> {
     let u = update_found();
     let url = text(&u["url"]);
     if !url.starts_with(&format!("https://github.com/{REPO}/releases/download/")) {
         return err("You're on the newest version.");
     }
-    if cfg!(target_os = "macos") {
-        open_url(&format!("https://github.com/{REPO}/releases/latest"));
-        return err("Download the new version from the page that just opened, and replace ModHub in Applications.");
+    if crate::jobs::busy() {
+        return err("Wait until ModHub has finished what it's doing, then try again.");
     }
-    let me = std::env::current_exe()?;
+    let me = crate::me()?;
     let dir = data_dir().join("updates");
     fs::create_dir_all(&dir)?;
     let file = dir.join(asset());
@@ -328,6 +420,27 @@ pub fn apply_update() -> Res<Value> {
     if u["digest"].as_str() != Some(&format!("sha256:{sum}")) {
         let _ = fs::remove_file(&file);
         return err("The download didn't match what GitHub says it should be, so ModHub didn't install it. Try again later.");
+    }
+    if cfg!(target_os = "macos") {
+        let Some(app) = bundle() else { return err("Download the new version from ModHub's website, and put it in Applications.") };
+        let out = dir.join("mac");
+        let _ = fs::remove_dir_all(&out);
+        let ok = Command::new("ditto").args(["-x", "-k"]).arg(&file).arg(&out).status().is_ok_and(|s| s.success());
+        let new = out.join("ModHub.app");
+        if !ok || !works(&new.join("Contents/MacOS/ModHub")) {
+            return err("The new version doesn't open on this Mac, so ModHub didn't install it.");
+        }
+        let old = dir.join("ModHub before.app");
+        let _ = fs::remove_dir_all(&old);
+        let mv = |a: &Path, b: &Path| Command::new("mv").arg(a).arg(b).status().is_ok_and(|s| s.success());
+        if !mv(&app, &old) {
+            return err("ModHub can't change the folder it's in. Download the new version from its website, and put it in Applications.");
+        }
+        if !mv(&new, &app) {
+            mv(&old, &app);
+            return err("The new version couldn't be put in place, so ModHub kept this one.");
+        }
+        return updated(&u, now);
     }
     let new = if file.extension().is_some_and(|e| e == "gz") {
         let mut a = tar::Archive::new(flate2::read::GzDecoder::new(fs::File::open(&file)?));
@@ -352,6 +465,10 @@ pub fn apply_update() -> Res<Value> {
     fs::copy(&new, &next)?;
     #[cfg(unix)]
     fs::set_permissions(&next, std::os::unix::fs::PermissionsExt::from_mode(0o755))?;
+    if !works(&next) {
+        let _ = fs::remove_file(&next);
+        return err("The new version doesn't open on this computer, so ModHub didn't install it.");
+    }
     let _ = fs::remove_file(&old);
     fs::rename(&me, &old)?;
     if let Err(e) = fs::rename(&next, &me) {
@@ -359,20 +476,61 @@ pub fn apply_update() -> Res<Value> {
         return Err(e.into());
     }
     let _ = fs::remove_file(new);
+    updated(&u, now)
+}
+fn updated(u: &Value, now: bool) -> Res<Value> {
     {
         let mut c = cfg();
         c.0["just_updated"] = json!({"from": APP_VERSION, "to": u["version"]});
         c.save()?;
     }
-    restart();
-    Ok(json!({"version": u["version"], "restarting": true}))
+    if now {
+        restart();
+    } else {
+        *FOUND.lock().unwrap() = None;
+        log(&format!("ModHub {} is in place. It opens next time.", text(&u["version"])));
+    }
+    Ok(json!({"version": u["version"], "restarting": now}))
+}
+/// A new version is started once, just to see that it runs here, before it replaces this one.
+fn works(exe: &Path) -> bool {
+    quiet(Command::new(exe).arg("--self-test")).output().is_ok_and(|o| o.status.success() && String::from_utf8_lossy(&o.stdout).contains("ModHub "))
+}
+/// ModHub.app, when this runs from one.
+fn bundle() -> Option<PathBuf> {
+    let e = crate::me().ok()?;
+    e.ancestors().nth(3).filter(|a| a.extension().is_some_and(|x| x == "app")).map(Path::to_path_buf)
+}
+/// Automatic updates: a new version is put in place quietly, and opens the next time you start ModHub.
+pub fn auto_update() {
+    if check_update()["status"] != "available" || cfg().0["update_auto"] == false {
+        return;
+    }
+    let u = update_found();
+    if u.is_null() || text(&cfg().0["update_tried"]) == text(&u["version"]) || crate::jobs::busy() {
+        return;
+    }
+    {
+        let mut c = cfg();
+        c.0["update_tried"] = u["version"].clone(); // once each. After that it's up to the button in Settings
+        let _ = c.save();
+    }
+    if let Err(e) = apply_update(false) {
+        log(&format!("The update didn't go in: {}", e.0));
+    }
+}
+pub fn own_backup() -> bool {
+    crate::me().is_ok_and(|e| e.with_extension("old").exists())
 }
 pub fn has_backup() -> bool {
-    std::env::current_exe().is_ok_and(|e| e.with_extension("old").exists())
+    own_backup() || crate::move_in::can_go_back()
 }
 pub fn undo_update() -> Res<Value> {
-    let me = std::env::current_exe()?;
+    let me = crate::me()?;
     let old = me.with_extension("old");
+    if !old.exists() && crate::move_in::can_go_back() {
+        return crate::move_in::go_back();
+    }
     if !old.exists() {
         return err("There's no earlier version to go back to.");
     }

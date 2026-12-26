@@ -1,0 +1,3 @@
+# Windows: everything ModHub needs is inside the one file, so it doesn't depend on Microsoft's runtime being installed
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]

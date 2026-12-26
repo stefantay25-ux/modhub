@@ -1879,7 +1879,7 @@ section.enter{animation:pageIn2 .22s var(--ease-out)}
           <div class="card-h"><span class="card-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-3-6.7L21 8"/><path d="M21 3v5h-5"/></svg></span><div><h3>Updates</h3><p id="updText"></p></div></div>
           <button class="linkbtn hidden" id="updPeek"></button>
           <p class="help" id="updSourceStatus" style="margin:0"></p>
-          <label class="check hidden" style="margin:0"><input type="checkbox" id="updAuto" checked> Install updates by itself when ModHub starts</label>
+          <label class="check" style="margin:0"><input type="checkbox" id="updAuto" checked> Update by itself. New versions open the next time you start ModHub</label>
           <div class="actions">
             <button class="btn go hidden" id="updApply">Update now</button>
             <button class="btn" id="updCheck">Check for updates</button>
@@ -3118,10 +3118,11 @@ $("#nativeLater").onclick = () => { S.native_prompt_dismissed = true; renderWind
 /* ---------- updates ---------- */
 function renderUpdateBits() {
   const u = S.update;
-  $("#verLabel").textContent = "ModHub " + (S.release_name ? S.version.split("-")[0] + " " + S.release_name : S.version);
+  $("#verLabel").textContent = "ModHub " + S.version;
   $("#updPill").classList.toggle("hidden", !u);
   $("#updApply").classList.toggle("hidden", !u);
   $("#updUndo").classList.toggle("hidden", !S.has_backup);
+  $("#updUndo").textContent = S.back_to_4 ? "Go back to ModHub 4.9" : "Go back to the previous version";
   const setNav = $(".nav[data-tab=settings]");
   let dot = setNav.querySelector(".dot-new");
   if (u && !dot) setNav.insertAdjacentHTML("beforeend", `<span class="dot-new" title="Update ready"></span>`);
@@ -3131,7 +3132,7 @@ function renderUpdateBits() {
     $("#updText").textContent = `ModHub ${u.version} is ready to install. It was found in your ${u.where} folder. You're on ${S.version}.`;
     $("#updApply").textContent = `Update to ${u.version}`;
   } else {
-    $("#updText").textContent = S.release_name ? `You're testing ModHub ${S.version} (${S.release_name}). When ModHub 5.0 is out, you can update to it from here.` : `You're on ModHub ${S.version}. New versions come straight from GitHub, with nothing to download.`;
+    $("#updText").textContent = `You're on ModHub ${S.version}. New versions come straight from GitHub, with nothing to download.`;
   }
   const peek = $("#updPeek");
   peek.classList.toggle("hidden", !(u && u.changes && u.changes.length));
@@ -3187,10 +3188,10 @@ $("#updFile").onclick = async () => {
   if (path) applyUpdate(path, "the version in that file");
 };
 $("#updUndo").onclick = async () => {
-  if (!(await askConfirm("ModHub closes and reopens by itself on the version you had before.", {title: "Go back to the previous version?", ok: "Go back"}))) return;
+  if (!(await askConfirm(S.back_to_4 ? "ModHub closes and opens 4.9 again, with the modpacks you have now. You can come back to 5.0 from its Settings." : "ModHub closes and reopens by itself on the version you had before.", {title: S.back_to_4 ? "Go back to ModHub 4.9?" : "Go back to the previous version?", ok: "Go back"}))) return;
   try {
     const r = await api("/api/update/undo");
-    document.body.innerHTML = `<main style="padding:60px"><h1>Going back to ${esc(r.version)}</h1><p class="lede">ModHub will reopen in a moment. You can close this window.</p></main>`;
+    document.body.innerHTML = `<main style="padding:60px"><h1>Going back</h1><p class="lede">ModHub will reopen in a moment. You can close this window.</p></main>`;
     setTimeout(() => window.close(), 1500);
   } catch (e) { toast(e.message); }
 };

@@ -147,8 +147,7 @@ fn changelog() -> &'static Value {
     C.get_or_init(|| {
         let mut c: Value = serde_json::from_str(include_str!("../ui/changes.json")).unwrap();
         c.as_array_mut().unwrap().insert(0, json!({"version": APP_VERSION, "notes": [
-            "Beta Massive: the first test version of ModHub 5.0, rebuilt from the ground up.",
-            "This version keeps its own copy of your mods, so your normal ModHub isn't changed.",
+            "ModHub is a new app, rebuilt from the ground up. It opens faster, scrolls smoother and takes far less space. Your modpacks, installs and settings came along.",
             "Before installing, ModHub shows which mods haven't updated to your version yet, and lets you skip, swap or wait for each one.",
             "Change a mod's settings with switches and sliders. Press Mod settings next to it on the Installed page.",
             "Modpacks in the Modrinth App and CurseForge App update in place, with no new import for every change.",
@@ -213,6 +212,7 @@ fn loadouts_view(c: &Cfg) -> Vec<Value> {
 fn state() -> Res<Value> {
     let vv = versions_view();
     let live_on = !share::live_url().is_empty();
+    let (back, back_to_4) = (app::has_backup(), !app::own_backup() && crate::move_in::can_go_back());
     let c = cfg();
     let o = &c.0;
     let packs: Vec<Value> = c.loadouts().iter().filter(|(_, l)| l["pack"].is_object()).map(|(k, l)| json!({"loadout": k, "name": l["name"], "number": l["pack"]["number"], "update": l["pack"]["update"]})).collect();
@@ -234,7 +234,7 @@ fn state() -> Res<Value> {
     let mut s = json!({
         "favorites": c.favorites(), "loader": o["loader"], "paths": o["paths"], "default_paths": paths, "last": o["last"], "launchers": launchers,
         "data_dir": data_dir(), "in_window": app::IN_WINDOW.load(Ordering::SeqCst), "shortcut_done": o["shortcut_done"] == true || cfg!(target_os = "macos"), "platform": os, "native": app::NATIVE.load(Ordering::SeqCst), "webview_installed": app::NATIVE.load(Ordering::SeqCst), "native_broken": null,
-        "version": APP_VERSION, "update": app::update_found(), "changelog": changelog(), "has_backup": app::has_backup(),
+        "version": APP_VERSION, "update": app::update_found(), "changelog": changelog(), "has_backup": back,
         "loadouts": loadouts_view(&c), "active_loadout": o["active_loadout"], "installs": installs_view(o), "caught_up": o["caught_up"],
         "watching": watch.len(), "crashes": o["crashes"], "watch_list": watch, "live_packs": share::live_view(o), "live_enabled": live_on,
         "clip_detect": o["clip_detect"] != false, "pop_share": o["pop_share"] == true, "features": FEATURES, "links": share::links_state(o),
@@ -243,7 +243,7 @@ fn state() -> Res<Value> {
         "mod_updates": o["mod_updates"], "dev_mode": dev, "dev_features": if dev { app::dev_features(o) } else { json!({}) }, "notice": notice,
         "dev_has_token": !text(&o["dev_github_token"]).is_empty(), "pinned": false, "theme": theme_of(o),
         "secrets": list(&o["secrets"]).iter().filter(|x| SECRETS.iter().any(|s| *x == s)).collect::<Vec<_>>(), "frozen": true, "os": os,
-        "app_switch": {"available": false, "status": "", "message": "", "gave_up": false}, "native_prompt_dismissed": true, "release_name": crate::RELEASE_NAME
+        "app_switch": {"available": false, "status": "", "message": "", "gave_up": false}, "native_prompt_dismissed": true, "back_to_4": back_to_4
     });
     for (k, v) in vv.as_object().unwrap() {
         s[k] = v.clone();
@@ -713,7 +713,7 @@ pub fn background() {
     every(60, 60, share::live_push);
     every(70, 1800, care::pop_count);
     every(90, 3600, || { check_watched(); });
-    every(12, 6 * 3600, || { app::check_update(); });
+    every(8, 3 * 3600, app::auto_update);
     every(100, 6 * 3600, || { let _ = share::check_packs(); });
     every(120, 6 * 3600, || {
         if !jobs::busy() {
@@ -1216,7 +1216,7 @@ pub fn call(path: &str, b: &Value) -> Res<Value> {
         "/api/update/check" => { let r = app::check_update(); Ok(json!({"update": app::update_found(), "update_last_check": r})) }
         "/api/update/status" | "/api/update/nudge" => Ok(json!({"update": app::update_found(), "update_last_check": cfg().0["update_last_check"]})),
         "/api/update/auto" => { change(|c| { c.0["update_auto"] = json!(b["on"] == true); Ok(()) })?; Ok(json!({"update_auto": b["on"] == true})) }
-        "/api/update/apply" => app::apply_update(),
+        "/api/update/apply" => app::apply_update(true),
         "/api/update/undo" => app::undo_update(),
         "/api/update/dismiss_note" => { change(|c| { c.0.as_object_mut().unwrap().shift_remove("just_updated"); Ok(()) })?; Ok(json!({"ok": true})) }
         "/api/shortcut" => { let m = app::shortcuts()?; change(|c| { c.0["shortcut_done"] = json!(true); Ok(()) })?; Ok(json!({ "made": m })) }

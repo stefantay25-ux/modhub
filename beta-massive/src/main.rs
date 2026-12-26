@@ -14,6 +14,7 @@ mod install;
 mod jobs;
 mod library;
 mod modrinth;
+mod move_in;
 mod net;
 mod porting;
 mod safe;
@@ -24,9 +25,8 @@ mod tweaks;
 use std::fmt;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-pub const APP_VERSION: &str = "5.0.0-beta.6";
-pub const RELEASE_NAME: &str = "Beta Massive";
-pub const APP_NAME: &str = "ModHub Beta Massive";
+pub const APP_VERSION: &str = "5.0.0";
+pub const APP_NAME: &str = "ModHub";
 pub const REPO: &str = "stefantay25-ux/modhub";
 pub const LOADERS: [&str; 4] = ["fabric", "quilt", "forge", "neoforge"];
 
@@ -101,12 +101,24 @@ pub fn pmap<T: Sync, R: Send>(items: &[T], at_once: usize, f: impl Fn(&T) -> R +
     out.into_iter().map(Option::unwrap).collect()
 }
 
+/// This app's own file, as it was when it started: an update moves it aside while it's running.
+pub fn me() -> std::io::Result<std::path::PathBuf> {
+    static ME: std::sync::OnceLock<Option<std::path::PathBuf>> = std::sync::OnceLock::new();
+    ME.get_or_init(|| std::env::current_exe().ok()).clone().ok_or_else(|| std::io::Error::other("ModHub can't tell where it is"))
+}
+
+pub fn started() -> std::time::Instant {
+    static T: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+    *T.get_or_init(std::time::Instant::now)
+}
+
 fn main() {
+    started();
+    let _ = me();
     let args: Vec<String> = std::env::args().skip(1).collect();
-    if args.iter().any(|a| a == "--version") {
-        println!("ModHub {APP_VERSION} ({RELEASE_NAME})");
+    if args.iter().any(|a| a == "--version" || a == "--self-test") {
+        println!("ModHub {APP_VERSION}");
         return;
     }
-    config::first_run_copy();
     server::run(!args.iter().any(|a| a == "--no-browser"), share::code_from_args(&args));
 }

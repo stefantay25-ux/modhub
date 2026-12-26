@@ -6,9 +6,8 @@ use serde_json::{json, Map, Value};
 use std::path::PathBuf;
 use std::sync::{Mutex, MutexGuard, OnceLock};
 
-/// Beta Massive keeps its own folder, so it can't harm the library the public version uses.
 pub fn data_dir() -> PathBuf {
-    std::env::var_os("MODHUB_DATA").map(PathBuf::from).unwrap_or_else(|| home().join(".modhub-beta-massive"))
+    std::env::var_os("MODHUB_DATA").map(PathBuf::from).unwrap_or_else(|| home().join(".modhub"))
 }
 pub fn local_dir() -> PathBuf {
     data_dir().join("files")
@@ -20,31 +19,6 @@ static CFG: OnceLock<Mutex<Cfg>> = OnceLock::new();
 
 pub fn cfg() -> MutexGuard<'static, Cfg> {
     CFG.get_or_init(|| Mutex::new(Cfg::load())).lock().unwrap_or_else(|e| e.into_inner())
-}
-
-/// First run: bring a copy of the public version's library along. The original is only read.
-pub fn first_run_copy() {
-    let (old, new) = (home().join(".modhub"), data_dir());
-    if new.join("config.json").exists() || std::env::var_os("MODHUB_DATA").is_some() {
-        return;
-    }
-    let Some(mut c) = read_json(&old.join("config.json")) else { return };
-    if let Some(o) = c.as_object_mut() {
-        // your GitHub token stays with the public version; the rest describes that copy, not this one
-        for k in ["dev_github_token", "native_broken", "app_switch", "update_last_check", "just_updated", "live_hosted"] {
-            o.remove(k);
-        }
-    }
-    for d in ["files", "covers"] {
-        if old.join(d).is_dir() {
-            if let Err(e) = crate::files::copy_dir(&old.join(d), &new.join(d)) {
-                eprintln!("Couldn't copy all of your {d}: {e}");
-            }
-        }
-    }
-    if let Err(e) = write_atomic(&new.join("config.json"), serde_json::to_string_pretty(&c).unwrap().as_bytes(), true) {
-        eprintln!("Couldn't copy your mods: {e}");
-    }
 }
 
 fn previous() -> PathBuf {

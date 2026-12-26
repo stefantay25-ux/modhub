@@ -221,6 +221,19 @@ pub fn from_tiny(t: &str) -> Option<Game> {
     Some(g)
 }
 
+/// The game code a piece of text names. A list of types, like "(Lnet/minecraft/A;IILjava/lang/String;)V", names classes only:
+/// what follows a class there is the next type, not something inside that class.
+fn named_in(s: &str) -> Vec<(&str, Option<&str>, Option<&str>)> {
+    if let Some(m) = re!(r"^L(net/minecraft/[\w/$]+);([\w$]+)$").captures(s) {
+        let n = m.get(2).unwrap().as_str();
+        if re!(r"[a-z]").is_match(n) { // "Lnet/minecraft/A;II" is types again
+            return vec![(m.get(1).unwrap().as_str(), Some(n), None)];
+        }
+    }
+    re!(r"L(net/minecraft/[\w/$]+);(?:([\w$<>]+)(\([^)]*\)[\w/$;\[]+|:[\w/$;\[]+))?").captures_iter(s)
+        .map(|m| (m.get(1).unwrap().as_str(), m.get(2).map(|x| x.as_str()), m.get(3).map(|x| x.as_str()))).collect()
+}
+
 fn is_game(c: &str) -> bool {
     c.starts_with("net/minecraft/") || c.starts_with("com/mojang/blaze3d/")
 }
@@ -270,8 +283,8 @@ pub fn check(jar: &Path, g: &Game) -> Res<Vec<String>> {
         }
         // mixins name the code they change in text: "Lnet/minecraft/class_310;method_1574()V", or "tick" on a target class
         for s in &c.strings {
-            for m in re!(r"L(net/minecraft/[\w/$]+);(?:([\w$<>]+)(\([^)]*\)[\w/$;\[]+|:[\w/$;\[]+)?)?").captures_iter(s) {
-                bad.extend(missing(g, &m[1], m.get(2).map(|x| x.as_str()), m.get(3).map(|x| x.as_str())));
+            for (o, n, d) in named_in(s) {
+                bad.extend(missing(g, o, n, d));
             }
             if g.stand_ins {
                 for m in re!(r"^(method_\d+|field_\d+)(\([^)]*\)[\w/$;\[]+)?$").captures_iter(s) {
@@ -312,4 +325,19 @@ fn missing(g: &Game, owner: &str, name: Option<&str>, desc: Option<&str>) -> Opt
         match d { Some(d) => g.names.contains(&(n.into(), d.into())), None => g.names.iter().any(|x| x.0 == n) }
     };
     (!known).then(|| show(owner, n))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::named_in;
+    #[test]
+    fn lists_of_types_are_not_members() {
+        for s in ["(Lnet/minecraft/A;IIIILjava/lang/String;)V", "(Lnet/minecraft/A;Lnet/minecraft/B;)Lnet/minecraft/C;", "Ljava/util/List<Lnet/minecraft/A;>;", "Lnet/minecraft/A;II", "Lnet/minecraft/A;"] {
+            assert!(named_in(s).iter().all(|x| x.1.is_none()), "{s}: {:?}", named_in(s));
+        }
+        assert_eq!(named_in("Lnet/minecraft/A;tick()V"), [("net/minecraft/A", Some("tick"), Some("()V"))]);
+        assert_eq!(named_in("Lnet/minecraft/A;hp:I"), [("net/minecraft/A", Some("hp"), Some(":I"))]);
+        assert_eq!(named_in("Lnet/minecraft/A;tick"), [("net/minecraft/A", Some("tick"), None)]);
+        assert_eq!(named_in("Lnet/minecraft/A;<init>(Lnet/minecraft/B;)V").iter().map(|x| x.1).collect::<Vec<_>>(), [Some("<init>")]);
+    }
 }

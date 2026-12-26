@@ -164,7 +164,7 @@ undo = slow(1); m = Path(a.cfg()["installs"][0]["path"]); [os.remove(x) for x in
 
 # ---- 6. porting asks first ----
 a = App("port", ["OLD"]); r = a.call("/api/port/start_builtin", {"key": "modrinth:OLD", "version": GV, "loader": "fabric"}); check("porting doesn't start before you agree", "Tick the box" in r.get("error", "") and "Tick the box" in a.call("/api/port/start", {"key": "modrinth:OLD", "version": GV, "loader": "fabric"}).get("error", ""), r)
-(a.D / "world-backups/x").mkdir(parents=True); (a.D / "world-backups/x/w.zip").write_text("w"); (a.H / "Documents").mkdir(); p = a.call("/api/uninstall/preview"); r = a.call("/api/uninstall", {"confirm": "remove"}); a.srv.wait(15); time.sleep(4); check("removing ModHub keeps your world backups", (a.H / "Documents/Kept from ModHub/World backups/x/w.zip").exists() and not a.D.exists() and p["kept"] == ["World backups"], (p, r, a.D.exists()))
+(a.D / "world-backups/x").mkdir(parents=True); (a.D / "world-backups/x/w.zip").write_text("w"); (a.H / "Documents").mkdir(); p = a.call("/api/uninstall/preview"); r = a.call("/api/uninstall", {"confirm": "remove"}); a.srv.wait(15); time.sleep(4); check("removing ModHub keeps your world backups", (a.H / "Documents/Kept from ModHub/World backups/x/w.zip").exists() and not a.D.exists() and "World backups" in p["kept"], (p, r, a.D.exists()))
 # ---- a real game, and on Windows a file that's really locked ----
 if shutil.which("java"):
     a = App("real", ["MM"]); a.stop()  # this time without the pretend list of games
