@@ -151,12 +151,11 @@ if "game" in what:
 
 if "ports" in what:
     new = VERS[0]; prev = next(v for v in VERS if ".".join(v.split(".")[:2]) != ".".join(new.split(".")[:2])); say(f"== mods that haven't updated to {new}"); found = []
-    for v in VERS[1:9]:
-        q = urllib.parse.quote(json.dumps([["categories:fabric"], [f"versions:{v}"], ["project_type:mod"]])); 
+    for v in (VERS[1], VERS[2], prev, "1.21.11", "1.21.8", "1.21.1"):
+        q = urllib.parse.quote(json.dumps([["categories:fabric"], [f"versions:{v}"], [f"versions!={new}"], ["project_type:mod"]])); k = 0
         for h in web(MR + f"search?limit=60&index=downloads&facets={q}")["hits"]:
-            if new not in h["versions"] and "fabric" in h["categories"] and h["slug"] not in found and "library" not in h["categories"]: found.append(h["slug"])
-        if len(found) >= 24: break
-    found = found[:24]; say("   ", ", ".join(found)); a = App(T / "p", found); done = {}
+            if new not in h["versions"] and h["slug"] not in found and "library" not in h["categories"] and k < 6: found.append(h["slug"]); k += 1
+    say("   ", ", ".join(found)); a = App(T / "p", found); done = {}
     for s in found:
         f = fav(s); r = a.ask("/api/port/start_builtin", {"agree": True, "key": "modrinth:" + f["id"], "version": new, "loader": "fabric"})
         if "error" in r: done[s] = ("no", r["error"]); say("   ", s, "->", done[s]); continue
@@ -167,6 +166,10 @@ if "ports" in what:
             time.sleep(1)
         else: a.call("/api/port/stop", {"id": r["id"]}); p = {**p, "status": "too slow"}
         done[s] = (p["status"], p.get("how"), (p.get("error") or p.get("step") or "")[:170]); say("   ", s, "->", done[s], f"{time.time() - t0:.0f}s")
+        d = Path(p.get("dir") or "x")
+        for f in ("CHANGED_IN_GAME.txt", "build.log", "port.log"):
+            if (d / f).exists(): say("        |", f, "\n        | ".join((d / f).read_text(errors="replace").splitlines()[:26 if "GAME" in f else -1][-26:])[:3500])
+        say("        | files:", sorted(x.name for x in d.iterdir())[:30] if d.exists() else "")
     built = [s for s in found if done[s][0] == "built"]; say(f"    {len(built)} of {len(found)} ported with no AI")
     check("every port ends with an answer", all(d[0] in ("built", "paused", "failed", "no") for d in done.values()), done)
     for s in built[:8]:
