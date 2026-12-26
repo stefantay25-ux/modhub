@@ -75,7 +75,7 @@ function askMissing(items, gv) {
     let result = null;
     const box = $("#availBody");
     const row = i => {
-      const k = esc(i.key), dep = i.dep_of.length ? `Needed by ${i.dep_of.map(esc).join(", ")}` : i.status === "needs_file" ? `Needs a file for ${esc(gv)}` : `Not out for ${esc(gv)} yet`;
+      const k = esc(i.key), dep = i.dep_of.length ? `Needed by ${i.dep_of.map(esc).join(", ")}` : i.status === "needs_file" ? `Needs a file for ${esc(gv)}` : `Not updated to ${esc(gv)} yet`;
       return `<div class="av" data-av="${k}"><div class="av-h">${ico(i)}<div class="body"><div class="t">${esc(i.name)}</div><div class="s">${dep}</div></div>${skip.has(i.key) ? `<span class="state skip">Skipped</span>` : ""}</div>
         <div class="av-act">${i.status === "needs_file" ? `<button class="btn sm" data-a="file">Add file</button>` : ""}
           ${i.favorite && i.source === "modrinth" ? `<div class="seg" role="radiogroup" aria-label="${esc(i.name)}"><button role="radio" class="${skip.has(i.key) ? "" : "on"}" aria-checked="${!skip.has(i.key)}" data-a="wait" title="Install without it, and tell me when it comes out">Wait for it</button><button role="radio" class="${skip.has(i.key) ? "on" : ""}" aria-checked="${skip.has(i.key)}" data-a="skip" title="Install without it, and don't watch for it">Skip it</button></div>` : ""}

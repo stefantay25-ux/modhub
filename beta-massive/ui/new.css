@@ -126,3 +126,53 @@ input[type=number]{height:42px;padding:0 10px;border-radius:12px;border:1px soli
 .dcard .shot > img.pic{z-index:1}
 #homePop{margin-top:26px}
 .page-h .lede{max-width:78ch}
+
+/* ---------- smooth: things move on the graphics card, and nothing is worked out again for every frame ---------- */
+:root:is([data-bg="embers"],[data-bg="pulse"],[data-bg="aurora"]) body::before{content:none}
+:root:is([data-bg="embers"],[data-bg="pulse"]):not([data-font="mono"]) body::after{content:none}
+:root[data-font="mono"]:is([data-bg="embers"],[data-bg="pulse"]) body::after{filter:none;animation:none;-webkit-mask-image:none;mask-image:none}
+#bgfx{position:fixed;inset:0;z-index:-1;overflow:hidden;pointer-events:none;contain:strict;display:none}
+:root:is([data-bg="embers"],[data-bg="pulse"],[data-bg="aurora"]) #bgfx{display:block}
+#bgfx i{position:absolute;inset:0}
+:root[data-bg="embers"] #bgfx{-webkit-mask-image:linear-gradient(to top,#000,transparent 85%);mask-image:linear-gradient(to top,#000,transparent 85%)}
+:root[data-bg="embers"] #bgfx i{bottom:auto;height:calc(100% + 320px);background-size:260px 320px;animation:rise320 5s linear infinite;
+  background-image:radial-gradient(3.5px 3.5px at 10% 20%,rgb(var(--acc2)),rgb(var(--acc2) / 0)),radial-gradient(4px 4px at 70% 40%,rgb(var(--acc2)),rgb(var(--acc) / 0)),radial-gradient(2.5px 2.5px at 40% 70%,rgb(var(--acc2) / .95),rgb(var(--acc2) / 0)),radial-gradient(3px 3px at 25% 55%,rgb(var(--hi) / .7),rgb(var(--hi) / 0)),radial-gradient(11px 11px at 10% 20%,rgb(var(--acc2) / .28),transparent),radial-gradient(12px 12px at 70% 40%,rgb(var(--acc2) / .28),transparent)}
+:root[data-bg="embers"] #bgfx i + i{height:calc(100% + 460px);background-size:380px 460px;background-position:90px 0;animation:rise460 11s linear infinite}
+:root[data-bg="pulse"] #bgfx i:first-child{background:radial-gradient(1000px 620px at var(--gpos),rgb(var(--acc2) / calc(.55 * var(--bgk,.55))),transparent 62%);animation:signal 2.2s ease-in-out infinite alternate}
+:root[data-bg="pulse"] #bgfx i + i{bottom:auto;height:calc(100% + 360px);background-size:300px 360px;animation:rise360 7s linear infinite;
+  background-image:radial-gradient(3px 3px at 15% 30%,rgb(var(--acc2)),rgb(var(--acc2) / 0)),radial-gradient(2.5px 2.5px at 45% 75%,rgb(var(--acc2) / .9),rgb(var(--acc2) / 0)),radial-gradient(3.5px 3.5px at 75% 45%,rgb(var(--acc2)),rgb(var(--acc2) / 0)),radial-gradient(12px 12px at 15% 30%,rgb(var(--acc) / .4),transparent),radial-gradient(12px 12px at 75% 45%,rgb(var(--acc) / .4),transparent)}
+:root[data-bg="pulse"] #bgfx{-webkit-mask-image:linear-gradient(to top,#000 55%,rgb(0 0 0 / .25));mask-image:linear-gradient(to top,#000 55%,rgb(0 0 0 / .25))}
+:root[data-bg="aurora"] #bgfx i:first-child{inset:-25%;animation:aurora 26s ease-in-out infinite alternate;
+  background:radial-gradient(30% 24% at 30% 28%,rgb(var(--acc2) / calc(.46 * var(--bgk,.55))),transparent),radial-gradient(28% 22% at 70% 22%,rgb(var(--acc3) / calc(.42 * var(--bgk,.55))),transparent),radial-gradient(32% 26% at 50% 40%,rgb(var(--acc) / calc(.32 * var(--bgk,.55))),transparent)}
+@keyframes rise320{to{transform:translate3d(0,-320px,0)}}@keyframes rise360{to{transform:translate3d(0,-360px,0)}}@keyframes rise460{to{transform:translate3d(0,-460px,0)}}
+:root.away :is(#bgfx i,.fx i,.dot-new,.wn-dot,.live-dot,.newver::after,.empty .bob){animation-play-state:paused !important}
+:root[data-motion="less"] #bgfx i{animation:none}
+@media (prefers-reduced-motion:reduce){#bgfx i{animation:none !important}}
+:root .scrim,:root[data-motion="fluid"] .scrim{background:rgb(0 0 0 / calc(.68 * var(--shk)));animation:fadeIn .16s ease}
+.modal{animation-duration:.24s}
+@supports (overflow-clip-margin:1px){.cell,.dcard,.li{content-visibility:auto;overflow-clip-margin:30px}.cell{contain-intrinsic-size:auto 118px auto 156px}.dcard{contain-intrinsic-size:auto 330px auto 262px}.li{contain-intrinsic-size:auto 600px auto 64px}}
+/* the shape of what's coming */
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+.sk,.dgrid:has(> .dskel),.hpicks:has(> .dskel){animation:skPulse 1.1s ease-in-out infinite alternate}
+@keyframes skPulse{to{opacity:.5}}
+.dskel{animation:none;background:var(--stone-3)}
+.sk{display:grid;gap:4px;padding:6px 0}
+.sk-r{display:flex;align-items:center;gap:14px;padding:10px 4px}
+.sk-r span{flex:1;display:grid;gap:9px}
+.sk-r i{display:block;height:10px;border-radius:5px;background:rgb(var(--hi) / .09)}
+.sk-r .sk-i{width:40px;height:40px;border-radius:10px;flex:none}
+.results > .sk{padding:6px 14px}
+:root:has(.scrim:not(.hidden),.pal-scrim:not(.hidden)) :is(#bgfx i,.fx i){animation-play-state:paused}
+
+/* one main button per page; adding a mod is quieter, and lights up when you point at the card */
+.btn.add{border-color:rgb(var(--acc2) / .5);color:var(--link)}
+.btn.add:hover,.dcard:hover .btn.add{background:rgb(var(--acc));border-color:transparent;color:#fff}
+.dcard .ft{min-height:34px;align-items:center}.dcard .added{padding-right:4px}
+:root .block.go-block,:root .block.go-block:hover{background:none !important;border:0 !important;box-shadow:none !important}
+.go-block.glow::after{display:none}
+.sp-list{flex:0 1 auto;margin-bottom:0 !important;padding-bottom:0 !important}.sp-new{margin-top:2px}
+.ai-opt{margin-top:14px}
+:is(.card,.block,.inst,.dcard,.empty){background-color:color-mix(in srgb,var(--stone-2) 96%,transparent)}
+.dcard .dopen{all:unset;box-sizing:border-box;display:block;max-width:100%;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;cursor:pointer}
+.dcard:has(.dopen:focus-visible){outline:2px solid rgb(var(--acc2));outline-offset:3px}
+.dgrid .dskel{height:294px}

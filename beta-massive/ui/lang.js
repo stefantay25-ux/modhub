@@ -50,7 +50,6 @@ Show details|Ver detalles|Details anzeigen|Voir les détails|Mostrar detalhes|�
 Show in folder|Mostrar en la carpeta|Im Ordner zeigen|Afficher dans le dossier|Mostrar na pasta|在文件夹中显示|Tunjuk dalam folder
 Show folder|Abrir carpeta|Ordner zeigen|Ouvrir le dossier|Mostrar pasta|打开文件夹|Tunjuk folder
 Ready|Listo|Bereit|Prêt|Pronto|就绪|Sedia
-Not out yet|Aún no ha salido|Noch nicht erschienen|Pas encore sorti|Ainda não saiu|尚未发布|Belum keluar
 Needs you|Te necesita|Braucht dich|À toi de jouer|Precisa de você|需要你处理|Perlukan anda
 Skipped|Omitido|Übersprungen|Ignoré|Ignorado|已跳过|Dilangkau
 Sync settings|Sincronizar ajustes|Einstellungen abgleichen|Synchroniser les réglages|Sincronizar configurações|同步设置|Segerak tetapan
@@ -125,9 +124,6 @@ Adds {0}. Keeps the {1} you added.|Añade {0}. Conserva {1} que añadiste.|Neu: 
 Adds {0}.|Añade {0}.|Neu: {0}.|Ajoute {0}.|Adiciona {0}.|新增 {0}。|Menambah {0}.
 The same mods, with small changes.|Los mismos mods, con pequeños cambios.|Dieselben Mods mit kleinen Änderungen.|Les mêmes mods, avec de petits changements.|Os mesmos mods, com pequenas mudanças.|模组相同，仅有小改动。|Mod yang sama dengan perubahan kecil.
 Nothing's needed fixing lately. ModHub checks your mods whenever they change.|Últimamente no hubo nada que arreglar. ModHub revisa tus mods cada vez que cambian.|Zuletzt gab es nichts zu reparieren. ModHub prüft deine Mods bei jeder Änderung.|Rien à réparer récemment. ModHub vérifie tes mods à chaque changement.|Nada precisou de conserto ultimamente. O ModHub verifica seus mods sempre que eles mudam.|最近没有需要修复的问题。模组有变动时 ModHub 都会检查。|Tiada apa perlu dibaiki baru-baru ini. ModHub menyemak mod anda setiap kali ia berubah.
-Waiting for a mod?|¿Esperas un mod?|Wartest du auf einen Mod?|Tu attends un mod ?|Esperando um mod?|在等某个模组？|Menunggu sesuatu mod?
-If one isn't out for your version yet, open its page and choose|Si aún no está para tu versión, abre su página y elige|Wenn es ihn für deine Version noch nicht gibt, öffne seine Seite und wähle|S'il n'est pas encore sorti pour ta version, ouvre sa page et choisis|Se ainda não saiu para a sua versão, abra a página dele e escolha|如果它还没有支持你的版本，打开它的页面并选择|Jika ia belum keluar untuk versi anda, buka halamannya dan pilih
-Tell me when it's out|Avísame cuando salga|Sag mir Bescheid, wenn er da ist|Préviens-moi à sa sortie|Avise-me quando sair|发布时通知我|Beritahu saya apabila ia keluar
 For Minecraft {0} with {1}|Para Minecraft {0} con {1}|Für Minecraft {0} mit {1}|Pour Minecraft {0} avec {1}|Para Minecraft {0} com {1}|适用于 Minecraft {0}（{1}）|Untuk Minecraft {0} dengan {1}
 Popular with ModHub players|Populares entre jugadores de ModHub|Beliebt bei ModHub-Spielern|Populaires chez les joueurs ModHub|Populares entre jogadores do ModHub|ModHub 玩家喜爱|Popular dalam kalangan pemain ModHub
 For Minecraft|Para Minecraft|Für Minecraft|Pour Minecraft|Para Minecraft|适用于 Minecraft|Untuk Minecraft
@@ -138,8 +134,6 @@ ModHub finds these on its own. Change them only if you moved a launcher.|ModHub 
 ModHub keeps running in the background until you stop it.|ModHub sigue en segundo plano hasta que lo cierres.|ModHub läuft im Hintergrund weiter, bis du es beendest.|ModHub continue en arrière-plan jusqu'à ce que tu le quittes.|O ModHub continua em segundo plano até você encerrar.|ModHub 会在后台运行，直到你停止它。|ModHub terus berjalan di latar belakang sehingga anda menghentikannya.
 Back to top|Volver arriba|Nach oben|Haut de page|Voltar ao topo|回到顶部|Kembali ke atas
 This translation is a first draft, and longer texts are still in English. Spotted a mistake? Give feedback from the sidebar.|Esta traducción es un primer borrador y los textos largos siguen en inglés. ¿Viste un error? Envía tu opinión desde el menú.|Diese Übersetzung ist ein erster Entwurf, längere Texte sind noch auf Englisch. Fehler gefunden? Gib Feedback über die Seitenleiste.|Cette traduction est une première version, et les textes longs sont encore en anglais. Une erreur ? Donne ton avis depuis le menu.|Esta tradução é um primeiro rascunho, e textos longos ainda estão em inglês. Viu um erro? Envie sua opinião pelo menu.|这是翻译初稿，较长的文字仍为英文。发现错误？请从侧边栏提供反馈。|Terjemahan ini draf pertama, dan teks panjang masih dalam bahasa Inggeris. Jumpa kesilapan? Beri maklum balas dari bar sisi.
-These aren't out for your version yet. Choose what to do with each one. Nothing is installed until you say so.|Estos aún no están para tu versión. Elige qué hacer con cada uno. No se instala nada hasta que lo digas.|Diese gibt es für deine Version noch nicht. Wähle, was mit jedem passieren soll. Installiert wird erst, wenn du es sagst.|Ceux-ci ne sont pas encore sortis pour ta version. Choisis quoi faire pour chacun. Rien n'est installé sans ton accord.|Estes ainda não saíram para a sua versão. Escolha o que fazer com cada um. Nada é instalado até você mandar.|这些模组还不支持你的版本。请为每个模组选择处理方式。在你确认之前不会安装任何内容。|Ini belum keluar untuk versi anda. Pilih tindakan bagi setiap satu. Tiada apa dipasang sehingga anda setuju.
-Not out for {0} yet|Aún no está para {0}|Noch nicht für {0} erschienen|Pas encore sorti pour {0}|Ainda não saiu para {0}|尚未支持 {0}|Belum keluar untuk {0}
 Changes save right away. Reset brings back how it was before ModHub.|Los cambios se guardan al momento. Restablecer lo deja como antes de ModHub.|Änderungen werden sofort gespeichert. Zurücksetzen stellt den Stand vor ModHub wieder her.|Les changements sont enregistrés aussitôt. Réinitialiser remet tout comme avant ModHub.|As mudanças são salvas na hora. Redefinir volta ao que era antes do ModHub.|更改会立即保存。重置会恢复到 ModHub 修改之前的样子。|Perubahan disimpan serta-merta. Tetapkan semula mengembalikan keadaan sebelum ModHub.
 Search {0} settings|Buscar en {0} ajustes|{0} Einstellungen durchsuchen|Rechercher dans {0} paramètres|Pesquisar {0} configurações|搜索 {0} 项设置|Cari {0} tetapan
 Find mods|Buscar mods|Mods finden|Trouver des mods|Buscar mods|查找模组|Cari mod
@@ -165,7 +159,6 @@ See what's new|Ver novedades|Neuerungen ansehen|Voir les nouveautés|Ver novidad
 Also installed|También instalado|Auch installiert|Aussi installé|Também instalado|其他已安装|Turut dipasang
 Fixed for you|Arreglado para ti|Für dich repariert|Réparé pour toi|Consertado para você|已为你修复|Dibaiki untuk anda
 Problems ModHub found and sorted out|Problemas que ModHub encontró y resolvió|Probleme, die ModHub gefunden und gelöst hat|Problèmes trouvés et réglés par ModHub|Problemas que o ModHub achou e resolveu|ModHub 发现并解决的问题|Masalah yang ModHub temui dan selesaikan
-Waiting for {0} mods|Esperando {0} mods|Warten auf {0} Mods|En attente de {0} mods|Esperando {0} mods|正在等待 {0} 个模组|Menunggu {0} mod
 Show all {0}|Ver los {0}|Alle {0} zeigen|Tout voir ({0})|Ver todos ({0})|显示全部 {0} 个|Tunjuk semua {0}
 Show fewer|Ver menos|Weniger zeigen|Voir moins|Ver menos|收起|Tunjuk kurang
 Stop|Dejar|Stopp|Arrêter|Parar|停止|Berhenti
@@ -195,7 +188,14 @@ Pick how ModHub looks.|Elige el aspecto de ModHub.|Wähle, wie ModHub aussieht.|
 Show all themes|Ver todos los temas|Alle Designs zeigen|Voir tous les thèmes|Ver todos os temas|显示全部主题|Tunjuk semua tema
 Back up your modpacks|Copia de seguridad de tus modpacks|Modpacks sichern|Sauvegarder tes modpacks|Backup dos seus modpacks|备份你的整合包|Sandarkan pek mod anda
 Nothing ported yet|Aún no hay adaptaciones|Noch nichts portiert|Rien de porté pour l'instant|Nada portado ainda|还没有移植|Belum ada yang diport
-Copy settings|Copiar ajustes|Einstellungen kopieren|Copier les paramètres|Copiar configurações|复制设置|Salin tetapan`;
+Copy settings|Copiar ajustes|Einstellungen kopieren|Copier les paramètres|Copiar configurações|复制设置|Salin tetapan
+Not updated yet|Aún sin actualizar|Noch nicht aktualisiert|Pas encore mis à jour|Ainda não atualizado|尚未更新|Belum dikemas kini
+Not updated to {0} yet|Aún sin actualizar a {0}|Noch nicht auf {0} aktualisiert|Pas encore mis à jour pour {0}|Ainda não atualizado para {0}|尚未更新到 {0}|Belum dikemas kini ke {0}
+{0} mods haven't updated to {1} yet|{0} mods aún no se han actualizado a {1}|{0} Mods sind noch nicht auf {1} aktualisiert|{0} mods ne sont pas encore à jour pour {1}|{0} mods ainda não foram atualizados para {1}|{0} 个模组尚未更新到 {1}|{0} mod belum dikemas kini ke {1}
+Is one of your mods not updated yet?|¿Uno de tus mods aún no está actualizado?|Ist einer deiner Mods noch nicht aktualisiert?|Un de tes mods n'est pas encore à jour ?|Um dos seus mods ainda não foi atualizado?|有模组还没更新？|Ada mod anda yang belum dikemas kini?
+Open its page and choose|Abre su página y elige|Öffne seine Seite und wähle|Ouvre sa page et choisis|Abra a página dele e escolha|打开它的页面并选择|Buka halamannya dan pilih
+Tell me when it's updated|Avísame cuando se actualice|Sag mir Bescheid, wenn er aktualisiert ist|Préviens-moi quand il est à jour|Avise-me quando atualizar|更新后通知我|Beritahu saya apabila ia dikemas kini
+The people who make these mods haven't updated them to your Minecraft version yet. Choose what to do with each one. Nothing is installed until you say so.|Sus autores aún no los han actualizado a tu versión de Minecraft. Elige qué hacer con cada uno. No se instala nada hasta que lo digas.|Die Entwickler haben diese Mods noch nicht auf deine Minecraft-Version aktualisiert. Wähle, was mit jedem passieren soll. Installiert wird erst, wenn du es sagst.|Leurs auteurs ne les ont pas encore mis à jour pour ta version de Minecraft. Choisis quoi faire pour chacun. Rien n'est installé sans ton accord.|Os autores ainda não atualizaram estes mods para a sua versão do Minecraft. Escolha o que fazer com cada um. Nada é instalado até você mandar.|作者还没有把这些模组更新到你的 Minecraft 版本。请为每个模组选择处理方式。在你确认之前不会安装任何内容。|Pembuat mod ini belum mengemas kininya ke versi Minecraft anda. Pilih tindakan bagi setiap satu. Tiada apa dipasang sehingga anda setuju.`;
 const I18N = (() => {
   let exact = null, pats = [];
   const at = new Map(), SKIP = ".nm,.t,.wm-h b,pre,code,.md,.pick-name,[data-no-tr],script,style,textarea";

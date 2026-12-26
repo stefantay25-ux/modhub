@@ -830,7 +830,7 @@ fn put_in(job: &Job, req: &Value, remember: bool, begun: &mut Option<String>) ->
     }
     let ready = items.iter().filter(|i| i["status"] == "ready").count();
     if ready == 0 {
-        return err(format!("Nothing in \"{lname}\" has a {gv} {loader} version yet. Nothing was installed."));
+        return err(format!("Nothing in \"{lname}\" has been updated to {gv} for {loader} yet. Nothing was installed."));
     }
     job.progress(0.48);
     let home = if l.export { imported(&c.cfg, &launcher, &iid, &gv, &loader) } else { None };

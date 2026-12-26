@@ -149,7 +149,7 @@ fn changelog() -> &'static Value {
         c.as_array_mut().unwrap().insert(0, json!({"version": APP_VERSION, "notes": [
             "Beta Massive: the first test version of ModHub 5.0, rebuilt from the ground up.",
             "This version keeps its own copy of your mods, so your normal ModHub isn't changed.",
-            "Before installing, ModHub shows which mods aren't out for your version yet, and lets you skip, swap or wait for each one.",
+            "Before installing, ModHub shows which mods haven't updated to your version yet, and lets you skip, swap or wait for each one.",
             "Change a mod's settings with switches and sliders. Press Mod settings next to it on the Installed page.",
             "Modpacks in the Modrinth App and CurseForge App update in place, with no new import for every change.",
             "Imported a Modrinth modpack? When its author releases a new version, ModHub updates it and keeps the mods you added.",
@@ -666,7 +666,7 @@ fn perf(loader: &str, gv: &str) -> Vec<Value> {
         let p = all.iter().find(|p| p["slug"] == *s)?;
         let runs = list(&p["loaders"]).iter().any(|l| mr::search_loaders(loader).iter().any(|x| l == x));
         let reason = if !runs { Some(format!("not made for {}", crate::loader_name(loader))) }
-            else if !gv.is_empty() && !list(&p["game_versions"]).iter().any(|g| g == gv) { Some(format!("not out for {gv} yet")) } else { None };
+            else if !gv.is_empty() && !list(&p["game_versions"]).iter().any(|g| g == gv) { Some(format!("not updated to {gv} yet")) } else { None };
         let mut f = mr::fav(p);
         f["why"] = json!(why);
         f["available"] = json!(reason.is_none());
