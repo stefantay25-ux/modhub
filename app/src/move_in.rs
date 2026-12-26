@@ -85,6 +85,9 @@ pub fn my_turn(after_restart: bool, open: impl Fn() -> Option<u16>) -> Turn {
             }
         }
         if Instant::now() > end {
+            if let Some(p) = open() {
+                return Turn::Open(p);
+            }
             return Turn::Later(if old.is_some() { "ModHub 4.9 is still open. Close it when you're done there." } else { "ModHub is still finishing up." });
         }
         std::thread::sleep(Duration::from_millis(150));

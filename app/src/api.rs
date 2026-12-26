@@ -196,6 +196,8 @@ fn state() -> Res<Value> {
     let (back, back_to_4) = (app::has_backup(), !app::own_backup() && crate::move_in::can_go_back());
     let c = cfg();
     let o = &c.0;
+    // an update that's in place but opens next time isn't news yet
+    let arrived = text(&o["just_updated"]["to"]) == APP_VERSION;
     let packs: Vec<Value> = c.loadouts().iter().filter(|(_, l)| l["pack"].is_object()).map(|(k, l)| json!({"loadout": k, "name": l["name"], "number": l["pack"]["number"], "update": l["pack"]["update"]})).collect();
     let launchers: Vec<Value> = LAUNCHERS.iter().map(|l| {
         let found = match l.path {
@@ -219,7 +221,7 @@ fn state() -> Res<Value> {
         "loadouts": loadouts_view(&c), "active_loadout": o["active_loadout"], "installs": installs_view(o), "caught_up": o["caught_up"],
         "watching": watch.len(), "crashes": o["crashes"], "watch_list": watch, "live_packs": share::live_view(o), "live_enabled": live_on,
         "clip_detect": o["clip_detect"] != false, "pop_share": o["pop_share"] == true, "features": FEATURES, "links": share::links_state(o),
-        "update_source": REPO, "update_auto": o["update_auto"] != false, "update_last_check": o["update_last_check"], "just_updated": o["just_updated"],
+        "update_source": REPO, "update_auto": o["update_auto"] != false, "update_last_check": o["update_last_check"], "just_updated": if arrived { &o["just_updated"] } else { &Value::Null },
         "packs": packs, "language": o["language"].as_str().unwrap_or(""), "feedback": FEEDBACK,
         "mod_updates": o["mod_updates"], "dev_mode": dev, "dev_features": if dev { app::dev_features(o) } else { json!({}) }, "notice": notice,
         "dev_has_token": !text(&o["dev_github_token"]).is_empty(), "pinned": false, "theme": theme_of(o),
@@ -1199,7 +1201,7 @@ pub fn call(path: &str, b: &Value) -> Res<Value> {
         "/api/update/auto" => { change(|c| { c.0["update_auto"] = json!(b["on"] == true); Ok(()) })?; Ok(json!({"update_auto": b["on"] == true})) }
         "/api/update/apply" => app::apply_update(true),
         "/api/update/undo" => app::undo_update(),
-        "/api/update/dismiss_note" => { change(|c| { c.0.as_object_mut().unwrap().shift_remove("just_updated"); Ok(()) })?; Ok(json!({"ok": true})) }
+        "/api/update/dismiss_note" => { change(|c| { if text(&c.0["just_updated"]["to"]) == APP_VERSION { c.0.as_object_mut().unwrap().shift_remove("just_updated"); } Ok(()) })?; Ok(json!({"ok": true})) }
         "/api/shortcut" => { let m = app::shortcuts()?; change(|c| { c.0["shortcut_done"] = json!(true); Ok(()) })?; Ok(json!({ "made": m })) }
         "/api/dismiss_shortcut" => { change(|c| { c.0["shortcut_done"] = json!(true); Ok(()) })?; Ok(json!({"ok": true})) }
         "/api/window/shown" => { crate::move_in::settled(); Ok(json!({"ok": true})) }

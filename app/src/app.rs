@@ -16,6 +16,18 @@ use std::time::{Duration, Instant};
 
 pub static NATIVE: AtomicBool = AtomicBool::new(false);
 pub static IN_WINDOW: AtomicBool = AtomicBool::new(false);
+/// This is only the small window that waits for an older ModHub to close.
+pub static WAITING: AtomicBool = AtomicBool::new(false);
+static BROWSER: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+pub static MY_PORT: std::sync::atomic::AtomicU16 = std::sync::atomic::AtomicU16::new(0);
+/// The note that says where ModHub is, if it's this copy it points to.
+fn forget_port() {
+    let p = data_dir().join("port");
+    let mine = MY_PORT.load(Ordering::SeqCst);
+    if mine != 0 && fs::read_to_string(&p).is_ok_and(|t| t.trim() == mine.to_string()) {
+        let _ = fs::remove_file(p);
+    }
+}
 
 // ---- log ----
 
@@ -62,12 +74,13 @@ fn browser() -> Option<PathBuf> {
 /// Show ModHub in a browser window, and close ModHub when that window closes. Falls back to a normal tab.
 fn browser_window(url: &str) {
     if let Some(b) = browser() {
-        let dir = data_dir().join("window");
+        let dir = data_dir().join(if WAITING.load(Ordering::SeqCst) { "window-wait" } else { "window" });
         let t = Instant::now();
         let got = Command::new(b).args([&format!("--app={url}"), &format!("--user-data-dir={}", dir.display()), "--window-size=1280,880", "--no-first-run", "--no-default-browser-check", "--disable-features=Translate,MediaRouter", "--disable-sync"])
             .stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).spawn();
         if let Ok(mut c) = got {
             IN_WINDOW.store(true, Ordering::SeqCst);
+            BROWSER.store(c.id(), Ordering::SeqCst);
             let _ = c.wait();
             // a browser that hands over to one already running ends at once: then ModHub stays until you stop it
             if t.elapsed() > Duration::from_secs(4) {
@@ -196,12 +209,20 @@ pub const WAIT: Duration = Duration::from_secs(900);
 pub fn shutdown() -> ! {
     crate::safe::settle(WAIT, || true);
     crate::move_in::not_running();
-    let _ = fs::remove_file(data_dir().join("port"));
+    forget_port();
     drop(cfg()); // let a save that's under way finish
     std::process::exit(0)
 }
+/// The waiting window has done its job.
+pub fn close_waiting() {
+    let b = BROWSER.load(Ordering::SeqCst);
+    if b != 0 {
+        let _ = if cfg!(windows) { quiet(Command::new("taskkill").args(["/T", "/F", "/PID", &b.to_string()])).output() } else { Command::new("kill").arg(b.to_string()).output() };
+    }
+}
 /// Start over from the beginning, now that the older ModHub is gone.
 pub fn start_again() {
+    close_waiting();
     if let Ok(e) = crate::me() {
         let _ = Command::new(e).args(std::env::args().skip(1).filter(|a| a != "--after-restart")).arg("--after-restart").spawn();
     }
@@ -211,7 +232,7 @@ pub fn restart() {
     std::thread::spawn(|| {
         std::thread::sleep(Duration::from_millis(1200));
         crate::safe::settle(WAIT, || true);
-        let _ = fs::remove_file(data_dir().join("port"));
+        forget_port();
         crate::move_in::not_running();
         if let Ok(e) = crate::me() {
             let _ = Command::new(e).arg("--after-restart").spawn();
@@ -565,21 +586,35 @@ pub fn check_last_update() {
         std::thread::sleep(Duration::from_secs(60));
     }
 }
+/// The version before the last update: next to this one, or on a Mac with ModHub's own things.
+fn before() -> Option<PathBuf> {
+    if cfg!(target_os = "macos") && bundle().is_some() {
+        return Some(data_dir().join("updates").join("ModHub before.app")).filter(|p| p.is_dir());
+    }
+    crate::me().ok().map(|e| e.with_extension("old")).filter(|p| p.is_file())
+}
 pub fn own_backup() -> bool {
-    crate::me().is_ok_and(|e| e.with_extension("old").exists())
+    before().is_some()
 }
 pub fn has_backup() -> bool {
     own_backup() || crate::move_in::can_go_back()
 }
 pub fn undo_update() -> Res<Value> {
+    let Some(old) = before() else {
+        return if crate::move_in::can_go_back() { crate::move_in::go_back() } else { err("There's no earlier version to go back to.") };
+    };
+    if let Some(app) = bundle().filter(|_| cfg!(target_os = "macos")) {
+        let aside = old.with_file_name("ModHub undone.app");
+        let _ = fs::remove_dir_all(&aside);
+        fs::rename(&app, &aside)?;
+        if let Err(e) = fs::rename(&old, &app) {
+            let _ = fs::rename(&aside, &app);
+            return Err(e.into());
+        }
+        restart();
+        return Ok(json!({"restarting": true}));
+    }
     let me = crate::me()?;
-    let old = me.with_extension("old");
-    if !old.exists() && crate::move_in::can_go_back() {
-        return crate::move_in::go_back();
-    }
-    if !old.exists() {
-        return err("There's no earlier version to go back to.");
-    }
     let tmp = me.with_extension("swap");
     fs::rename(&me, &tmp)?;
     if let Err(e) = fs::rename(&old, &me) {

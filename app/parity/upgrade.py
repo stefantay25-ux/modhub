@@ -108,6 +108,12 @@ class Old(BaseHTTPRequestHandler):
 for busy, what in ((True, "a 4.9 that's putting mods in place"), (None, "a 4.9.12, which can't say whether it's busy")):
     Old.busy, Old.asked = busy, []; o = ThreadingHTTPServer(("127.0.0.1", 0), Old); threading.Thread(target=o.serve_forever, daemon=True).start(); note = json.dumps({"port": o.server_port, "token": "x", "pid": 1}); (D / "running.json").write_text(note)
     start([five]); time.sleep(6); check(f"{what} is left to finish", "/api/ping" in Old.asked and "/api/quit" not in Old.asked and (D / "running.json").read_text() == note, Old.asked); o.shutdown(); o.server_close(); check("and 5.0 opens by itself after that", wait(up, 60), log()); stop()
+# opened several times while 4.9 is open: once that's closed there's one ModHub, and closing it means closed
+Old.busy, Old.asked = None, []; o = ThreadingHTTPServer(("127.0.0.1", 0), Old); threading.Thread(target=o.serve_forever, daemon=True).start(); (D / "running.json").write_text(json.dumps({"port": o.server_port, "token": "x", "pid": 1}))
+ps = []
+for _ in range(3): ps.append(start([five])); time.sleep(.7)
+time.sleep(4); o.shutdown(); o.server_close(); wait(up, 60); time.sleep(6); i = info(); check("three waiting windows become one ModHub", up() and info() == i and all(p.poll() is not None for p in ps), [p.poll() for p in ps]); port = (D / "port").read_text(); check("and its own note is still there", port == str(i["port"]), (port, i))
+stop(); time.sleep(12); check("closed means closed", version() is None, log())
 if not WIN and not MAC:  # a 5.0 whose window never comes up doesn't leave you with nothing
     good = Path(five).read_bytes(); Path(five).write_bytes(b"#!/bin/sh\nexit 1\n"); got = []
     for _ in range(3): start(cmd); time.sleep(5); got.append(version()); 

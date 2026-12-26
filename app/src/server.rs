@@ -185,20 +185,25 @@ fn show(port: u16, open: bool, code: Option<String>) {
 /// An older ModHub is still open. This says so in a small window, and carries on by itself once that one is closed.
 fn waiting(why: &'static str, open: bool) {
     crate::app::log(why);
-    if !open {
-        while !crate::move_in::free_now() {
-            std::thread::sleep(std::time::Duration::from_millis(500));
+    // the other one is gone: carry on. If another ModHub 5 got there first, that's the one to look at
+    let wait = move || loop {
+        if let Some(port) = running() {
+            crate::app::close_waiting();
+            show(port, open, None);
+            std::process::exit(0);
         }
-        return crate::app::start_again();
+        if crate::move_in::free_now() {
+            crate::app::start_again();
+        }
+        std::thread::sleep(std::time::Duration::from_millis(600));
+    };
+    if !open {
+        return wait();
     }
     let Ok(srv) = Server::http(("127.0.0.1", 0)) else { return };
     let url = format!("http://127.0.0.1:{}/", srv.server_addr().to_ip().map_or(0, |a| a.port()));
-    std::thread::spawn(move || {
-        while !crate::move_in::free_now() {
-            std::thread::sleep(std::time::Duration::from_millis(700));
-        }
-        crate::app::start_again();
-    });
+    std::thread::spawn(wait);
+    crate::app::WAITING.store(true, std::sync::atomic::Ordering::SeqCst);
     std::thread::spawn(move || for r in srv.incoming_requests() {
         let page = include_str!("../ui/wait.html").replace("__WHY__", why);
         send(r, 200, page.into_bytes(), "text/html; charset=utf-8", &[]);
@@ -235,6 +240,7 @@ pub fn run(open: bool, code: Option<String>) {
     let url = format!("http://127.0.0.1:{port}/?t={}", token());
     crate::app::log(&format!("ModHub {} is running", crate::APP_VERSION));
     println!("{url}");
+    crate::app::MY_PORT.store(port, std::sync::atomic::Ordering::SeqCst);
     let _ = write_atomic(&data_dir().join("port"), port.to_string().as_bytes(), true);
     crate::move_in::running(port, token());
     std::thread::spawn(api::background);

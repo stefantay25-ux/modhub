@@ -124,7 +124,8 @@ pub fn parse(b: &[u8]) -> Option<Class> {
                     let named = notes.iter().find(|x| x.0.ends_with(kind) && x.1 == "value" && !x.2.is_empty()).map(|x| x.2.split('(').next().unwrap_or("").to_string());
                     c.opened.extend(named.or_else(|| {
                         // no name given: it's in the method's own name, like getHealth or callTick
-                        let m = re!(r"^(?:get|set|is|invoke|call|new|create)([A-Z].*)$").captures(&n)?;
+                        // (newThing and createThing make one instead, so there's nothing to look for)
+                        let m = re!(r"^(?:get|set|is|invoke|call)([A-Z].*)$").captures(&n)?;
                         let rest = m[1].to_string();
                         Some(if rest.chars().all(|c| !c.is_lowercase()) { rest } else { rest[..1].to_lowercase() + &rest[1..] })
                     }));
@@ -263,6 +264,17 @@ pub fn with_api(g: &mut Game, jar: &Path) {
             let more = crate::modrinth::list(l).iter().filter_map(Value::as_str).map(|i| i.split('<').next().unwrap_or(i).to_string());
             if let Some(s) = g.classes.get_mut(c) {
                 s.extend(more);
+            }
+        }
+        // private parts of the game it opens up for every mod
+        if let Some(f) = meta["accessWidener"].as_str() {
+            let mut t = String::new();
+            let _ = z.by_name(f).ok().and_then(|mut f| f.read_to_string(&mut t).ok());
+            for l in t.lines().filter(|l| l.starts_with("transitive-")) {
+                let w: Vec<&str> = l.split_whitespace().collect();
+                if let [_, "method" | "field", o, n, d, ..] = w[..] {
+                    g.private.remove(&(o.to_string(), n.to_string(), d.to_string()));
+                }
             }
         }
         for c in classes_in(z, |_| true) {

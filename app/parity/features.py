@@ -22,14 +22,15 @@ def pack(classes, only="", **files):
         if n.startswith(only): z.write(f, n)
     for n, t in files.items(): z.writestr(n, t)
     z.close(); return b.getvalue()
-mix = {"org/spongepowered/asm/mixin/gen/Accessor.java": "package org.spongepowered.asm.mixin.gen; public @interface Accessor { String value() default \"\"; }",
+mix = {"org/spongepowered/asm/mixin/gen/Invoker.java": "package org.spongepowered.asm.mixin.gen; public @interface Invoker { String value() default \"\"; }",
+       "org/spongepowered/asm/mixin/gen/Accessor.java": "package org.spongepowered.asm.mixin.gen; public @interface Accessor { String value() default \"\"; }",
        "org/spongepowered/asm/mixin/Mixin.java": "package org.spongepowered.asm.mixin; public @interface Mixin { Class<?>[] value() default {}; String[] targets() default {}; }",
        "org/spongepowered/asm/mixin/Shadow.java": "package org.spongepowered.asm.mixin; public @interface Shadow {}",
        "org/spongepowered/asm/mixin/injection/At.java": "package org.spongepowered.asm.mixin.injection; public @interface At { String value(); String target() default \"\"; }",
        "org/spongepowered/asm/mixin/injection/Inject.java": "package org.spongepowered.asm.mixin.injection; public @interface Inject { String[] method(); At at(); }"}
 base = "package net.minecraft; public class Base { public int hp; public void hurt(int n) {} }"
-old = {**mix, "net/minecraft/Base.java": base, "net/minecraft/Pig.java": "package net.minecraft; public class Pig extends Base { private int age; public void tick() {} public void oink() {} public void secret() {} public static Pig make() { return new Pig(); } }", "net/minecraft/Gone.java": "package net.minecraft; public class Gone {}"}
-new = {**mix, "net/minecraft/Base.java": base, "net/minecraft/Pig.java": "package net.minecraft; public class Pig extends Base { private int age; public void tick() {} public void snort() {} private void secret() {} public static Pig make() { return new Pig(); } }"}
+old = {**mix, "net/minecraft/Base.java": base, "net/minecraft/Pig.java": "package net.minecraft; public class Pig extends Base { private int age; public void tick() {} public void oink() {} public void secret() {} public void shut() {} public static Pig make() { return new Pig(); } }", "net/minecraft/Gone.java": "package net.minecraft; public class Gone {}"}
+new = {**mix, "net/minecraft/Base.java": base, "net/minecraft/Pig.java": "package net.minecraft; public class Pig extends Base { private int age; public void tick() {} public void snort() {} private void secret() {} private void shut() {} public static Pig make() { return new Pig(); } }"}
 O, N = javac("old", old), javac("new", new)
 client = pack(N, "net/minecraft/")
 W = "https://"
@@ -46,6 +47,8 @@ mod("GEN", "", {"m/G.java": "package m; import net.minecraft.*; public class G<T
 gen = "package m; import org.spongepowered.asm.mixin.*; import org.spongepowered.asm.mixin.gen.*; import net.minecraft.*; "
 mod("ACC", "", {"m/A.java": gen + "@Mixin(Pig.class) public interface A { @Accessor int getGone(); }"})
 mod("ACCOK", "", {"m/A.java": gen + "@Mixin(Pig.class) public interface A { @Accessor(\"age\") int modAge(); @Accessor int getAge(); }"})
+mod("OPENED", "void f() { Pig.make().shut(); }")
+mod("MAKER", "", {"m/A.java": gen + "@Mixin(Pig.class) public interface A { @Invoker Pig newPig(); }"})
 mod("PRIV", "void f() { Pig.make().secret(); }")
 mod("LISTS", "Pig[] f(Pig p, int a, int b, String s) { Pig.make().tick(); return null; }", {"m/L.java": "package m; public interface L { void go(net.minecraft.Pig p, int a, int b, int c, String s, java.util.List<net.minecraft.Pig> l); }"})
 inner = pack(javac("inner", {"i/I.java": "package i; public class I { void f() { net.minecraft.Pig.make().tick(); } }"}, str(O)), "i/", **{"fabric.mod.json": json.dumps(F.fm("inner", "1.0", depends={"minecraft": "1.20.1"}))})
@@ -76,6 +79,7 @@ def mrpack(ver, mods):
     b = io.BytesIO(); z = zipfile.ZipFile(b, "w")
     z.writestr("modrinth.index.json", json.dumps({"name": "Cool Pack", "files": [{"path": "mods/x.jar", "hashes": {"sha1": F.V[m][0]["files"][0]["hashes"]["sha1"]}} for m in mods], "v": ver})); z.close(); return b.getvalue()
 F.proj("PACK", "cool-pack", "Cool Pack", kind="modpack"); p1, p2 = mrpack(1, ["MM", "HID"]), mrpack(2, ["MM", "FAPI"]); F.ver("PACK", "1", "2024-01-01", p1, fname="p.mrpack")
+b_ = io.BytesIO(); z = zipfile.ZipFile(b_, "w"); z.writestr("fabric.mod.json", json.dumps({**F.fm("fabric-api", "9.9"), "accessWidener": "api.accesswidener"})); z.writestr("api.accesswidener", "accessWidener v2 named\ntransitive-accessible method net/minecraft/Pig shut ()V\n"); z.close(); F.ver("FAPI", "9.9", "2025-01-01", b_.getvalue())
 F.ver("SOD", "mc1.21.1-0.5.5", "2024-02-02", F.jar(F.fm("sodium", "0.5.5")))
 ThreadingHTTPServer.handle_error = lambda *a: None
 net = ThreadingHTTPServer(("127.0.0.1", 7730), F.H); threading.Thread(target=net.serve_forever, daemon=True).start()
@@ -130,6 +134,8 @@ try:
     p = port("ACC"); check("an accessor whose field is gone is caught", p["status"] == "failed" and "Pig.gone" in changed(p), changed(p))
     p = port("ACCOK"); check("and one whose field is there is fine", p["status"] == "built", (p, changed(p)))
     p = port("PRIV"); check("a member that became private is caught", p["status"] == "failed" and "Pig.secret" in changed(p), changed(p))
+    p = port("OPENED"); check("what Fabric API opens up may be used", p["status"] == "built", (p, changed(p)))
+    p = port("MAKER"); check("an invoker that makes something is fine", p["status"] == "built", (p, changed(p)))
     check("Forge ports to old versions say why not", "26.1" in ask("/api/port/start_builtin", {"agree": True, "key": "modrinth:FINE", "version": GV, "loader": "forge"}).get("error", ""))
     # a port gets installed, and taken out again when it crashes
     prism = H / ".local/share/PrismLauncher/instances"; prism.mkdir(parents=True); g = prism / "P/.minecraft"; (g / "saves/World").mkdir(parents=True); (g / "saves/World/level.dat").write_text("world"); (prism / "P/modhub-instance.json").write_text("{}")  # one ModHub made earlier

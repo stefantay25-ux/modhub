@@ -2970,7 +2970,7 @@ async function loadPorts() {
       intro.dataset.k = k;
       intro.innerHTML = ai.engine === "claude_code" ? engineSwitch(ai, "aiSw") : `<div class="ai-head"><div class="card-ico"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14.7 6.3a4 4 0 0 0-5.4 5.4L3 18l3 3 6.3-6.3a4 4 0 0 0 5.4-5.4l-2.5 2.5-2.4-.6-.6-2.4z"/></svg></div>
         <div class="grow"><h3>Port with ModHub</h3>
-        <p class="help">${ai.has_key ? "Choose <b>Port with ModHub</b> on the Install page next to any mod that hasn't updated to your version yet." : "When a mod hasn't updated to your version, press <b>Port with ModHub</b> next to it on the Install page. ModHub updates it by itself, with no AI and nothing to set up."}</p></div>
+        <p class="help">${ai.has_key ? "Choose <b>Port with ModHub</b> on the Install page next to any mod that hasn't updated to your version yet." : "When a mod hasn't updated to your version, press <b>Port with ModHub</b> next to it on the Install page. ModHub tries to update it by itself first, with no AI. That usually takes under a minute. Some mods need bigger changes, and AI can finish those."}</p></div>
         ${ai.has_key ? `<div id="aiKey" class="ai-key-side"></div>` : ""}</div>
         ${ai.has_key ? "" : `<details class="notes ai-opt"><summary>Let AI finish the ones ModHub can't (optional, needs a free Gemini key)</summary><div id="aiKey" style="margin-top:12px"></div></details>`}${engineSwitch(ai, "aiSw")}`;
       intro.classList.toggle("ai-quiet", ai.engine === "claude_code");

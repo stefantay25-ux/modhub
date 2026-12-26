@@ -8312,7 +8312,7 @@ APP_SWITCH = {"status": None, "message": ""}  # None, downloading, ready (waitin
 # ---- ModHub 5: a new app, rebuilt from the ground up. This version fetches it, tries it, and hands over ----
 # Nothing of 4.9 is deleted, so ModHub 5 can go back to it. If the new app doesn't run here, 4.9 carries on.
 FIVE_LOCK = threading.Lock()
-FIVE_NOW = {"version": None}  # the one being downloaded
+FIVE_NOW = {"version": None, "whole": False}  # the one being downloaded
 FIVE_TEST = os.environ.get("MODHUB_FIVE_TEST", "") if os.environ.get("MODHUB_FIVE_TEST", "").startswith("http://127.0.0.1:") else ""
 
 
@@ -8397,6 +8397,7 @@ def fetch_five(asked=False):
         with CFG_LOCK:
             CFG["update_last_check"] = {"at": now_iso(), "status": "downloading", "version": ver}
         blob = _download(a["browser_download_url"], 200_000_000, "update")
+        FIVE_NOW["whole"] = True
         if "sha256:" + hashlib.sha256(blob).hexdigest() != a["digest"]:
             raise UserError("the download doesn't match what GitHub published")
         home = five_home()
@@ -8446,12 +8447,12 @@ def fetch_five(asked=False):
         msg = str(e) if isinstance(e, UserError) else "couldn't download it. ModHub tries again later"
         with CFG_LOCK:
             CFG["update_last_check"] = {"at": now_iso(), "status": "error", "message": msg}
-            if FIVE_NOW["version"] and not isinstance(e, (urllib.error.URLError, TimeoutError)):
+            if FIVE_NOW["whole"]:  # it arrived whole, and still didn't work
                 CFG["five_failed"] = {"version": FIVE_NOW["version"], "at": time.time()}
             save_config(CFG)
         return None
     finally:
-        FIVE_NOW["version"] = None
+        FIVE_NOW.update(version=None, whole=False)
         FIVE_LOCK.release()
         UPDATE_CACHE.update(at=0)
     return five_ready()
