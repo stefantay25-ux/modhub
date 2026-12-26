@@ -2658,6 +2658,8 @@ async function runJob(kind) {
   $("#progress").classList.remove("hidden"); $("#log").textContent = ""; $("#barFill").style.width = "0"; $("#outcome").innerHTML = "";
   $("#now").textContent = kind === "install" ? "Starting" : "Checking your mods";
   liveReset(kind === "install" ? `Installing for Minecraft ${gv}` : `Checking Minecraft ${gv}`);
+  const seeEnd = id => setTimeout(() => { const b = $(id).getBoundingClientRect(); if (b.height && b.bottom > innerHeight - 24) scrollBy({top: Math.min(b.bottom - innerHeight + 40, b.top - 90), behavior: REDUCED ? "auto" : "smooth"}); }, 120);
+  seeEnd("#progress");
   try {
     if (kind === "install") {  // say what's missing first, so there are no surprises
       const r = await checkFirst(gv, body);
@@ -2679,14 +2681,14 @@ async function runJob(kind) {
     $("#progress").classList.add("hidden");
     lastRun = {res, gv, kind};
     if (kind === "install") { refreshVersions(); api("/api/state").then(r => { S = r; renderInstances(); renderCatchUp(); renderLoadouts(); }).catch(() => {}); }
-    renderOutcome(res, gv, kind, l);
+    renderOutcome(res, gv, kind, l); seeEnd("#outcome");
     if (kind === "install") {
       const shown = showProblems(res.problems, {instanceId: res.install_id, export: res.export, name: body.name});
       if (!shown || !res.problems.some(p => p.status === "open")) burst($("#installBtn"));
     }
   } catch (e) {
     $("#progress").classList.add("hidden");
-    $("#outcome").innerHTML = `<div class="banner err"><div class="grow"><b>${kind === "install" ? "Install didn't finish" : "Check didn't finish"}</b><p>${esc(e.message)}</p></div></div>`;
+    $("#outcome").innerHTML = `<div class="banner err"><div class="grow"><b>${kind === "install" ? "Install didn't finish" : "Check didn't finish"}</b><p>${esc(e.message)}</p></div></div>`; seeEnd("#outcome");
   }
   $("#checkBtn").disabled = $("#installBtn").disabled = false;
 }

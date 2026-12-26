@@ -144,26 +144,7 @@ fn versions_view() -> Value {
 
 fn changelog() -> &'static Value {
     static C: OnceLock<Value> = OnceLock::new();
-    C.get_or_init(|| {
-        let mut c: Value = serde_json::from_str(include_str!("../ui/changes.json")).unwrap();
-        c.as_array_mut().unwrap().insert(0, json!({"version": APP_VERSION, "notes": [
-            "ModHub is a new app, rebuilt from the ground up. It opens faster, scrolls smoother and takes far less space. Your modpacks, installs and settings came along.",
-            "Before installing, ModHub shows which mods haven't updated to your version yet, and lets you skip, swap or wait for each one.",
-            "Change a mod's settings with switches and sliders. Press Mod settings next to it on the Installed page.",
-            "Modpacks in the Modrinth App and CurseForge App update in place, with no new import for every change.",
-            "Imported a Modrinth modpack? When its author releases a new version, ModHub updates it and keeps the mods you added.",
-            "New and updated mods on Home, for the version you play.",
-            "ModHub in more languages, and new accessibility options, in Settings.",
-            "Give feedback from the sidebar.",
-            "Forge and NeoForge packs install properly now. Before, ModHub could mistake different mods for the same one and leave most of them out.",
-            "Mods, settings and Prism instances you made yourself are left alone. If one of them causes a problem, ModHub tells you and you choose.",
-            "ModHub waits for Minecraft to close before it changes your mods. If ModHub is closed partway through an install, it finishes it next time.",
-            "Worlds are backed up before their Minecraft version moves, and your modpacks have backups of their own.",
-            "No more crash messages about harmless lines in the game's log.",
-            "Clearer everywhere: one simple name for each thing, a Home page that shows your next step, and Install in three questions."
-        ]}));
-        c
-    })
+    C.get_or_init(|| serde_json::from_str(include_str!("../ui/changes.json")).unwrap())
 }
 
 pub fn py_json(v: &Value) -> String {

@@ -135,7 +135,13 @@ fn native(url: &str) {
     use tao::window::{Icon, WindowBuilder};
     let el = EventLoopBuilder::<()>::with_user_event().build();
     let icon = Icon::from_rgba(crate::covers::icon_rgba(64), 64, 64).ok();
-    let win = match WindowBuilder::new().with_title(APP_NAME).with_inner_size(LogicalSize::new(1280.0, 880.0)).with_min_inner_size(LogicalSize::new(900.0, 620.0)).with_window_icon(icon).build(&el) {
+    // as big as is comfortable, but never bigger than the screen
+    let room = el.primary_monitor().or_else(|| el.available_monitors().next()).map(|m| m.size().to_logical::<f64>(m.scale_factor())).filter(|s| s.width > 400.0);
+    let (w, h) = room.map_or((1280.0, 880.0), |s| ((s.width * 0.94).min(1280.0), (s.height - 110.0).min(880.0)));
+    let b = WindowBuilder::new().with_title(APP_NAME).with_inner_size(LogicalSize::new(w, h)).with_min_inner_size(LogicalSize::new(w.min(900.0), h.min(620.0))).with_window_icon(icon.clone());
+    #[cfg(windows)]
+    let b = tao::platform::windows::WindowBuilderExtWindows::with_taskbar_icon(b, icon);
+    let win = match b.build(&el) {
         Ok(w) => w,
         Err(e) => return log(&format!("The window couldn't open: {e}")),
     };

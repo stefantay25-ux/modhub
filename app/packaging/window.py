@@ -12,4 +12,5 @@ try:
     im = ImageGrab.grab().convert("RGB"); im.thumbnail((1100, 800)); b = io.BytesIO(); im.save(b, "JPEG", quality=62); print("SHOT:" + base64.b64encode(b.getvalue()).decode())
 except Exception as e: print("no screenshot:", e)
 print("own window:", s["native"], "| in window:", s["in_window"]); call("/api/quit"); ok = "in ModHub's own window" in (D / "modhub.log").read_text(errors="replace"); time.sleep(3)
+subprocess.Popen([str(exe)], cwd=str(Path.home())); time.sleep(20); print("second start:", [l for l in (D / "modhub.log").read_text(errors="replace").splitlines() if "The page opened" in l][-1]); call("/api/quit"); time.sleep(3)
 print("window test:", "passed" if ok else "FAILED"); sys.exit(not ok)

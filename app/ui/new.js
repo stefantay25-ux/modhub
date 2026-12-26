@@ -36,7 +36,7 @@ async function renderHomeWeek() {
   };
   if (weekData && weekFor === key) return paint();
   box.innerHTML = head + `<div class="hpicks">${Array.from({length: 4}, () => `<div class="dskel" style="height:60px"></div>`).join("")}</div>`;
-  try { weekData = await api("/api/week", {version: v, loader: ld}); weekFor = key; paint(); }
+  try { weekData = await api("/api/week", {version: v, loader: ld}); weekFor = key; weekData.updated = (weekData.updated || []).filter(m => !(weekData.new || []).slice(0, 4).some(x => x.id === m.id)); paint(); }
   catch (e) { weekData = null; box.innerHTML = head + `<p class="h-empty">Couldn't reach Modrinth. This fills in when you're back online.</p>`; }
 }
 

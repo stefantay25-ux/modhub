@@ -176,3 +176,13 @@ input[type=number]{height:42px;padding:0 10px;border-radius:12px;border:1px soli
 .dcard .dopen{all:unset;box-sizing:border-box;display:block;max-width:100%;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;cursor:pointer}
 .dcard:has(.dopen:focus-visible){outline:2px solid rgb(var(--acc2));outline-offset:3px}
 .dgrid .dskel{height:294px}
+/* small laptop screens: everything in the sidebar stays reachable */
+.sp-list{scrollbar-width:none}.sp-list::-webkit-scrollbar{display:none}
+.side{overflow-y:auto;scrollbar-width:none}.side::-webkit-scrollbar{display:none}
+.side>*{flex-shrink:0}.side .side-packs{flex-shrink:1;min-height:128px}
+@media (max-height:800px) and (min-width:821px){
+  .side{padding-top:16px;padding-bottom:10px;gap:0}
+  .side .nav{padding-top:7px;padding-bottom:7px}
+  .side .side-packs{margin-top:8px;padding-top:8px}
+  .side .foot{padding-top:6px}.side .foot .help-btn{padding-top:5px;padding-bottom:5px}
+}

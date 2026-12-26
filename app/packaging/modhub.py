@@ -7327,6 +7327,9 @@ def api(path, body):
                 t = threading.Thread(target=fetch_five, daemon=True)
                 t.start()
                 t.join(4 if body.get("quick") else 300)  # a slow download carries on while the page shows it
+                if FIVE_NOW["version"]:
+                    with CFG_LOCK:
+                        CFG["update_last_check"] = {"at": now_iso(), "status": "downloading", "version": FIVE_NOW["version"]}
         return {"update": find_update(force=True), "version": APP_VERSION, "update_last_check": CFG.get("update_last_check")}
     if path == "/api/update/status":  # no network: what the last check found
         return {"update": find_update(force=True), "version": APP_VERSION, "update_last_check": CFG.get("update_last_check")}
@@ -8302,6 +8305,7 @@ APP_SWITCH = {"status": None, "message": ""}  # None, downloading, ready (waitin
 # ---- ModHub 5: a new app, rebuilt from the ground up. This version fetches it, tries it, and hands over ----
 # Nothing of 4.9 is deleted, so ModHub 5 can go back to it. If the new app doesn't run here, 4.9 carries on.
 FIVE_LOCK = threading.Lock()
+FIVE_NOW = {"version": None}  # the one being downloaded
 FIVE_TEST = os.environ.get("MODHUB_FIVE_TEST", "") if os.environ.get("MODHUB_FIVE_TEST", "").startswith("http://127.0.0.1:") else ""
 
 
@@ -8356,7 +8360,7 @@ def five_ready():
 
 def fetch_five():
     """Get the newest ModHub 5, make sure it's the file GitHub published and that it runs here."""
-    if PIN_FILE.exists() or BETA_BUILD or not FIVE_LOCK.acquire(blocking=False):
+    if PIN_FILE.exists() or BETA_BUILD or not FIVE_LOCK.acquire(timeout=600):
         return None
     try:
         have = five_ready()
@@ -8378,6 +8382,7 @@ def fetch_five():
         ok_from = FIVE_TEST.rsplit("/", 1)[0] + "/" if FIVE_TEST else f"https://github.com/{src}/releases/download/"
         if not a or not str(a.get("browser_download_url")).startswith(ok_from) or not re.fullmatch(r"sha256:[0-9a-f]{64}", str(a.get("digest"))):
             return None
+        FIVE_NOW["version"] = ver
         with CFG_LOCK:
             CFG["update_last_check"] = {"at": now_iso(), "status": "downloading", "version": ver}
         blob = _download(a["browser_download_url"], 200_000_000, "update")
@@ -8432,6 +8437,7 @@ def fetch_five():
             save_config(CFG)
         return None
     finally:
+        FIVE_NOW["version"] = None
         FIVE_LOCK.release()
         UPDATE_CACHE.update(at=0)
     return five_ready()

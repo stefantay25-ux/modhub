@@ -53,10 +53,13 @@ from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-APP_VERSION = "4.9.13-beta.1"
+APP_VERSION = "4.9.13"
 FROZEN = bool(getattr(sys, "frozen", False))  # running inside ModHub.exe
 # What's new in each version of ModHub, newest first. Shown after an update, before one, and in Settings.
 APP_CHANGES = [
+    {"version": "4.9.13", "notes": [
+        "ModHub 5.0 is a new app, rebuilt from the ground up. This version fetches it, checks it, and switches over. Your modpacks and settings come along.",
+    ]},
     {"version": "4.9.8", "notes": [
         "ModHub opens much faster on Windows: its window appears in about a second and a half, down from around six.",
         "Confirm boxes in ModHub's own style, and new loadouts open the full editor, picture included.",
@@ -2652,7 +2655,7 @@ def mrpack_job(job, lid, gv, loader):
 # =========================================================================== #
 # 4.3 beta: instance tools - why a mod is here, time machine; storage; popular mods
 # =========================================================================== #
-BETA_BUILD = True  # the beta channel's copy turns this on
+BETA_BUILD = False  # the beta channel's copy turns this on
 FEATURES = ({"why", "tm", "storage", "popular"} if BETA_BUILD else set()) | {"sounds", "packmotion", "covers", "modport", "quickstart", "windowhere"}
 
 
@@ -6365,6 +6368,11 @@ def find_update(force=False):
         found = {"version": lb[0], "path": str(lb[1]), "where": "online", "changes": [], "leave_beta": True}
         UPDATE_CACHE.update(at=time.time(), found=found)
         return found
+    f = five_ready()
+    if f:
+        found = {"version": f["version"], "path": "five", "where": "online", "changes": [{"version": f["version"], "notes": f.get("notes") or []}]}
+        UPDATE_CACHE.update(at=time.time(), found=found)
+        return found
     me = Path(__file__).resolve()
     best = None
     for d in update_search_dirs():
@@ -6551,7 +6559,8 @@ def update_watch():
     time.sleep(UPDATE_FIRST_SECONDS)
     while True:
         try:
-            check_online_update()
+            if (check_online_update() or {}).get("status") == "up_to_date":
+                fetch_five()
         except Exception:
             traceback.print_exc()
         UPDATE_WAKE.wait(UPDATE_CHECK_SECONDS)
@@ -7314,10 +7323,22 @@ def api(path, body):
         return {"update": find_update(), "update_last_check": CFG.get("update_last_check")}
     if path == "/api/update/check":
         if current_update_source():
-            check_online_update(quick=bool(body.get("quick")))
+            if (check_online_update(quick=bool(body.get("quick"))) or {}).get("status") == "up_to_date":
+                t = threading.Thread(target=fetch_five, daemon=True)
+                t.start()
+                t.join(4 if body.get("quick") else 300)  # a slow download carries on while the page shows it
+                if FIVE_NOW["version"]:
+                    with CFG_LOCK:
+                        CFG["update_last_check"] = {"at": now_iso(), "status": "downloading", "version": FIVE_NOW["version"]}
         return {"update": find_update(force=True), "version": APP_VERSION, "update_last_check": CFG.get("update_last_check")}
     if path == "/api/update/status":  # no network: what the last check found
         return {"update": find_update(force=True), "version": APP_VERSION, "update_last_check": CFG.get("update_last_check")}
+    if path == "/api/update/apply" and body.get("path") == "five":
+        if any(not j.done for j in list(JOBS.values())):
+            raise UserError("Wait until ModHub has finished what it's doing, then try again.")
+        v = start_five([a for a in sys.argv[1:] if a == "--no-browser"])
+        threading.Timer(0.6, shutdown).start()
+        return {"version": v}
     if path == "/api/update/apply":
         lb = leave_beta_update()
         new_version = apply_update(body.get("path") or "", allow_older=bool(lb and str(lb[1]) == body.get("path")))
@@ -8281,6 +8302,214 @@ def windows_shortcuts(env):
 APP_SWITCH = {"status": None, "message": ""}  # None, downloading, ready (waiting for installs), switching, error
 
 
+# ---- ModHub 5: a new app, rebuilt from the ground up. This version fetches it, tries it, and hands over ----
+# Nothing of 4.9 is deleted, so ModHub 5 can go back to it. If the new app doesn't run here, 4.9 carries on.
+FIVE_LOCK = threading.Lock()
+FIVE_NOW = {"version": None}  # the one being downloaded
+FIVE_TEST = os.environ.get("MODHUB_FIVE_TEST", "") if os.environ.get("MODHUB_FIVE_TEST", "").startswith("http://127.0.0.1:") else ""
+
+
+def five_asset():
+    system, machine = platform.system(), platform.machine().lower()
+    if system == "Windows":
+        return "ModHub.exe"
+    if system == "Darwin":
+        try:  # an Intel app on an Apple chip is told it's on Intel, so ask the system itself
+            arm = subprocess.run(["sysctl", "-n", "hw.optional.arm64"], capture_output=True, text=True, timeout=10).stdout.strip() == "1"
+        except (OSError, subprocess.SubprocessError):
+            arm = machine == "arm64"
+        return "ModHub-mac.zip" if arm else "ModHub-mac-intel.zip"
+    return "ModHub-linux.tar.gz" if system == "Linux" and machine in ("x86_64", "amd64") else None
+
+
+def five_home():
+    if platform.system() == "Windows":
+        return Path(os.environ.get("LOCALAPPDATA") or (Path.home() / "AppData" / "Local")) / "Programs" / "ModHub" / "5"
+    if platform.system() == "Darwin":
+        return DATA_DIR / "app" / "5"
+    return Path.home() / ".local" / "share" / "ModHub" / "5"
+
+
+def five_env():
+    """The new app must not pick up this app's own copies of system files."""
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("_PYI", "_MEI", "PYINSTALLER", "PYTHON"))}
+    for k in ("LD_LIBRARY_PATH", "DYLD_LIBRARY_PATH", "DYLD_FRAMEWORK_PATH"):
+        env.pop(k, None)
+        if os.environ.get(k + "_ORIG"):
+            env[k] = os.environ[k + "_ORIG"]
+        env.pop(k + "_ORIG", None)
+    return env
+
+
+def five_popen(args, **kw):
+    if platform.system() == "Windows" and FROZEN:
+        try:
+            import ctypes
+            ctypes.windll.kernel32.SetDllDirectoryW(None)
+        except Exception:
+            pass
+    return subprocess.Popen([str(a) for a in args], env=five_env(), cwd=str(Path.home()), close_fds=True, **{**detached_kwargs(), **kw})
+
+
+def five_ready():
+    """The new app, if it has been fetched and tried."""
+    with CFG_LOCK:
+        f = dict(CFG.get("five") or {})
+    return f if f.get("version") and f.get("path") and Path(f["path"]).is_file() else None
+
+
+def fetch_five():
+    """Get the newest ModHub 5, make sure it's the file GitHub published and that it runs here."""
+    if PIN_FILE.exists() or BETA_BUILD or not FIVE_LOCK.acquire(timeout=600):
+        return None
+    try:
+        have = five_ready()
+        if have and have.get("ok"):
+            return have  # it keeps itself up to date from there
+        want = five_asset()
+        if not want:
+            return None
+        src = current_update_source()
+        if not re.fullmatch(r"[\w.-]+/[\w.-]+", src) and not FIVE_TEST:
+            return None
+        rel = http_json("GET", FIVE_TEST or f"https://api.github.com/repos/{src}/releases/latest", retries=1)
+        ver = str((rel or {}).get("tag_name") or "").lstrip("v")
+        if version_tuple(ver) < version_tuple("5.0"):
+            return None
+        if have and have["version"] == ver:
+            return have
+        a = next((x for x in rel.get("assets") or [] if x.get("name") == want), None)
+        ok_from = FIVE_TEST.rsplit("/", 1)[0] + "/" if FIVE_TEST else f"https://github.com/{src}/releases/download/"
+        if not a or not str(a.get("browser_download_url")).startswith(ok_from) or not re.fullmatch(r"sha256:[0-9a-f]{64}", str(a.get("digest"))):
+            return None
+        FIVE_NOW["version"] = ver
+        with CFG_LOCK:
+            CFG["update_last_check"] = {"at": now_iso(), "status": "downloading", "version": ver}
+        blob = _download(a["browser_download_url"], 200_000_000, "update")
+        if "sha256:" + hashlib.sha256(blob).hexdigest() != a["digest"]:
+            raise UserError("the download doesn't match what GitHub published")
+        home = five_home()
+        new = home.with_name("5.new")
+        shutil.rmtree(new, ignore_errors=True)
+        new.mkdir(parents=True)
+        name = "ModHub.exe" if want.endswith(".exe") else "ModHub"
+        if want.endswith(".zip"):
+            _safe_extract_zip(blob, new, strip_top=False)
+            name = "ModHub.app/Contents/MacOS/ModHub"
+        elif want.endswith(".gz"):
+            import io
+            import tarfile
+            with tarfile.open(fileobj=io.BytesIO(blob), mode="r:gz") as t:
+                (new / name).write_bytes(t.extractfile("ModHub").read())
+        else:
+            (new / name).write_bytes(blob)
+        if os.name != "nt":
+            (new / name).chmod(0o755)
+        t = subprocess.run([str(new / name), "--self-test"], env=five_env(), cwd=str(Path.home()), capture_output=True, timeout=90,
+                           **({"creationflags": 0x08000000} if os.name == "nt" else {}))
+        if t.returncode != 0 or f"ModHub {ver}".encode() not in t.stdout:
+            raise UserError("ModHub 5 doesn't run on this computer yet, so you're staying on 4.9")
+        old = home.with_name("5.old")
+        shutil.rmtree(old, ignore_errors=True)
+        if home.exists():
+            os.replace(home, old)
+        for i in range(20):  # antivirus may still be looking at it
+            try:
+                os.replace(new, home)
+                break
+            except OSError:
+                if i == 19:
+                    raise
+                time.sleep(0.5)
+        shutil.rmtree(old, ignore_errors=True)
+        notes = [m.group(1).strip()[:400] for m in re.finditer(r"^\s*[-*]\s+(.+)$", str(rel.get("body") or "").split("## Safety scan")[0], re.M)][:20]
+        with CFG_LOCK:
+            CFG["five"] = {"version": ver, "path": str(home / name), "notes": notes}
+            CFG["update_last_check"] = {"at": now_iso(), "status": "downloaded", "version": ver}
+            save_config(CFG)
+        print(f"ModHub {ver} is ready")
+    except Exception as e:
+        traceback.print_exc()
+        shutil.rmtree(five_home().with_name("5.new"), ignore_errors=True)
+        msg = str(e) if isinstance(e, UserError) else "couldn't download it. ModHub tries again later"
+        with CFG_LOCK:
+            CFG["update_last_check"] = {"at": now_iso(), "status": "error", "message": msg}
+            save_config(CFG)
+        return None
+    finally:
+        FIVE_NOW["version"] = None
+        FIVE_LOCK.release()
+        UPDATE_CACHE.update(at=0)
+    return five_ready()
+
+
+def five_into_applications(f):
+    """Mac: the new app takes the old one's place in Applications. The old one is kept, to go back to."""
+    exe = Path(f["path"])
+    if platform.system() != "Darwin" or five_home() not in exe.parents:
+        return f
+    apps = [Path("/Applications"), Path.home() / "Applications"]
+    here = _app_copy_here() if FROZEN else None
+    target = here if here and here.parent in apps else next((d / "ModHub.app" for d in apps if (d / "ModHub.app").exists()), apps[1] / "ModHub.app")
+    try:
+        keep = DATA_DIR / "app" / "ModHub 4.9.app"
+        target.parent.mkdir(parents=True, exist_ok=True)
+        if target.exists():
+            shutil.rmtree(keep, ignore_errors=True)
+            shutil.move(str(target), str(keep))
+            f["old"] = [str(keep / "Contents" / "MacOS" / "ModHub")]
+        try:
+            shutil.move(str(exe.parents[2]), str(target))
+        except OSError:
+            if keep.exists() and not target.exists():
+                shutil.move(str(keep), str(target))
+            raise
+        f["path"] = str(target / "Contents" / "MacOS" / "ModHub")
+    except OSError:
+        traceback.print_exc()  # Applications can't be changed: it runs from its own folder instead
+        f.pop("old", None)
+    return f
+
+
+def start_five(args=()):
+    """Hand over to ModHub 5. It waits for this copy to close, and takes your library as it is."""
+    f = five_ready()
+    if not f:
+        raise UserError("ModHub 5 isn't ready yet. Try again in a few minutes.")
+    me = [str(sys.executable)] if FROZEN else [str(sys.executable), str(Path(__file__).resolve())]
+    first = not f.get("ok")
+    f["old"] = me
+    if first:
+        f = five_into_applications(f)
+        f["tries"] = f.get("tries", 0) + 1
+    with CFG_LOCK:
+        CFG["five"] = f
+        CFG.pop("stay_on_4", None)
+        if first:
+            CFG["just_updated"] = {"from": APP_VERSION, "to": f["version"]}
+        save_config(CFG)
+    five_popen([f["path"], *[a for a in args if a != "--after-restart" and not a.isdigit()], "--after-restart"])
+    print(f"Handing over to ModHub {f['version']}")
+    return f["version"]
+
+
+def open_five_instead():
+    """Once ModHub 5 is here, opening any older copy opens it."""
+    if "--window" in sys.argv or "--port" in sys.argv or "--no-auto-update" in sys.argv or PIN_FILE.exists():
+        return False
+    f = five_ready()
+    with CFG_LOCK:
+        stay, auto = CFG.get("stay_on_4"), CFG.get("update_auto", True)
+    if not f or stay or not (f.get("ok") or (auto and f.get("tries", 0) < 3)):
+        return False
+    try:
+        start_five(sys.argv[1:])
+        return True
+    except Exception:
+        traceback.print_exc()
+        return False
+
+
 # ---- quick start (Windows app): keep ModHub.exe unpacked, so it doesn't unpack itself at every launch ----
 # ModHub.exe is a single file. Each time it opens, Windows has to unpack about 40 MB into a temp folder
 # (and antivirus checks every file) before ModHub can even start: that was most of the wait.
@@ -8339,7 +8568,7 @@ def point_shortcuts_at(exe: Path):
 
 def quick_start_setup():
     """In the background, once the window is up: fetch the unpacked app and point the shortcuts at it."""
-    if "quickstart" not in FEATURES or platform.system() != "Windows" or not FROZEN:
+    if "quickstart" not in FEATURES or platform.system() != "Windows" or not FROZEN or not quick_exe():
         return
     UI_SEEN.wait(60)
     time.sleep(20)  # let the window settle first; this is never in a hurry
@@ -8423,7 +8652,7 @@ def can_switch_to_app():
 
 def app_switch_state():
     info = app_switch_cfg()
-    return {"available": can_switch_to_app(), "status": APP_SWITCH["status"], "message": APP_SWITCH["message"],
+    return {"available": False, "status": APP_SWITCH["status"], "message": APP_SWITCH["message"],
             "gave_up": info.get("attempts", 0) >= 3 and not info.get("ok")}
 
 
@@ -8931,6 +9160,8 @@ def main():
         return
     relaunch_without_console()
     wait_for_previous()
+    if open_five_instead():
+        return  # ModHub 5 is starting
     if open_app_instead():
         return  # ModHub.exe is set up on this PC, so open that
     if apply_staged_update_on_start():
@@ -9023,8 +9254,6 @@ def main():
             if not sw.get("ok") or os.path.normcase(sw.get("path", "")) != os.path.normcase(sys.executable):
                 CFG["app_switch"] = {"path": sys.executable, "ok": True}
                 save_config(CFG)
-    elif can_switch_to_app() and not app_switch_cfg().get("ok"):
-        threading.Thread(target=lambda: (time.sleep(6), switch_to_app()), daemon=True).start()
     if here:
         threading.Thread(target=srv.serve_forever, daemon=True).start()
         if run_window_here(url):

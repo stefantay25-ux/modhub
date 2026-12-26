@@ -1,5 +1,21 @@
 [
  {
+  "version": "5.0.0",
+  "notes": [
+   "ModHub is a new app, rebuilt from the ground up. It opens faster, scrolls smoother and is a much smaller download. Your modpacks, installs and settings come along.",
+   "Before installing, ModHub shows which mods haven't updated to your version yet, and lets you wait for, skip or swap each one.",
+   "Add or remove a mod in a modpack you've already installed, press Check for updates, and it goes into the same one in any launcher. Nothing to import again, in the Modrinth App and CurseForge too.",
+   "Change a mod's settings with switches and sliders: press Mod settings on the Installed page.",
+   "Added a Modrinth modpack? When its author releases a new version, ModHub updates it and keeps the mods you added.",
+   "Clearer names, a Home page that shows your next step, and Install in three questions.",
+   "New and updated mods on Home, for the version you play.",
+   "Six more languages and new accessibility options, in Settings.",
+   "Forge and NeoForge modpacks install all of their mods. Before, ModHub could leave some out.",
+   "Worlds are backed up before their Minecraft version changes. Mods, settings and instances you made yourself are left alone.",
+   "Want the old one back? Settings has a button to go back to ModHub 4.9."
+  ]
+ },
+ {
   "version": "4.9.8",
   "notes": [
    "ModHub opens much faster on Windows: its window appears in about a second and a half, down from around six.",

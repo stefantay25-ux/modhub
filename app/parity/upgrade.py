@@ -28,13 +28,13 @@ lib = {"loadouts": {"main": {"name": "My mods", "favorites": [fav("AANobbMI", "s
        "installs": [{"id": "folder:x", "name": "Mine", "launcher": "folder", "launcher_name": "Any launcher or folder", "version": "1.21.1", "loader": "fabric", "loadout": "main", "loadout_name": "My mods", "folder": str(H / "g/mods"), "path": str(H / "g/mods"), "open": str(H / "g/mods"), "export": False, "installed": "2026-11-01T10:00:00", "updated": "2026-11-01T10:00:00", "counts": {"mod": 2, "resourcepack": 0, "shader": 0}, "keys": ["modrinth:AANobbMI", "modrinth:gvQqBUqZ"]}],
        "theme": {"mode": "dark", "accent": "redstone", "bg": "pulse", "dir": "bottom", "font": "pixel"}, "loader": "fabric", "links": False, "seen_newest": "26.4.1", "something_future": {"kept": 1}}
 (D / "config.json").write_text(json.dumps(lib), encoding="utf-8"); (H / "g/mods").mkdir(parents=True); (H / "g/mods/own.jar").write_bytes(b"x"); (D / "files").mkdir(); (D / "files/mine.jar").write_bytes(b"mine"); (D / "world-backups").mkdir(); (D / "world-backups/w.zip").write_bytes(b"w")
-PS = lambda c: subprocess.run(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", c], capture_output=True, text=True).stdout.strip()
-LNK = "$s = (New-Object -ComObject WScript.Shell).CreateShortcut((Join-Path ([Environment]::GetFolderPath('Desktop')) 'ModHub.lnk')); "
-if WIN: PS(LNK + f"$s.TargetPath = '{cmd[0]}'; $s.Arguments = '{' '.join(cmd[1:])}'; $s.Save()")  # a shortcut as 4.9 makes it
-elif not MAC:
+PS = lambda c: subprocess.run(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", c], capture_output=True, text=True, encoding="utf-8", errors="replace", env=env).stdout.strip()
+LNK = "[Console]::OutputEncoding = [Text.Encoding]::UTF8; $s = (New-Object -ComObject WScript.Shell).CreateShortcut((Join-Path ([Environment]::GetFolderPath('Desktop')) 'ModHub.lnk')); "
+if not WIN and not MAC:
     (H / "Desktop").mkdir(); (H / ".local/share/applications").mkdir(parents=True); (H / "Desktop/modhub.desktop").write_text(f'[Desktop Entry]\nType=Application\nName=ModHub\nExec="{cmd[0]}"\n')
 env = {**os.environ, "HOME": str(H), "USERPROFILE": str(H), "APPDATA": str(H / "AppData/Roaming"), "LOCALAPPDATA": str(H / "AppData/Local"), "XDG_DATA_HOME": str(H / ".local/share"), "MODHUB_UPDATE_SOURCE": base + "/modhub.py", "MODHUB_FIVE_TEST": base + "/release.json", "MODHUB_NO_OPEN": "1", "PYTHONUTF8": "1", "MODHUB_SETTLE": "1"}
 for k in ("MODHUB_DATA", "MODHUB_PORT"): env.pop(k, None)
+if WIN: (H / "Desktop").mkdir(exist_ok=True); [(H / x).mkdir(parents=True, exist_ok=True) for x in ("AppData/Roaming/Microsoft/Windows/Start Menu/Programs", "AppData/Local")]; PS(LNK + f"$s.TargetPath = '{cmd[0]}'; $s.Arguments = '{' '.join(cmd[1:])}'; $s.Save()")  # a shortcut as 4.9 makes it
 def info():
     try: return json.loads((D / "running.json").read_text())
     except (OSError, ValueError): return None
@@ -78,7 +78,7 @@ check("every modpack came along", c["loadouts"] == before["loadouts"] and c["act
 check("5.0 reads them right", [f["slug"] for f in s["favorites"]] == ["modmenu"] and len(s["installs"]) == 1 and s["just_updated"] == {"from": "4.9.13", "to": "5.0.0"}, {k: s.get(k) for k in ("favorites", "installs", "just_updated")})
 check("your files are untouched", (D / "files/mine.jar").read_bytes() == b"mine" and (D / "world-backups/w.zip").exists() and (H / "g/mods/own.jar").read_bytes() == b"x"); check("the 4.9 library is kept as it was", json.loads((D / "backups/before-5.0/config.json").read_text(encoding="utf-8"))["loadouts"] == before["loadouts"])
 five = c["five"]["path"]; check("5.0 is where it should be", Path(five).is_file() and c["five"]["ok"] is True and (("Applications" in five) if MAC else ("ModHub" in five and str(H) in five)), five)
-if WIN: got = PS(LNK + "$s.TargetPath"); check("the shortcut opens 5.0", os.path.normcase(got) == os.path.normcase(five) or os.path.samefile(got, five), (got, five))
+if WIN: same = lambda: (lambda g: os.path.exists(g) and os.path.samefile(g, five))(PS(LNK + "$s.TargetPath")); check("the shortcut opens 5.0", wait(same, 40), (PS(LNK + "$s.TargetPath"), PS("[Environment]::GetFolderPath('Desktop')"), five, log()))
 if not WIN and not MAC: check("the shortcut opens 5.0", f'Exec="{five}"' in (H / "Desktop/modhub.desktop").read_text(), (H / "Desktop/modhub.desktop").read_text())
 if MAC and old.suffix != ".py": check("the app in Applications is 5.0, and 4.9 is kept", subprocess.run([str(H / "Applications/ModHub.app/Contents/MacOS/ModHub"), "--version"], capture_output=True, text=True).stdout.strip() == "ModHub 5.0.0" and (D / "app/ModHub 4.9.app").exists())
 i = info(); start(cmd if not (MAC and old.suffix != ".py") else [five]).wait(60); time.sleep(3); check("opening the old copy brings 5.0 up, not a second ModHub", info() == i and version() == "5.0.0", (info(), i, log()))
