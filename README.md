@@ -24,7 +24,7 @@
 </p>
 
 <p align="center">
-  <img src=".github/readme/library.webp" width="860" alt="The ModHub library, with mods, resource packs and shaders">
+  <img src=".github/readme/library.webp" width="860" alt="ModHub, with a modpack that's ready to play">
 </p>
 
 ## What it does
@@ -32,17 +32,17 @@
 ### Find mods that go with what you have
 Search Modrinth, add mods from CurseForge by dropping in the file, browse what's popular for your version, and get picks that go with the mods you already use.
 
-<img src=".github/readme/discover.webp" width="800" alt="Discovering mods in ModHub">
+<img src=".github/readme/discover.webp" width="800" alt="Finding mods in ModHub">
 
 ### Install into any launcher
-One library of mods, resource packs and shaders, installed into the Minecraft Launcher, Prism, the Modrinth App, CurseForge, or any mods folder.
+Modpacks of mods, resource packs and shaders, installed into the Minecraft Launcher, Prism, the Modrinth App, CurseForge, Lunar Client, or any mods folder. Add a mod later and it goes into the same one.
 
 <img src=".github/readme/install.webp" width="800" alt="Installing mods into a launcher">
 
-### Fix "Incompatible mods found!" before you play
-ModHub checks your mods before you launch, and fixes missing or clashing mods by itself.
+### Know what works before you install
+ModHub shows which mods haven't updated to your Minecraft version yet, so you can wait for them, skip them or swap them. Then it checks the rest work together, and fixes missing or clashing mods by itself.
 
-<img src=".github/readme/fix.webp" width="800" alt="ModHub fixing a mod clash">
+<img src=".github/readme/fix.webp" width="800" alt="ModHub showing which mods are ready">
 
 ### Make it yours
 Pick a theme or make your own colour.
@@ -52,7 +52,8 @@ Pick a theme or make your own colour.
 ### And more
 - Moves your mods to a new Minecraft version, and adds mods the day they come out for it
 - Updates every mod in one click
-- Loadouts with their own covers, so each pack looks the part
+- As many modpacks as you like, each with its own cover
+- Changes a mod's settings with switches and sliders
 - Shares modpacks with a link
 - Keeps itself up to date
 
@@ -65,7 +66,7 @@ Pick a theme or make your own colour.
 | Mac (Intel) | [ModHub-mac-intel.zip](https://github.com/stefantay25-ux/modhub/releases/latest/download/ModHub-mac-intel.zip) |
 | Linux | [ModHub-linux.tar.gz](https://github.com/stefantay25-ux/modhub/releases/latest/download/ModHub-linux.tar.gz) |
 
-You can also run [`modhub.py`](modhub.py) directly with Python 3.8 or newer.
+Already have ModHub? It updates to 5.0 by itself.
 
 ## Ideas and feedback
 
@@ -73,7 +74,7 @@ Found a bug or have an idea? [Open an issue](https://github.com/stefantay25-ux/m
 
 ## How it's built
 
-Every release is built by [GitHub Actions](.github/workflows/build-exe.yml) from the code in this repository, then scanned by Microsoft Defender and ClamAV before it's published. See the [code signing policy](https://modhub-mc.github.io/code-signing/).
+ModHub is a small app written in Rust, in [`app/`](app). Every release is built by [GitHub Actions](.github/workflows/release.yml) from the code in this repository, tested on Windows, Mac and Linux, then scanned by Microsoft Defender and ClamAV before it's published. [`modhub.py`](modhub.py) is the last version of the old Python app, which moves people over to this one. See the [code signing policy](https://modhub-mc.github.io/code-signing/).
 
 ## Privacy
 

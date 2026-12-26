@@ -1,0 +1,42 @@
+[package]
+name = "modhub"
+version = "5.0.0"
+edition = "2021"
+description = "All your Minecraft mods in one place."
+license-file = "LICENSE"
+
+[dependencies]
+serde_json = { version = "1", features = ["preserve_order"] }
+tiny_http = "0.12"
+ureq = { version = "2", features = ["json"] }
+sha1 = "0.10"
+sha2 = "0.10"
+pbkdf2 = { version = "0.12", default-features = false, features = ["hmac"] }
+zip = { version = "2", default-features = false, features = ["deflate"] }
+regex = "1"
+rand = "0.8"
+base64 = "0.22"
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
+tempfile = "3"
+png = "0.17"
+flate2 = "1"
+tar = "0.4"
+toml_edit = "0.22"
+arboard = { version = "3", default-features = false }
+
+[target.'cfg(not(target_os = "linux"))'.dependencies]
+wry = "0.53"
+tao = "0.34"
+
+[target.'cfg(windows)'.build-dependencies]
+winresource = "0.1"
+
+# tiny_http 0.12 with one fix, in src/util/task_pool.rs
+[patch.crates-io]
+tiny_http = { path = "vendor/tiny_http" }
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+strip = true

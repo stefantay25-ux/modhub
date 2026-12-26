@@ -1,0 +1,31 @@
+name: Real mods, real Minecraft
+# Installs into every launcher from the real Modrinth, ports real mods, and starts Minecraft with the result.
+on:
+  push:
+    branches: [beta]
+    paths: ["app/src/porting.rs", "app/src/classes.rs", "app/src/install.rs", "app/parity/real.py", ".github/workflows/real.yml"]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  real:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-latest, what: game }
+          - { os: ubuntu-latest, what: ports }
+    name: ${{ matrix.what }} ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        if: runner.os == 'Linux'
+        with: { distribution: temurin, java-version: "17\n21\n25" }
+      - if: runner.os == 'Linux' && matrix.what != 'launchers'
+        run: sudo apt-get update -q && sudo apt-get install -yq xvfb libgl1-mesa-dri libglx-mesa0 libopenal1 libflite1 mesa-vulkan-drivers libvulkan1 libegl1 libgles2 libegl-mesa0 weston
+      - run: cargo build --locked && python parity/real.py ${{ matrix.what }}
+        shell: bash
+        env: { PYTHONUTF8: "1" }
+        working-directory: app
