@@ -115,7 +115,15 @@ def rule(o):
         if "features" in r: continue
         if r.get("os", {}).get("name", "linux") == "linux" and "arch" not in r.get("os", {}): ok = r["action"] == "allow"
     return ok
+# this machine has no graphics card, so the newest Minecraft needs some help to get a window. The first way that works is kept
+WAYS = [{}, {"SDL_VIDEO_FORCE_EGL": "1", "SDL_VIDEO_X11_FORCE_EGL": "1"}, {"MESA_GL_VERSION_OVERRIDE": "4.6", "MESA_GLSL_VERSION_OVERRIDE": "460", "LIBGL_ALWAYS_SOFTWARE": "1", "SDL_VIDEO_FORCE_EGL": "1"}, {"WAY": "x32"}, {"WAY": "wayland"}]
 def play(a, rec, secs=150):
+    for w in list(WAYS):
+        ok, info, t = play_once(a, rec, secs, w)
+        if ok or not re.search(r"Failed to create window|No Vulkan|matching GLX", t): break
+    if ok and WAYS != [w]: WAYS[:] = [w]; say("        a window opens with", w)
+    return ok, {**info, "way": w}, t
+def play_once(a, rec, secs, way):
     V = T / "vanilla"; prof = [p for p in json.loads((a.mc / "launcher_profiles.json").read_text())["profiles"].values() if p.get("gameDir") and Path(p["gameDir"]) == Path(rec["path"]).parent][0]
     vid = prof["lastVersionId"]; fj = json.loads((a.mc / f"versions/{vid}/{vid}.json").read_text()); gv = fj["inheritsFrom"]
     vj = web(next(v["url"] for v in web("https://piston-meta.mojang.com/mc/game/version_manifest_v2.json")["versions"] if v["id"] == gv)); want = vj["javaVersion"]["majorVersion"]
@@ -132,17 +140,20 @@ def play(a, rec, secs=150):
     with ThreadPoolExecutor(32) as ex: list(ex.map(lambda j: get(*j), jobs))
     jvm = [x for x in fj.get("arguments", {}).get("jvm", []) if isinstance(x, str)]; gd = Path(prof["gameDir"]); (gd / "options.txt").write_text("onboardAccessibility:false\nskipMultiplayerWarning:true\nmaxFps:10\n")
     log = gd / "game.log"
-    p = subprocess.Popen(["xvfb-run", "-a", "-s", "-screen 0 1024x768x24", java_for(want), "-Xmx2500M", *[x.strip() for x in jvm], "-cp", ":".join(map(str, [*cp.values(), jar])), fj["mainClass"], "--username", "Test", "--version", vid, "--gameDir", str(gd), "--assetsDir", str(V / "assets"), "--assetIndex", vj["assetIndex"]["id"], "--uuid", "0" * 32, "--accessToken", "0", "--versionType", "release"], stdout=open(log, "w"), stderr=subprocess.STDOUT, cwd=gd, start_new_session=True)
+    screen = {"x32": "-screen 0 1024x768x24+32 +extension GLX +render -noreset"}.get(way.get("WAY"), "-screen 0 1024x768x24")
+    front = ["weston", "--backend=headless", "--width=1024", "--height=768", "--shell=kiosk", "--"] if way.get("WAY") == "wayland" else ["xvfb-run", "-a", "-s", screen]
+    p = subprocess.Popen([*front, java_for(want), "-Xmx2500M", *[x.strip() for x in jvm], "-cp", ":".join(map(str, [*cp.values(), jar])), fj["mainClass"], "--username", "Test", "--version", vid, "--gameDir", str(gd), "--assetsDir", str(V / "assets"), "--assetIndex", vj["assetIndex"]["id"], "--uuid", "0" * 32, "--accessToken", "0", "--versionType", "release"], stdout=open(log, "w"), stderr=subprocess.STDOUT, cwd=gd, start_new_session=True, env={**os.environ, "XDG_RUNTIME_DIR": str(T), **way})
     t0 = time.time(); up = False
     while time.time() - t0 < secs and p.poll() is None:
         time.sleep(2); t = log.read_text(errors="replace")
         if not up and re.search(r"Created: \d+x\d+.*atlas|Sound engine started", t): up = time.time()
         if up and time.time() - up > 25: break
+        if not up and re.search(r"Failed to create window for OpenGL|No Vulkan capable", t) and re.search(r"matching GLX|EGL|Failed to create window", t) and time.time() - t0 > 30: break
     alive = p.poll() is None
     if alive: os.killpg(p.pid, 15); time.sleep(3)
     t = log.read_text(errors="replace"); m = re.search(r"Loading (\d+) mods:", t); return alive and bool(up), {"minecraft": gv, "loader says": m and m[0], "seconds": round(time.time() - t0)}, t
 def tail(t): 
-    k = [l for l in t.splitlines() if re.search(r"Exception|Error|Incompatible|requires|Caused by|Mixin", l)]; return "\n        ".join((k or t.splitlines())[-14:])[:2600]
+    k = [l for l in t.splitlines() if re.search(r"Exception|EGL|GLX|Error|Incompatible|requires|Caused by|Mixin", l)]; return "\n        ".join((k or t.splitlines())[-14:])[:2600]
 
 if "game" in what:
     for gv, slugs in ((VERS[0], ["fabric-api"]), ("1.21.1", ["sodium", "lithium", "modmenu", "iris", "appleskin", "jade"]), ("1.20.1", ["sodium", "lithium", "modmenu", "journeymap"])):

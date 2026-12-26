@@ -804,7 +804,7 @@ pub fn call(path: &str, b: &Value) -> Res<Value> {
     let kind = || match b["kind"].as_str() { Some(k @ ("resourcepack" | "shader")) => k, _ => "mod" };
     let loader = || LOADERS.iter().find(|l| b["loader"] == **l).copied().unwrap_or("fabric");
     match path {
-        "/api/ping" => Ok(json!({"ok": true, "app": "modhub"})),
+        "/api/ping" => Ok(json!({"ok": true, "app": "modhub", "version": APP_VERSION, "busy": jobs::busy()})),
         "/api/state" => state(),
         "/api/versions" => {
             let old = VERSIONS.lock().unwrap().1.is_none_or(|t| t.elapsed() > Duration::from_secs(60));
