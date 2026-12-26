@@ -1,0 +1,42 @@
+name: Live update check
+# The real downloads, the way players get them.
+on:
+  push:
+    branches: [beta]
+    paths: ["app/parity/live.py", ".github/workflows/live.yml"]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  live:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: windows-latest, asset: ModHub.exe }
+          - { os: macos-latest, asset: ModHub-mac.zip }
+          - { os: ubuntu-22.04, asset: ModHub-linux.tar.gz }
+    runs-on: ${{ matrix.os }}
+    env: { GH_TOKEN: "${{ github.token }}", PYTHONUTF8: "1" }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - shell: bash
+        run: |
+          mkdir old && gh release download v4.9.12 -p "${{ matrix.asset }}" -D old
+          case "${{ matrix.asset }}" in
+            *mac*.zip) ditto -x -k "old/${{ matrix.asset }}" old; F=old/ModHub.app/Contents/MacOS/ModHub ;;
+            *.tar.gz) tar -xzf "old/${{ matrix.asset }}" -C old; F=old/ModHub ;;
+            *) F=old/ModHub.exe ;;
+          esac
+          python app/parity/live.py "$F"
+      - name: The download on the website is the one that was published
+        shell: bash
+        run: |
+          curl -sfL --retry 5 -o new.bin "https://github.com/${{ github.repository }}/releases/latest/download/${{ matrix.asset }}"
+          python - <<'PY'
+          import hashlib, json, subprocess
+          a = {x["name"]: x["digest"] for x in json.loads(subprocess.run(["gh", "api", "repos/${{ github.repository }}/releases/latest"], capture_output=True, text=True).stdout)["assets"]}
+          h = "sha256:" + hashlib.sha256(open("new.bin", "rb").read()).hexdigest(); print("DOWNLOAD", "MATCHES" if a["${{ matrix.asset }}"] == h else "DIFFERS", h)
+          PY
