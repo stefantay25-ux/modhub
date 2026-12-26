@@ -1,11 +1,11 @@
 """The move from ModHub 4.9 to 5.0, for real: the published 4.9.12 updates itself, hands over to 5.0, and can go back.
    upgrade.py <4.9.12 as modhub.py or the app> <stepping stone modhub.py> <the 5.0 download, as published>"""
-import hashlib, json, os, platform, shutil, socket, subprocess, sys, tempfile, threading, time, urllib.request
+import hashlib, json, os, platform, re, shutil, socket, subprocess, sys, tempfile, threading, time, urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 WIN, MAC = os.name == "nt", sys.platform == "darwin"
 old, bridge, asset = (Path(x).resolve() for x in sys.argv[1:4]); bad, n = [], 0
-T = Path(tempfile.gettempdir()).resolve() / "modhub upgrade é"; shutil.rmtree(T, ignore_errors=True); H = T / "home"; D = H / ".modhub"; (D / "app").mkdir(parents=True)
+V5 = re.search(r'^version = "([^"]+)"', (Path(__file__).resolve().parent.parent / "Cargo.toml").read_text(), re.M)[1]; T = Path(tempfile.gettempdir()).resolve() / "modhub upgrade é"; shutil.rmtree(T, ignore_errors=True); H = T / "home"; D = H / ".modhub"; (D / "app").mkdir(parents=True)
 def check(what, good, more=""):
     global n; n += 1; print("  ok  " if good else "  FAIL", what, "" if good else f"| {str(more)[:1200]}", flush=True)
     if not good: bad.append(what)
@@ -16,7 +16,7 @@ class Web(BaseHTTPRequestHandler):
     def log_message(*a): pass
 web = ThreadingHTTPServer(("127.0.0.1", 0), Web); base = f"http://127.0.0.1:{web.server_port}"; threading.Thread(target=web.serve_forever, daemon=True).start()
 blob = asset.read_bytes()
-def release(digest=None, body=blob, tag="v5.0.0"):
+def release(digest=None, body=blob, tag="v" + V5):
     SERVE["/" + asset.name] = body; SERVE["/release.json"] = json.dumps({"tag_name": tag, "body": "## New\n- Rebuilt\n- Faster\n\n## Safety scan\n- clean", "assets": [{"name": asset.name, "browser_download_url": f"{base}/{asset.name}", "digest": digest or "sha256:" + hashlib.sha256(body).hexdigest()}]}).encode()
 SERVE["/modhub.py"] = bridge.read_bytes()
 app = H / "Apps"; app.mkdir()
@@ -59,6 +59,9 @@ def stop():
     try: call("/api/quit")
     except Exception: pass
     wait(lambda: not alive(i), 30)
+def up():  # 5.0 answers, and its page came up
+    if version() != V5: return False
+    call("/api/window/shown"); time.sleep(2); return True
 def alive(i):
     try: call("/api/ping", i=i); return True
     except Exception: return False
@@ -71,21 +74,42 @@ start(); check("and is 4.9.13 the next time", wait(lambda: version() == "4.9.13"
 call("/api/update/check"); check("with no 5.0 out, it stays 4.9.13", call("/api/state")["update"] is None and not cfg().get("five"), cfg().get("five"))
 release(digest="sha256:" + "0" * 64); r = call("/api/update/check"); check("a download that isn't what GitHub published is refused", r["update"] is None and r["update_last_check"]["status"] == "error", r)
 junk = b"MZ" + b"\0" * 4000; real = asset.name; release(body=junk); r = call("/api/update/check"); check("one that doesn't run is refused, and 4.9 carries on", r["update"] is None and version() == "4.9.13", r)
-release(); r = call("/api/update/check"); check("5.0 is fetched and tried", (r["update"] or {}).get("version") == "5.0.0" and r["update"]["path"] == "five" and r["update"]["changes"][0]["notes"] == ["Rebuilt", "Faster"], (r, log()))
+release(); r = call("/api/update/check"); check("5.0 is fetched and tried", (r["update"] or {}).get("version") == V5 and r["update"]["path"] == "five" and r["update"]["changes"][0]["notes"] == ["Rebuilt", "Faster"], (r, log()))
 before = cfg(); stop(); check("nothing is running", not info(), info()); start()
-check("the next start is ModHub 5.0", wait(lambda: version() == "5.0.0", 60), log()); time.sleep(3); s, c = call("/api/state"), cfg()
+check("the next start is ModHub 5.0", wait(up, 60), log()); time.sleep(3); s, c = call("/api/state"), cfg()
 check("every modpack came along", c["loadouts"] == before["loadouts"] and c["active_loadout"] == "p2", c["loadouts"]); check("and every install, setting and theme", c["installs"] == before["installs"] and c["theme"] == before["theme"] and c["something_future"] == {"kept": 1}, c)
-check("5.0 reads them right", [f["slug"] for f in s["favorites"]] == ["modmenu"] and len(s["installs"]) == 1 and s["just_updated"] == {"from": "4.9.13", "to": "5.0.0"}, {k: s.get(k) for k in ("favorites", "installs", "just_updated")})
+check("5.0 reads them right", [f["slug"] for f in s["favorites"]] == ["modmenu"] and len(s["installs"]) == 1 and s["just_updated"] == {"from": "4.9.13", "to": V5}, {k: s.get(k) for k in ("favorites", "installs", "just_updated")})
 check("your files are untouched", (D / "files/mine.jar").read_bytes() == b"mine" and (D / "world-backups/w.zip").exists() and (H / "g/mods/own.jar").read_bytes() == b"x"); check("the 4.9 library is kept as it was", json.loads((D / "backups/before-5.0/config.json").read_text(encoding="utf-8"))["loadouts"] == before["loadouts"])
 five = c["five"]["path"]; check("5.0 is where it should be", Path(five).is_file() and c["five"]["ok"] is True and (("Applications" in five) if MAC else ("ModHub" in five and str(H) in five)), five)
 if WIN: same = lambda: (lambda g: os.path.exists(g) and os.path.samefile(g, five))(PS(LNK + "$s.TargetPath")); check("the shortcut opens 5.0", wait(same, 40), (PS(LNK + "$s.TargetPath"), PS("[Environment]::GetFolderPath('Desktop')"), five, log()))
 if not WIN and not MAC: check("the shortcut opens 5.0", f'Exec="{five}"' in (H / "Desktop/modhub.desktop").read_text(), (H / "Desktop/modhub.desktop").read_text())
-if MAC and old.suffix != ".py": check("the app in Applications is 5.0, and 4.9 is kept", subprocess.run([str(H / "Applications/ModHub.app/Contents/MacOS/ModHub"), "--version"], capture_output=True, text=True).stdout.strip() == "ModHub 5.0.0" and (D / "app/ModHub 4.9.app").exists())
-i = info(); start(cmd if not (MAC and old.suffix != ".py") else [five]).wait(60); time.sleep(3); check("opening the old copy brings 5.0 up, not a second ModHub", info() == i and version() == "5.0.0", (info(), i, log()))
+if MAC and old.suffix != ".py": check("the app in Applications is 5.0, and 4.9 is kept", subprocess.run([str(H / "Applications/ModHub.app/Contents/MacOS/ModHub"), "--version"], capture_output=True, text=True).stdout.strip() == "ModHub " + V5 and (D / "app/ModHub 4.9.app").exists())
+i = info(); start(cmd if not (MAC and old.suffix != ".py") else [five]).wait(60); time.sleep(3); check("opening the old copy brings 5.0 up, not a second ModHub", info() == i and version() == V5, (info(), i, log()))
 check("5.0 offers the way back", s["has_backup"] is True and s["back_to_4"] is True); call("/api/loadouts/create", {"name": "Made in 5"}); r = call("/api/update/undo"); check("it goes back", r.get("restarting") is True, r)
-check("4.9 opens again", wait(lambda: version() == "4.9.13", 90), log()); s = call("/api/state"); check("with what you made in 5.0", "Made in 5" in json.dumps(s["loadouts"]), s["loadouts"]); stop(); start(cfg()["five"]["old"]); check("and stays on 4.9 until you say so", wait(lambda: version() == "4.9.13", 60), log())
-u = call("/api/state")["update"]; r = call("/api/update/apply", {"path": "five"}); check("5.0 is one click away", (u or {}).get("path") == "five" and wait(lambda: version() == "5.0.0", 90), (u, r, log())); check("nothing was lost on the way", {k: v for k, v in cfg()["loadouts"].items() if k in before["loadouts"]} == before["loadouts"])
+check("4.9 opens again", wait(lambda: version() == "4.9.13", 90), log()); s = call("/api/state"); check("nothing leads back to 5.0 by itself", "/5/" not in str((cfg().get("app_switch") or {}).get("path")).replace("\\", "/"), cfg().get("app_switch")); check("with what you made in 5.0", "Made in 5" in json.dumps(s["loadouts"]), s["loadouts"]); stop(); start(cfg()["five"]["old"]); check("and stays on 4.9 until you say so", wait(lambda: version() == "4.9.13", 60), log())
+u = call("/api/state")["update"]; r = call("/api/update/apply", {"path": "five"}); check("5.0 is one click away", (u or {}).get("path") == "five" and wait(up, 90), (u, r, log())); check("nothing was lost on the way", {k: v for k, v in cfg()["loadouts"].items() if k in before["loadouts"]} == before["loadouts"])
 stop(); check("closing leaves nothing behind", not info())
 # 4.9 is open, and someone opens a 5.0 they downloaded from the website
-start([*cfg()["five"]["old"], "--no-auto-update"]); check("(4.9 is open)", wait(lambda: version() == "4.9.13", 60), log()); i = info(); start([five]); check("5.0 asks 4.9 to close, and takes over", wait(lambda: version() == "5.0.0" and not alive(i), 60), log()); stop()
+start([*cfg()["five"]["old"], "--no-auto-update"]); check("(4.9 is open)", wait(lambda: version() == "4.9.13", 60), log()); i = info(); start([five]); check("5.0 asks 4.9 to close, and takes over", wait(lambda: up() and not alive(i), 60), log()); stop()
+
+# two at once: only one runs, and nothing made in either is lost
+for gap in (0, .15, .6):
+    ps = [start([five]), time.sleep(gap), start([five])]; wait(up, 60); time.sleep(3); left = [p for p in ps if p and p.poll() is None]; check(f"opened twice {gap}s apart, one ModHub runs", len(left) == 1, len(left)); stop()
+# 4.9 is open with 5.0 ready, and the player clicks again and again: they get the one that's open
+start([*cfg()["five"]["old"], "--no-auto-update"]); wait(lambda: version() == "4.9.13", 60); i = info(); more = []
+for _ in range(3): more.append(start(cfg()["five"]["old"])); time.sleep(1)
+time.sleep(5); check("clicking again while 4.9 is open shows 4.9", info() == i and version() == "4.9.13" and all(p.poll() is not None for p in more), (info(), i, [p.poll() for p in more], log())); stop()
+# an older one that's in the middle of something is never told to quit
+class Old(BaseHTTPRequestHandler):
+    busy, asked = True, []
+    def do_POST(s):
+        s.rfile.read(int(s.headers.get("Content-Length") or 0)); Old.asked.append(s.path); d = json.dumps({"ok": True, "app": "modhub", **({} if Old.busy is None else {"busy": Old.busy})}).encode(); s.send_response(200); s.send_header("Content-Length", str(len(d))); s.end_headers(); s.wfile.write(d)
+    def log_message(*a): pass
+for busy, what in ((True, "a 4.9 that's putting mods in place"), (None, "a 4.9.12, which can't say whether it's busy")):
+    Old.busy, Old.asked = busy, []; o = ThreadingHTTPServer(("127.0.0.1", 0), Old); threading.Thread(target=o.serve_forever, daemon=True).start(); note = json.dumps({"port": o.server_port, "token": "x", "pid": 1}); (D / "running.json").write_text(note)
+    start([five]); time.sleep(6); check(f"{what} is left to finish", "/api/ping" in Old.asked and "/api/quit" not in Old.asked and (D / "running.json").read_text() == note, Old.asked); o.shutdown(); o.server_close(); check("and 5.0 opens by itself after that", wait(up, 60), log()); stop()
+if not WIN and not MAC:  # a 5.0 whose window never comes up doesn't leave you with nothing
+    good = Path(five).read_bytes(); Path(five).write_bytes(b"#!/bin/sh\nexit 1\n"); got = []
+    for _ in range(3): start(cmd); time.sleep(5); got.append(version()); 
+    check("after two starts that lead nowhere, 4.9 is back", got == [None, None, "4.9.13"], (got, log())); stop(); tmp = Path(five).with_suffix(".x"); tmp.write_bytes(good); tmp.chmod(0o755); tmp.replace(five)
 print(f"{n - len(bad)} of {n} upgrade checks passed"); [print("FAILED:", b) for b in bad]; sys.exit(bool(bad))

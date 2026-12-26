@@ -24,7 +24,7 @@ jobs:
         if: runner.os == 'Linux'
         with: { distribution: temurin, java-version: "17\n21\n25" }
       - if: runner.os == 'Linux' && matrix.what != 'launchers'
-        run: sudo apt-get update -q && sudo apt-get install -yq xvfb libgl1-mesa-dri libglx-mesa0 libopenal1 libflite1
+        run: sudo apt-get update -q && sudo apt-get install -yq xvfb libgl1-mesa-dri libglx-mesa0 libopenal1 libflite1 mesa-vulkan-drivers libvulkan1
       - run: cargo build --locked && python parity/real.py ${{ matrix.what }}
         shell: bash
         env: { PYTHONUTF8: "1" }

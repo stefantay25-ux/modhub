@@ -983,6 +983,20 @@ fn update_source(folder: &Path, gv: &str, loader: &str, r: &Value) -> Res<bool> 
     Ok(true)
 }
 
+/// What this Minecraft has, with what Fabric API adds to it.
+fn game_for(gv: &str, loader: &str) -> Res<classes::Game> {
+    let mut g = classes::game(gv)?;
+    if !g.stand_ins && matches!(loader, "fabric" | "quilt") {
+        if let Some(f) = crate::modrinth::latest_for("fabric-api", &["fabric"], gv, &Value::Null)?.as_ref().and_then(primary_file) {
+            let jar = data_dir().join("game").join(safe_filename(&text(&f["filename"]))?);
+            if jar.exists() || download(&text(&f["url"]), &jar, f["hashes"]["sha1"].as_str()).is_ok() {
+                classes::with_api(&mut g, &jar);
+            }
+        }
+    }
+    Ok(g)
+}
+
 fn agent_ready() -> bool {
     settings()["has_key"] == true
 }
@@ -997,7 +1011,7 @@ fn work(id: &str, run: &Run, resume: bool) -> Result<(), Stop> {
     if !resume || r["stage"] != "ai" {
         update(id, json!({"state": "working", "error": "", "stage": "self"}));
         step(id, "Checking whether it already works");
-        match classes::game(&gv) {
+        match game_for(&gv, &loader) {
             Ok(g) => game = Some(g),
             Err(e) => step(id, &format!("Can't check against Minecraft {gv} here. {e}")),
         }
@@ -1164,7 +1178,7 @@ fn answer(c: &Value, v: Value) -> Value {
 
 fn ai(id: &str, run: &Run, r: &Value, folder: &Path, repo: &str, game: Option<classes::Game>) -> Result<(), Stop> {
     let (gv, loader) = (text(&r["version"]), text(&r["loader"]));
-    let game = game.or_else(|| classes::game(&gv).ok());
+    let game = game.or_else(|| game_for(&gv, &loader).ok());
     let file = folder.join(".modhub-port").join("chat.json");
     fs::create_dir_all(file.parent().unwrap()).map_err(UserError::from)?;
     let mut chat = read_json(&file).map(|v| list(&v["contents"]).to_vec()).unwrap_or_default();
@@ -1285,6 +1299,9 @@ pub fn start(job: &Job, key: &str, gv: &str, loader: &str) -> Res<Value> {
     let i = info(key, gv, loader)?;
     if i["all_rights_reserved"] == true {
         return err(format!("{}'s author keeps all rights to it, so ModHub won't change it.", text(&i["name"])));
+    }
+    if matches!(loader, "forge" | "neoforge") && version_tuple(gv) < version_tuple("26.1") {
+        return err("ModHub can port Forge and NeoForge mods to Minecraft 26.1 and newer. Older versions work differently inside, so it can't check the result.");
     }
     job.log(format!("Starting on {}...", text(&i["name"])));
     let (id, folder) = create(&i, json!({"engine": "builtin", "state": "working", "step": "Starting", "log": [], "turns": 0}))?;

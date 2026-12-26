@@ -200,6 +200,13 @@ pub fn shutdown() -> ! {
     drop(cfg()); // let a save that's under way finish
     std::process::exit(0)
 }
+/// Start over from the beginning, now that the older ModHub is gone.
+pub fn start_again() {
+    if let Ok(e) = crate::me() {
+        let _ = Command::new(e).args(std::env::args().skip(1).filter(|a| a != "--after-restart")).arg("--after-restart").spawn();
+    }
+    std::process::exit(0)
+}
 pub fn restart() {
     std::thread::spawn(|| {
         std::thread::sleep(Duration::from_millis(1200));
@@ -219,7 +226,7 @@ fn applications() -> PathBuf {
     home().join(".local/share/applications")
 }
 /// Shortcuts lead to a copy that won't be tidied away with your downloads.
-fn lasting_copy() -> Res<PathBuf> {
+pub fn lasting_copy() -> Res<PathBuf> {
     let me = crate::me()?;
     let l = me.to_string_lossy().to_lowercase();
     let temporary = l.contains("downloads") || me.starts_with(std::env::temp_dir()) || dirs_like(&me, "desktop");
@@ -227,6 +234,9 @@ fn lasting_copy() -> Res<PathBuf> {
         return Ok(me);
     }
     let to = install_dir().join("5").join(if cfg!(windows) { "ModHub.exe" } else { "ModHub" });
+    if fs::read(&to).ok().is_some_and(|b| Some(b) == fs::read(&me).ok()) {
+        return Ok(to);
+    }
     fs::create_dir_all(to.parent().unwrap())?;
     let tmp = to.with_extension("copy");
     fs::copy(&me, &tmp)?;
@@ -425,6 +435,7 @@ pub fn apply_update(now: bool) -> Res<Value> {
     let sum = crate::net::hex(&<sha2::Sha256 as sha2::Digest>::digest(fs::read(&file)?));
     if u["digest"].as_str() != Some(&format!("sha256:{sum}")) {
         let _ = fs::remove_file(&file);
+        no_good(&u);
         return err("The download didn't match what GitHub says it should be, so ModHub didn't install it. Try again later.");
     }
     if cfg!(target_os = "macos") {
@@ -434,11 +445,12 @@ pub fn apply_update(now: bool) -> Res<Value> {
         let ok = Command::new("ditto").args(["-x", "-k"]).arg(&file).arg(&out).status().is_ok_and(|s| s.success());
         let new = out.join("ModHub.app");
         if !ok || !works(&new.join("Contents/MacOS/ModHub")) {
+            no_good(&u);
             return err("The new version doesn't open on this Mac, so ModHub didn't install it.");
         }
         let old = dir.join("ModHub before.app");
         let _ = fs::remove_dir_all(&old);
-        let mv = |a: &Path, b: &Path| Command::new("mv").arg(a).arg(b).status().is_ok_and(|s| s.success());
+        let mv = |a: &Path, b: &Path| fs::rename(a, b).is_ok(); // the whole app at once, or not at all
         if !mv(&app, &old) {
             return err("ModHub can't change the folder it's in. Download the new version from its website, and put it in Applications.");
         }
@@ -473,6 +485,7 @@ pub fn apply_update(now: bool) -> Res<Value> {
     fs::set_permissions(&next, std::os::unix::fs::PermissionsExt::from_mode(0o755))?;
     if !works(&next) {
         let _ = fs::remove_file(&next);
+        no_good(&u);
         return err("The new version doesn't open on this computer, so ModHub didn't install it.");
     }
     let _ = fs::remove_file(&old);
@@ -498,6 +511,12 @@ fn updated(u: &Value, now: bool) -> Res<Value> {
     }
     Ok(json!({"version": u["version"], "restarting": now}))
 }
+/// This version doesn't work on this computer: not tried again by itself. The button in Settings still can.
+fn no_good(u: &Value) {
+    let mut c = cfg();
+    c.0["update_tried"] = u["version"].clone();
+    let _ = c.save();
+}
 /// A new version is started once, just to see that it runs here, before it replaces this one.
 fn works(exe: &Path) -> bool {
     quiet(Command::new(exe).arg("--self-test")).output().is_ok_and(|o| o.status.success() && String::from_utf8_lossy(&o.stdout).contains("ModHub "))
@@ -516,13 +535,34 @@ pub fn auto_update() {
     if u.is_null() || text(&cfg().0["update_tried"]) == text(&u["version"]) || crate::jobs::busy() {
         return;
     }
-    {
-        let mut c = cfg();
-        c.0["update_tried"] = u["version"].clone(); // once each. After that it's up to the button in Settings
-        let _ = c.save();
-    }
     if let Err(e) = apply_update(false) {
         log(&format!("The update didn't go in: {}", e.0));
+    }
+}
+/// Run at every start: if the last update went in but its page never came up, twice in a row, the version before comes back.
+pub fn check_last_update() {
+    let mut c = cfg();
+    if c.0["just_updated"]["to"] != APP_VERSION || !own_backup() {
+        if !c.0["update_starts"].is_null() {
+            c.0.as_object_mut().unwrap().shift_remove("update_starts");
+            let _ = c.save();
+        }
+        return;
+    }
+    let n = c.0["update_starts"].as_u64().unwrap_or(0) + 1;
+    c.0["update_starts"] = json!(n);
+    if n > 2 {
+        c.0["update_tried"] = json!(APP_VERSION);
+        let o = c.0.as_object_mut().unwrap();
+        o.shift_remove("update_starts");
+        o.shift_remove("just_updated");
+    }
+    let _ = c.save();
+    drop(c);
+    if n > 2 {
+        log("This version's window didn't come up twice, so the version before is back.");
+        let _ = undo_update();
+        std::thread::sleep(Duration::from_secs(60));
     }
 }
 pub fn own_backup() -> bool {

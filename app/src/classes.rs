@@ -22,6 +22,10 @@ pub struct Class {
     pub targets: Vec<String>,
     pub hooks: Vec<String>,
     pub shadows: Vec<(String, String)>,
+    /// Members a mixin only opens up (@Accessor, @Invoker): by name.
+    pub opened: Vec<String>,
+    /// Members only the class itself can use.
+    pub private: Vec<(String, String)>,
 }
 
 struct R<'a>(&'a [u8], usize);
@@ -112,9 +116,24 @@ pub fn parse(b: &[u8]) -> Option<Class> {
     }
     for _ in 0..2 {
         for _ in 0..r.n(2)? {
-            r.skip(2)?;
+            let flags = r.n(2)?;
             let (n, d) = (text(r.n(2)?)?, text(r.n(2)?)?);
-            for (ty, key, v) in annotations(&mut r, &utf)? {
+            let notes = annotations(&mut r, &utf)?;
+            for kind in ["/gen/Accessor;", "/gen/Invoker;"] {
+                if notes.iter().any(|x| x.0.ends_with(kind)) {
+                    let named = notes.iter().find(|x| x.0.ends_with(kind) && x.1 == "value" && !x.2.is_empty()).map(|x| x.2.split('(').next().unwrap_or("").to_string());
+                    c.opened.extend(named.or_else(|| {
+                        // no name given: it's in the method's own name, like getHealth or callTick
+                        let m = re!(r"^(?:get|set|is|invoke|call|new|create)([A-Z].*)$").captures(&n)?;
+                        let rest = m[1].to_string();
+                        Some(if rest.chars().all(|c| !c.is_lowercase()) { rest } else { rest[..1].to_lowercase() + &rest[1..] })
+                    }));
+                }
+            }
+            if flags & 2 != 0 {
+                c.private.push((n.clone(), d.clone()));
+            }
+            for (ty, key, v) in notes {
                 if key == "method" {
                     c.hooks.push(v);
                 } else if ty.ends_with("/mixin/Shadow;") {
@@ -160,6 +179,7 @@ pub struct Game {
     pub classes: HashMap<String, Vec<String>>, // name -> what it extends
     pub members: HashSet<Member>,
     pub names: HashSet<(String, String)>, // (name, descriptor), wherever it lives
+    pub private: HashSet<Member>,
 }
 
 fn cache(name: &str) -> PathBuf {
@@ -192,8 +212,9 @@ pub fn game(gv: &str) -> Res<Game> {
     if cs.len() < if cfg!(debug_assertions) { 1 } else { 1000 } {
         return Err(UserError(format!("ModHub can't check mods for Minecraft {gv}.")));
     }
-    let mut g = Game { stand_ins: false, classes: HashMap::new(), members: HashSet::new(), names: HashSet::new() };
+    let mut g = Game { stand_ins: false, classes: HashMap::new(), members: HashSet::new(), names: HashSet::new(), private: HashSet::new() };
     for c in cs {
+        g.private.extend(c.private.iter().map(|(n, d)| (c.name.clone(), n.clone(), d.clone())));
         for (n, d) in c.members {
             g.names.insert((n.clone(), d.clone()));
             g.members.insert((c.name.clone(), n, d));
@@ -211,7 +232,7 @@ pub fn from_tiny(t: &str) -> Option<Game> {
     let lines: Vec<&str> = lines.collect();
     let map: HashMap<&str, &str> = lines.iter().filter_map(|l| l.strip_prefix("c\t")?.split_once('\t')).collect();
     let desc = |d: &str| re!(r"L([^;]+);").replace_all(d, |c: &regex::Captures| format!("L{};", map.get(&c[1]).unwrap_or(&c.get(1).unwrap().as_str()))).into_owned();
-    let mut g = Game { stand_ins: true, classes: map.values().map(|v| (v.to_string(), vec![])).collect(), members: HashSet::new(), names: HashSet::new() };
+    let mut g = Game { stand_ins: true, classes: map.values().map(|v| (v.to_string(), vec![])).collect(), members: HashSet::new(), names: HashSet::new(), private: HashSet::new() };
     for l in lines {
         let p: Vec<&str> = l.split('\t').collect();
         if p.len() >= 5 && p[0].is_empty() && (p[1] == "m" || p[1] == "f") {
@@ -221,17 +242,49 @@ pub fn from_tiny(t: &str) -> Option<Game> {
     Some(g)
 }
 
-/// The game code a piece of text names. A list of types, like "(Lnet/minecraft/A;IILjava/lang/String;)V", names classes only:
+/// The game code a piece of text names. "Lnet/minecraft/A;tick()V" is something inside a class. A list of types, like
+/// "(Lnet/minecraft/A;IILjava/lang/String;)V" or "<T:Lnet/minecraft/A;M:Ljava/lang/Object;>", names classes only:
 /// what follows a class there is the next type, not something inside that class.
 fn named_in(s: &str) -> Vec<(&str, Option<&str>, Option<&str>)> {
-    if let Some(m) = re!(r"^L(net/minecraft/[\w/$]+);([\w$]+)$").captures(s) {
+    if let Some(m) = re!(r"^L(net/minecraft/[\w/$]+);([\w$<>]+)(\([^)]*\)[\w/$;\[]+|:[\w/$;\[]+)?$").captures(s) {
         let n = m.get(2).unwrap().as_str();
-        if re!(r"[a-z]").is_match(n) { // "Lnet/minecraft/A;II" is types again
-            return vec![(m.get(1).unwrap().as_str(), Some(n), None)];
+        if m.get(3).is_some() || re!(r"[a-z]").is_match(n) && !n.contains(['<', '>']) { // "Lnet/minecraft/A;II" is types again
+            return vec![(m.get(1).unwrap().as_str(), Some(n), m.get(3).map(|x| x.as_str()))];
         }
     }
-    re!(r"L(net/minecraft/[\w/$]+);(?:([\w$<>]+)(\([^)]*\)[\w/$;\[]+|:[\w/$;\[]+))?").captures_iter(s)
-        .map(|m| (m.get(1).unwrap().as_str(), m.get(2).map(|x| x.as_str()), m.get(3).map(|x| x.as_str()))).collect()
+    re!(r"L(net/minecraft/[\w/$]+);").captures_iter(s).map(|m| (m.get(1).unwrap().as_str(), None, None)).collect()
+}
+
+/// Fabric API gives some of the game's classes more to work with. Mods made for it use those as if they were the game's.
+pub fn with_api(g: &mut Game, jar: &Path) {
+    fn add<T: Read + Seek>(g: &mut Game, z: &mut zip::ZipArchive<T>, depth: u8) {
+        let meta = { let mut t = String::new(); z.by_name("fabric.mod.json").ok().and_then(|mut f| f.read_to_string(&mut t).ok()).and_then(|_| crate::files::loose_json(&t)) }.unwrap_or(Value::Null);
+        for (c, l) in meta["custom"]["loom:injected_interfaces"].as_object().into_iter().flatten() {
+            let more = crate::modrinth::list(l).iter().filter_map(Value::as_str).map(|i| i.split('<').next().unwrap_or(i).to_string());
+            if let Some(s) = g.classes.get_mut(c) {
+                s.extend(more);
+            }
+        }
+        for c in classes_in(z, |_| true) {
+            for (n, d) in &c.members {
+                g.members.insert((c.name.clone(), n.clone(), d.clone()));
+            }
+            g.classes.entry(c.name).or_insert(c.supers);
+        }
+        if depth < 3 {
+            for n in z.file_names().filter(|n| n.starts_with("META-INF/jars/") && n.ends_with(".jar")).map(String::from).collect::<Vec<_>>() {
+                let mut b = vec![];
+                if z.by_name(&n).is_ok_and(|f| f.take(50_000_000).read_to_end(&mut b).is_ok()) {
+                    if let Ok(mut inner) = zip::ZipArchive::new(std::io::Cursor::new(b)) {
+                        add(g, &mut inner, depth + 1);
+                    }
+                }
+            }
+        }
+    }
+    if let Some(mut z) = File::open(jar).ok().and_then(|f| zip::ZipArchive::new(f).ok()) {
+        add(g, &mut z, 0);
+    }
 }
 
 fn is_game(c: &str) -> bool {
@@ -243,6 +296,8 @@ pub fn check(jar: &Path, g: &Game) -> Res<Vec<String>> {
     let mut z = zip::ZipArchive::new(File::open(jar)?).map_err(|_| UserError("That mod's file couldn't be read.".into()))?;
     let cs = classes_in(&mut z, |_| true);
     let mut bad = BTreeSet::new();
+    // what the mod's own access files open up for it
+    let opens: String = z.file_names().filter(|n| re!(r"(?i)\.(accesswidener|classtweaker|aw)$|accesstransformer.*\.cfg$").is_match(n)).map(String::from).collect::<Vec<_>>().iter().filter_map(|n| crate::files::zread(&mut z, n)).collect();
     // does this class, or anything it extends, have the member? Unknown parents (Java's own classes) might
     fn has(g: &Game, c: &str, n: &str, d: &str, depth: u8) -> bool {
         g.members.contains(&(c.into(), n.into(), d.into())) || depth > 20 || match g.classes.get(c) {
@@ -259,7 +314,8 @@ pub fn check(jar: &Path, g: &Game) -> Res<Vec<String>> {
         }
         for (o, n, d) in &c.uses {
             let ok = if g.stand_ins { !stand_in(n) || g.names.contains(&(n.clone(), d.clone())) } else { !is_game(o) || !g.classes.contains_key(o) || has(g, o, n, d, 0) };
-            if !ok {
+            let hidden = !g.stand_ins && !opens.contains(n.as_str()) && g.private.contains(&(o.clone(), n.clone(), d.clone()));
+            if !ok || hidden {
                 bad.insert(format!("{}.{n}", o.replace('/', ".")));
             }
         }
@@ -272,6 +328,11 @@ pub fn check(jar: &Path, g: &Game) -> Res<Vec<String>> {
                 let there = |t: &str| g.members.iter().any(|x| x.0 == t && x.1 == m[1] && m.get(2).is_none_or(|d| d.as_str() == x.2));
                 if !known.iter().any(|t| there(t)) {
                     bad.insert(format!("{}.{}", known[0].replace('/', "."), &m[1]));
+                }
+            }
+            for n in &c.opened {
+                if n != "<init>" && !known.iter().any(|t| g.members.iter().any(|x| x.0 == **t && x.1 == *n)) {
+                    bad.insert(format!("{}.{n}", known[0].replace('/', ".")));
                 }
             }
             for (n, d) in &c.shadows {
@@ -332,7 +393,7 @@ mod tests {
     use super::named_in;
     #[test]
     fn lists_of_types_are_not_members() {
-        for s in ["(Lnet/minecraft/A;IIIILjava/lang/String;)V", "(Lnet/minecraft/A;Lnet/minecraft/B;)Lnet/minecraft/C;", "Ljava/util/List<Lnet/minecraft/A;>;", "Lnet/minecraft/A;II", "Lnet/minecraft/A;"] {
+        for s in ["(Lnet/minecraft/A;IIIILjava/lang/String;)V", "(Lnet/minecraft/A;Lnet/minecraft/B;)Lnet/minecraft/C;", "Ljava/util/List<Lnet/minecraft/A;>;", "<T:Lnet/minecraft/A;M:Lnet/minecraft/B<TT;>;>Ljava/lang/Object;", "Lnet/minecraft/A;II", "Lnet/minecraft/A;"] {
             assert!(named_in(s).iter().all(|x| x.1.is_none()), "{s}: {:?}", named_in(s));
         }
         assert_eq!(named_in("Lnet/minecraft/A;tick()V"), [("net/minecraft/A", Some("tick"), Some("()V"))]);

@@ -14,41 +14,103 @@ fn note() -> PathBuf {
     data_dir().join("running.json")
 }
 fn ask(port: u64, token: &str, path: &str) -> Option<Value> {
-    let r = ureq::post(&format!("http://127.0.0.1:{port}{path}")).timeout(Duration::from_secs(3)).set("X-Token", token).send_json(json!({})).ok()?;
+    let r = here().post(&format!("http://127.0.0.1:{port}{path}")).timeout(Duration::from_secs(3)).set("X-Token", token).send_json(json!({})).ok()?;
     serde_json::from_str(&r.into_string().ok()?).ok()
 }
-/// An older ModHub that's open right now: (port, key, version).
-fn older() -> Option<(u64, String, String)> {
+/// This computer answers at once, or there's nobody there. (Windows would keep knocking for two seconds.)
+pub fn here() -> ureq::Agent {
+    ureq::AgentBuilder::new().timeout_connect(Duration::from_millis(300)).build()
+}
+/// An older ModHub that's open right now.
+struct Older {
+    port: u64,
+    token: String,
+    /// Only 4.9.13 can say whether it's in the middle of something.
+    busy: Option<bool>,
+}
+fn older() -> Option<Older> {
     let n = read_json(&note())?;
-    let (port, token) = (n["port"].as_u64()?, text(&n["token"]));
-    if ask(port, &token, "/api/ping")?["app"] != "modhub" {
+    if n["five"] == true {
         return None;
     }
-    let v = text(&ask(port, &token, "/api/state")?["version"]);
-    (version_tuple(&v) < version_tuple("5.0-beta.1")).then_some((port, token, v))
+    let (port, token) = (n["port"].as_u64()?, text(&n["token"]));
+    let p = ask(port, &token, "/api/ping")?;
+    (p["app"] == "modhub").then(|| Older { port, token, busy: p["busy"].as_bool() })
 }
 
-/// Two ModHubs at once would write over each other's changes, so an older one that's open is asked to close first.
-pub fn take_over(after_restart: bool) -> Res<()> {
-    let end = Instant::now() + Duration::from_secs(if after_restart { 20 } else { 0 });
-    while Instant::now() < end && note().exists() && older().is_some() {
-        std::thread::sleep(Duration::from_millis(250));
+/// One ModHub at a time: two would write over each other's changes. 4.9 uses the same lock.
+/// The system lets go of it by itself when the program ends, however it ends.
+static LOCK: std::sync::OnceLock<std::fs::File> = std::sync::OnceLock::new();
+fn take_lock() -> bool {
+    if LOCK.get().is_some() {
+        return true;
     }
-    let Some((port, token, v)) = older() else { return Ok(()) };
-    log(&format!("ModHub {v} is open. Asking it to close."));
-    ask(port, &token, "/api/quit");
-    let end = Instant::now() + Duration::from_secs(20);
-    while Instant::now() < end {
-        std::thread::sleep(Duration::from_millis(250));
-        if ask(port, &token, "/api/ping").is_none() {
-            std::thread::sleep(Duration::from_millis(400));
-            return Ok(());
+    let _ = std::fs::create_dir_all(data_dir());
+    let Ok(f) = std::fs::OpenOptions::new().create(true).append(true).read(true).open(data_dir().join("running.lock")) else { return true }; // can't be made: go on, as 4.9 does
+    match f.try_lock() {
+        Ok(()) => { let _ = LOCK.set(f); true }
+        Err(std::fs::TryLockError::WouldBlock) => false,
+        Err(_) => true, // this disk has no locks
+    }
+}
+
+pub enum Turn {
+    /// This copy is the one that runs.
+    Mine,
+    /// Another ModHub 5 is open, at this port.
+    Open(u16),
+    /// An older one is open and has to finish first. The text says so.
+    Later(&'static str),
+}
+pub fn my_turn(after_restart: bool, open: impl Fn() -> Option<u16>) -> Turn {
+    let end = Instant::now() + Duration::from_secs(if after_restart { 25 } else { 12 });
+    let mut asked = false;
+    loop {
+        let old = older();
+        if old.is_none() && take_lock() {
+            return Turn::Mine;
         }
+        if !after_restart {
+            if let Some(p) = open() {
+                return Turn::Open(p);
+            }
+        }
+        if let Some(o) = &old {
+            if o.busy == Some(false) && !asked {
+                log("An older ModHub is open. Asking it to close.");
+                ask(o.port, &o.token, "/api/quit");
+                asked = true;
+            } else if !after_restart && !asked {
+                return Turn::Later(if o.busy == Some(true) { "ModHub 4.9 is still putting mods in place." } else { "ModHub 4.9 is still open. Close it when you're done there." });
+            }
+        }
+        if Instant::now() > end {
+            return Turn::Later(if old.is_some() { "ModHub 4.9 is still open. Close it when you're done there." } else { "ModHub is still finishing up." });
+        }
+        std::thread::sleep(Duration::from_millis(150));
     }
-    err(format!("ModHub {v} is still open. Close it, then open ModHub 5 again."))
+}
+/// While waiting: has the other one gone?
+pub fn free_now() -> bool {
+    match older() {
+        Some(o) => {
+            if o.busy == Some(false) {
+                ask(o.port, &o.token, "/api/quit");
+            }
+            false
+        }
+        None => take_lock(),
+    }
+}
+
+/// A newer ModHub 5 may be set up on this computer already. An old download opens that one instead.
+pub fn newer_here() -> Option<PathBuf> {
+    let c = read_json(&data_dir().join("config.json"))?;
+    let (p, v) = (PathBuf::from(text(&c["five"]["path"])), text(&c["five"]["version"]));
+    (c["five"]["ok"] == true && c["five"]["tries"].as_u64().unwrap_or(0) == 0 && version_tuple(&v) > version_tuple(APP_VERSION) && p.is_file() && Some(&p) != crate::me().ok().as_ref()).then_some(p)
 }
 pub fn running(port: u16, token: &str) {
-    let _ = write_atomic(&note(), json!({"port": port, "token": token, "pid": std::process::id()}).to_string().as_bytes(), true);
+    let _ = write_atomic(&note(), json!({"port": port, "token": token, "pid": std::process::id(), "five": true}).to_string().as_bytes(), true);
 }
 pub fn not_running() {
     if read_json(&note()).is_some_and(|n| n["pid"] == std::process::id()) {
@@ -159,26 +221,36 @@ pub fn bring_beta(c: &mut Value, b: &Value, only: bool) -> usize {
     n
 }
 
-/// It started: older copies open this one from now on, and shortcuts to them lead here.
+/// The page is up, so it works here: older copies open this one from now on, and shortcuts to them lead here.
 pub fn settled() {
-    let Ok(exe) = crate::me() else { return };
-    if exe.components().any(|c| c.as_os_str() == "target") && std::env::var_os("MODHUB_SETTLE").is_none() {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| {
+        std::thread::spawn(settle_in);
+    });
+}
+fn settle_in() {
+    let Ok(me) = crate::me() else { return };
+    if me.components().any(|c| c.as_os_str() == "target") && std::env::var_os("MODHUB_SETTLE").is_none() {
         return; // being worked on
     }
+    let exe = crate::app::lasting_copy().unwrap_or(me);
     {
         let mut g = cfg();
-        let f = &g.0["five"];
-        if f["ok"] == true && f["path"] == json!(exe) && f["version"] == APP_VERSION && g.0["stay_on_4"].is_null() {
+        let f = g.0["five"].clone();
+        if f["ok"] == true && f["path"] == json!(exe) && f["version"] == APP_VERSION && f["tries"].as_u64().unwrap_or(0) == 0 && g.0["stay_on_4"].is_null() {
             return;
         }
-        let old = f["old"].clone();
-        g.0["five"] = json!({"version": APP_VERSION, "path": exe, "ok": true});
-        if old.is_array() {
-            g.0["five"]["old"] = old;
+        let mut n = json!({"version": APP_VERSION, "path": exe, "ok": true});
+        if f["old"].is_array() {
+            n["old"] = f["old"].clone();
         }
         if cfg!(windows) {
+            // a modhub.py that hands over to "the app" finds this one. What was there before comes back if you go back to 4.9
+            let was = &g.0["app_switch"];
+            n["was_switch"] = if was["path"] == json!(exe) { f["was_switch"].clone() } else { was.clone() };
             g.0["app_switch"] = json!({"path": exe, "ok": true});
         }
+        g.0["five"] = n;
         g.0.as_object_mut().unwrap().shift_remove("stay_on_4");
         let _ = g.save();
     }
@@ -203,7 +275,13 @@ pub fn go_back() -> Res<Value> {
     {
         let mut g = cfg();
         g.0["stay_on_4"] = json!(true);
-        g.0.as_object_mut().unwrap().shift_remove("just_updated");
+        let was = g.0["five"]["was_switch"].clone();
+        let o = g.0.as_object_mut().unwrap();
+        o.shift_remove("just_updated");
+        o.shift_remove("app_switch");
+        if was.is_object() {
+            o.insert("app_switch".into(), was);
+        }
         g.save()?;
     }
     let _ = crate::app::point_shortcuts(&v);

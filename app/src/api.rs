@@ -1202,7 +1202,8 @@ pub fn call(path: &str, b: &Value) -> Res<Value> {
         "/api/update/dismiss_note" => { change(|c| { c.0.as_object_mut().unwrap().shift_remove("just_updated"); Ok(()) })?; Ok(json!({"ok": true})) }
         "/api/shortcut" => { let m = app::shortcuts()?; change(|c| { c.0["shortcut_done"] = json!(true); Ok(()) })?; Ok(json!({ "made": m })) }
         "/api/dismiss_shortcut" => { change(|c| { c.0["shortcut_done"] = json!(true); Ok(()) })?; Ok(json!({"ok": true})) }
-        "/api/window/shown" | "/api/window/dismiss" => Ok(json!({"ok": true})),
+        "/api/window/shown" => { crate::move_in::settled(); Ok(json!({"ok": true})) }
+        "/api/window/dismiss" => Ok(json!({"ok": true})),
         "/api/window/restart" | "/api/window/retry" => { app::restart(); Ok(json!({"ok": true})) }
         "/api/app_switch" => Ok(json!({"available": false, "status": "", "message": "", "gave_up": false})),
         "/api/uninstall/preview" => Ok(app::uninstall_preview()),

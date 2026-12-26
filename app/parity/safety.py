@@ -165,10 +165,23 @@ undo = slow(1); m = Path(a.cfg()["installs"][0]["path"]); [os.remove(x) for x in
 # ---- 6. porting asks first ----
 a = App("port", ["OLD"]); r = a.call("/api/port/start_builtin", {"key": "modrinth:OLD", "version": GV, "loader": "fabric"}); check("porting doesn't start before you agree", "Tick the box" in r.get("error", "") and "Tick the box" in a.call("/api/port/start", {"key": "modrinth:OLD", "version": GV, "loader": "fabric"}).get("error", ""), r)
 (a.D / "world-backups/x").mkdir(parents=True); (a.D / "world-backups/x/w.zip").write_text("w"); (a.H / "Documents").mkdir(); p = a.call("/api/uninstall/preview"); r = a.call("/api/uninstall", {"confirm": "remove"}); a.srv.wait(15); time.sleep(4); check("removing ModHub keeps your world backups", (a.H / "Documents/Kept from ModHub/World backups/x/w.zip").exists() and not a.D.exists() and "World backups" in p["kept"], (p, r, a.D.exists()))
+# ---- the page asks for many things at once: every one gets its answer ----
+import http.client
+a = App("many", ["MM"]); stuck = 0
+for _ in range(60):
+    got = []; cs = [http.client.HTTPConnection("127.0.0.1", a.p, timeout=4) for _ in range(6)]  # as many as a browser opens, each kept open
+    def one(c):
+        try: c.request("GET", "/cover/a.png"); got.append(len(c.getresponse().read()) > 100)
+        except OSError: pass
+    ts = [threading.Thread(target=one, args=(c,)) for c in cs]; [t.start() for t in ts]; [t.join() for t in ts]; stuck += 6 - sum(got); [c.close() for c in cs]
+check("no request is left waiting", stuck == 0, f"{stuck} of 360 got no answer"); a.stop()
 # ---- a real game, and on Windows a file that's really locked ----
 if shutil.which("java"):
     a = App("real", ["MM"]); a.stop()  # this time without the pretend list of games
-    a.games = None; a.srv = subprocess.Popen([str(HERE.parent / ("target/debug/modhub" + (".exe" if WIN else ""))), "--no-browser"], env={**os.environ, "MODHUB_TEST_NET": "http://127.0.0.1:7760", "MODHUB_NO_OPEN": "1", "HOME": str(a.H), "USERPROFILE": str(a.H), "APPDATA": str(a.H / "AppData/Roaming"), "MODHUB_DATA": str(a.D), "MODHUB_PORT": str(a.p)}, stdout=open(a.H / "log", "a"), stderr=subprocess.STDOUT); time.sleep(2)
+    a.games = None; a.srv = subprocess.Popen([str(HERE.parent / ("target/debug/modhub" + (".exe" if WIN else ""))), "--no-browser"], env={**os.environ, "MODHUB_TEST_NET": "http://127.0.0.1:7760", "MODHUB_NO_OPEN": "1", "HOME": str(a.H), "USERPROFILE": str(a.H), "APPDATA": str(a.H / "AppData/Roaming"), "MODHUB_DATA": str(a.D), "MODHUB_PORT": str(a.p)}, stdout=open(a.H / "log", "a"), stderr=subprocess.STDOUT)
+    for _ in range(100):
+        try: a.call("/api/state"); break
+        except OSError: time.sleep(.1)
     a.install(); rec = a.cfg()["installs"][0]; m = Path(rec["path"]); (T / "Sleep.java").write_text("class Sleep { public static void main(String[] a) throws Exception { Thread.sleep(600000); } }")
     game = lambda d: subprocess.Popen(["java", str(T / "Sleep.java"), "net.minecraft.client.main.Main", "--gameDir", str(d)]); g1 = game(m.parent); time.sleep(4); r = a.ask("/api/instances/update", {"id": rec["id"]}); check("a real game that's open is noticed", "Minecraft is open" in r.get("error", ""), r); g1.kill(); g1.wait()
     g1 = game(T / "elsewhere"); time.sleep(4); r = a.ask("/api/instances/update", {"id": rec["id"]}); check("and one in another folder isn't in the way", "error" not in r, r); g1.kill(); g1.wait()

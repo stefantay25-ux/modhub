@@ -30,7 +30,7 @@ async function renderHomeWeek() {
   const key = v + "|" + ld;
   const paint = () => {
     const col = (t, l, k) => l.length ? `<div><h4>${t}</h4><div class="hpicks">${l.slice(0, 4).map((m, i) => `<button class="hpick" data-wk="${k}${i}">${ico(m)}<div class="body"><div class="t">${esc(m.name)}</div><div class="s" data-no-tr>${isFav(m) ? "Yours. " : ""}${k === "n" ? `${fmt(m.downloads)} downloads` : `Updated ${esc(timeAgo(m.date_modified))}`}</div></div></button>`).join("")}</div></div>` : "";
-    const h = col("New this week", weekData.new, "n") + col("Just updated", weekData.updated, "u");
+    const h = col("New this month", weekData.new, "n") + col("Just updated", weekData.updated, "u");
     box.innerHTML = head + (h ? `<div class="week-cols">${h}</div>` : `<p class="h-empty">It's been a quiet week for this version. Check back soon.</p>`);
     $$("#homeWeek [data-wk]").forEach(b => b.onclick = () => openModPage((b.dataset.wk[0] === "n" ? weekData.new : weekData.updated)[+b.dataset.wk.slice(1)]));
   };
@@ -66,7 +66,7 @@ function wirePackCards() {
 }
 
 /* ---------- 5.0: what's missing, before anything is installed ---------- */
-const canPort = i => i.kind === "mod" && i.source === "modrinth" && feat("modport");
+const canPort = i => !(["forge", "neoforge"].includes(loader) && parseInt(getVersion()) < 26) && i.kind === "mod" && i.source === "modrinth" && feat("modport");
 function askMissing(items, gv) {
   return new Promise(done => {
     const miss = items.filter(i => i.status === "not_ready" || i.status === "needs_file"), ready = items.filter(i => i.status === "ready").length;

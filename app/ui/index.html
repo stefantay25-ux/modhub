@@ -2109,7 +2109,9 @@ const $$ = s => [...document.querySelectorAll(s)];
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const fmt = n => n >= 1e6 ? (n/1e6).toFixed(1).replace(/\.0$/, "") + "M" : n >= 1e3 ? Math.round(n/1e3) + "K" : String(n || 0);
 const safeUrl = u => /^https:\/\//.test(u || "") || /^data:image\/png;base64,[A-Za-z0-9+\/=]+$/.test(u || "") ? u : "";
-const ico = (m, cls = "ico") => `<div class="${cls}">${safeUrl(m.icon) ? `<img src="${esc(m.icon)}" alt="" loading="lazy" referrerpolicy="no-referrer">` : esc((m.name || "?").trim()[0] || "?")}</div>`;
+// a picture that can't load becomes the name's first letter
+document.addEventListener("error", e => { const i = e.target; if (i.tagName === "IMG" && i.dataset.l) i.replaceWith(i.dataset.l); }, true);
+const ico = (m, cls = "ico") => `<div class="${cls}">${safeUrl(m.icon) ? `<img data-l="${esc((m.name || "?").trim()[0] || "?")}" src="${esc(m.icon)}" alt="" loading="lazy" referrerpolicy="no-referrer">` : esc((m.name || "?").trim()[0] || "?")}</div>`;
 const link = (m, inner) => safeUrl(m.url) ? `<a href="${esc(m.url)}" target="_blank" rel="noopener" style="color:inherit">${inner}</a>` : inner;
 const srcLabel = s => s === "modrinth" ? `<span class="src"><span class="dot mr"></span>Modrinth</span>` : `<span class="src"><span class="dot own"></span>Your file</span>`;
 
@@ -5266,6 +5268,7 @@ function renderAll() { renderHome(); renderDev(); renderTheme(); renderCrashes()
   S = await api("/api/state");
   if (S.theme) applyTheme(S.theme);
   I18N.start(S.language);
+  api("/api/window/shown").catch(() => {});
   if (S.just_updated) { const ju = S.just_updated; setTimeout(() => showJustUpdated(ju), 1000); api("/api/update/dismiss_note").catch(() => {}); }
   const last = S.last || {};
   setLoader(last.loader || S.loader || "fabric");

@@ -22,7 +22,7 @@ Update all|Actualizar todo|Alle aktualisieren|Tout mettre à jour|Atualizar tudo
 See all|Ver todas|Alle ansehen|Tout voir|Ver todas|查看全部|Lihat semua
 Nothing installed yet|Aún no hay nada instalado|Noch nichts installiert|Rien d'installé pour l'instant|Nada instalado ainda|还没有安装任何内容|Belum ada yang dipasang
 Install my mods|Instalar mis mods|Meine Mods installieren|Installer mes mods|Instalar meus mods|安装我的模组|Pasang mod saya
-New this week|Nuevo esta semana|Neu diese Woche|Nouveau cette semaine|Novo esta semana|本周新增|Baharu minggu ini
+New this month|Nuevo este mes|Neu diesen Monat|Nouveau ce mois-ci|Novo este mês|本月新增|Baharu bulan ini
 Just updated|Recién actualizados|Gerade aktualisiert|Mis à jour récemment|Atualizados agora|刚刚更新|Baru dikemas kini
 Welcome back|Hola de nuevo|Willkommen zurück|Content de te revoir|Bem-vindo de volta|欢迎回来|Selamat kembali
 Share|Compartir|Teilen|Partager|Compartilhar|分享|Kongsi
@@ -192,6 +192,8 @@ Copy settings|Copiar ajustes|Einstellungen kopieren|Copier les paramètres|Copia
 Not updated yet|Aún sin actualizar|Noch nicht aktualisiert|Pas encore mis à jour|Ainda não atualizado|尚未更新|Belum dikemas kini
 Not updated to {0} yet|Aún sin actualizar a {0}|Noch nicht auf {0} aktualisiert|Pas encore mis à jour pour {0}|Ainda não atualizado para {0}|尚未更新到 {0}|Belum dikemas kini ke {0}
 {0} mods haven't updated to {1} yet|{0} mods aún no se han actualizado a {1}|{0} Mods sind noch nicht auf {1} aktualisiert|{0} mods ne sont pas encore à jour pour {1}|{0} mods ainda não foram atualizados para {1}|{0} 个模组尚未更新到 {1}|{0} mod belum dikemas kini ke {1}
+{0} mod hasn't updated to {1} yet|{0} mod aún no se ha actualizado a {1}|{0} Mod ist noch nicht auf {1} aktualisiert|{0} mod n'est pas encore à jour pour {1}|{0} mod ainda não foi atualizado para {1}|{0} 个模组尚未更新到 {1}|{0} mod belum dikemas kini ke {1}
+Their authors still have to make a version for Minecraft {0}. You don't have to do anything: ModHub looks every hour and tells you here.|Sus autores aún tienen que hacer una versión para Minecraft {0}. No tienes que hacer nada: ModHub mira cada hora y te avisa aquí.|Die Entwickler müssen noch eine Version für Minecraft {0} machen. Du musst nichts tun: ModHub schaut jede Stunde nach und sagt dir hier Bescheid.|Leurs auteurs doivent encore faire une version pour Minecraft {0}. Tu n'as rien à faire : ModHub regarde toutes les heures et te prévient ici.|Os autores ainda precisam fazer uma versão para o Minecraft {0}. Você não precisa fazer nada: o ModHub verifica a cada hora e avisa aqui.|作者还需要为 Minecraft {0} 制作新版本。你什么都不用做：ModHub 每小时检查一次，并在这里通知你。|Pembuatnya masih perlu membuat versi untuk Minecraft {0}. Anda tidak perlu buat apa-apa: ModHub menyemak setiap jam dan memberitahu anda di sini.
 Is one of your mods not updated yet?|¿Uno de tus mods aún no está actualizado?|Ist einer deiner Mods noch nicht aktualisiert?|Un de tes mods n'est pas encore à jour ?|Um dos seus mods ainda não foi atualizado?|有模组还没更新？|Ada mod anda yang belum dikemas kini?
 Open its page and choose|Abre su página y elige|Öffne seine Seite und wähle|Ouvre sa page et choisis|Abra a página dele e escolha|打开它的页面并选择|Buka halamannya dan pilih
 Tell me when it's updated|Avísame cuando se actualice|Sag mir Bescheid, wenn er aktualisiert ist|Préviens-moi quand il est à jour|Avise-me quando atualizar|更新后通知我|Beritahu saya apabila ia dikemas kini

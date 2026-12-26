@@ -7324,7 +7324,7 @@ def api(path, body):
     if path == "/api/update/check":
         if current_update_source():
             if (check_online_update(quick=bool(body.get("quick"))) or {}).get("status") == "up_to_date":
-                t = threading.Thread(target=fetch_five, daemon=True)
+                t = threading.Thread(target=fetch_five, args=(True,), daemon=True)
                 t.start()
                 t.join(4 if body.get("quick") else 300)  # a slow download carries on while the page shows it
                 if FIVE_NOW["version"]:
@@ -7370,7 +7370,7 @@ def api(path, body):
             save_config(CFG)
         return {"ok": True}
     if path == "/api/ping":
-        return {"ok": True, "app": "modhub"}
+        return {"ok": True, "app": "modhub", "version": APP_VERSION, "busy": any(not j.done for j in list(JOBS.values()))}
     if path == "/api/shortcut":
         made = create_shortcuts()
         with CFG_LOCK:
@@ -7875,6 +7875,13 @@ def take_start_lock():
         return None
 
 
+def lock_is_free():
+    f = take_start_lock()
+    if f and f != "none":
+        f.close()
+    return bool(f)
+
+
 def wait_for_start_lock():
     """Double-clicking the icon starts ModHub twice. The second copy waits here instead of opening a window.
     Returns True if another copy is (or is becoming) the running one."""
@@ -8358,7 +8365,7 @@ def five_ready():
     return f if f.get("version") and f.get("path") and Path(f["path"]).is_file() else None
 
 
-def fetch_five():
+def fetch_five(asked=False):
     """Get the newest ModHub 5, make sure it's the file GitHub published and that it runs here."""
     if PIN_FILE.exists() or BETA_BUILD or not FIVE_LOCK.acquire(timeout=600):
         return None
@@ -8378,6 +8385,10 @@ def fetch_five():
             return None
         if have and have["version"] == ver:
             return have
+        with CFG_LOCK:
+            bad = dict(CFG.get("five_failed") or {})
+        if not asked and bad.get("version") == ver and 0 <= time.time() - bad.get("at", 0) < 86400:
+            return None  # it didn't run here: tried again tomorrow, or when you press Check for updates
         a = next((x for x in rel.get("assets") or [] if x.get("name") == want), None)
         ok_from = FIVE_TEST.rsplit("/", 1)[0] + "/" if FIVE_TEST else f"https://github.com/{src}/releases/download/"
         if not a or not str(a.get("browser_download_url")).startswith(ok_from) or not re.fullmatch(r"sha256:[0-9a-f]{64}", str(a.get("digest"))):
@@ -8424,6 +8435,7 @@ def fetch_five():
         shutil.rmtree(old, ignore_errors=True)
         notes = [m.group(1).strip()[:400] for m in re.finditer(r"^\s*[-*]\s+(.+)$", str(rel.get("body") or "").split("## Safety scan")[0], re.M)][:20]
         with CFG_LOCK:
+            CFG.pop("five_failed", None)
             CFG["five"] = {"version": ver, "path": str(home / name), "notes": notes}
             CFG["update_last_check"] = {"at": now_iso(), "status": "downloaded", "version": ver}
             save_config(CFG)
@@ -8434,6 +8446,8 @@ def fetch_five():
         msg = str(e) if isinstance(e, UserError) else "couldn't download it. ModHub tries again later"
         with CFG_LOCK:
             CFG["update_last_check"] = {"at": now_iso(), "status": "error", "message": msg}
+            if FIVE_NOW["version"] and not isinstance(e, (urllib.error.URLError, TimeoutError)):
+                CFG["five_failed"] = {"version": FIVE_NOW["version"], "at": time.time()}
             save_config(CFG)
         return None
     finally:
@@ -8451,23 +8465,34 @@ def five_into_applications(f):
     apps = [Path("/Applications"), Path.home() / "Applications"]
     here = _app_copy_here() if FROZEN else None
     target = here if here and here.parent in apps else next((d / "ModHub.app" for d in apps if (d / "ModHub.app").exists()), apps[1] / "ModHub.app")
+    keep = DATA_DIR / "app" / "ModHub 4.9.app"
+    moved = False
     try:
-        keep = DATA_DIR / "app" / "ModHub 4.9.app"
+        if target.exists() and target != here:
+            try:
+                import plistlib
+                has = str(plistlib.loads((target / "Contents" / "Info.plist").read_bytes()).get("CFBundleShortVersionString") or "")
+            except (OSError, ValueError):
+                has = ""
+            if version_tuple(has) >= version_tuple("5.0"):  # you've put ModHub 5 there yourself: that's the one to use
+                f["path"] = str(target / "Contents" / "MacOS" / "ModHub")
+                return f
         target.parent.mkdir(parents=True, exist_ok=True)
         if target.exists():
             shutil.rmtree(keep, ignore_errors=True)
-            shutil.move(str(target), str(keep))
-            f["old"] = [str(keep / "Contents" / "MacOS" / "ModHub")]
+            os.rename(target, keep)  # the whole app at once, or not at all
+            moved = True
         try:
-            shutil.move(str(exe.parents[2]), str(target))
+            os.rename(exe.parents[2], target)
         except OSError:
-            if keep.exists() and not target.exists():
-                shutil.move(str(keep), str(target))
+            if moved:
+                os.rename(keep, target)
             raise
+        if moved:
+            f["old"] = [str(keep / "Contents" / "MacOS" / "ModHub")]
         f["path"] = str(target / "Contents" / "MacOS" / "ModHub")
     except OSError:
         traceback.print_exc()  # Applications can't be changed: it runs from its own folder instead
-        f.pop("old", None)
     return f
 
 
@@ -8479,9 +8504,9 @@ def start_five(args=()):
     me = [str(sys.executable)] if FROZEN else [str(sys.executable), str(Path(__file__).resolve())]
     first = not f.get("ok")
     f["old"] = me
+    f["tries"] = f.get("tries", 0) + 1  # ModHub 5 sets this back once its window is up
     if first:
         f = five_into_applications(f)
-        f["tries"] = f.get("tries", 0) + 1
     with CFG_LOCK:
         CFG["five"] = f
         CFG.pop("stay_on_4", None)
@@ -8500,8 +8525,11 @@ def open_five_instead():
     f = five_ready()
     with CFG_LOCK:
         stay, auto = CFG.get("stay_on_4"), CFG.get("update_auto", True)
-    if not f or stay or not (f.get("ok") or (auto and f.get("tries", 0) < 3)):
+    # two starts in a row where its window never came up: 4.9 opens instead, and offers it again from the update button
+    if not f or stay or f.get("tries", 0) >= 2 or not (f.get("ok") or auto):
         return False
+    if "--after-restart" not in sys.argv and (running_instance() or not lock_is_free()):
+        return False  # a ModHub is open or starting: that one is shown, whatever version it is
     try:
         start_five(sys.argv[1:])
         return True
@@ -8706,7 +8734,7 @@ def open_app_instead():
         return False
     info = app_switch_cfg()
     exe = Path(info.get("path") or "")
-    if not info.get("ok") or not exe.is_file():
+    if not info.get("ok") or not exe.is_file() or five_home() in exe.parents:
         return False
     try:
         passed = [a for a in sys.argv[1:] if a.lower().startswith("modhub:") or a.lower().endswith(".modhub")]

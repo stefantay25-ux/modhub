@@ -164,29 +164,65 @@ fn handle(mut r: Request, port: u16) {
 /// The copy that's already open, if there is one. Two at once would write over each other's changes.
 fn running() -> Option<u16> {
     let port: u16 = std::fs::read_to_string(data_dir().join("port")).ok()?.trim().parse().ok()?;
-    let r = ureq::post(&format!("http://127.0.0.1:{port}/api/ping")).timeout(std::time::Duration::from_secs(2)).set("X-Token", token()).send_string("{}").ok()?;
+    let r = crate::move_in::here().post(&format!("http://127.0.0.1:{port}/api/ping")).timeout(std::time::Duration::from_secs(2)).set("X-Token", token()).send_string("{}").ok()?;
     let v: Value = serde_json::from_str(&r.into_string().ok()?).ok()?;
     (v["app"] == "modhub").then_some(port)
 }
 
+/// Another ModHub 5 is open: hand it the link, and bring it to the front.
+fn show(port: u16, open: bool, code: Option<String>) {
+    println!("ModHub is already open.");
+    let tell = |p: &str, v: Value| crate::move_in::here().post(&format!("http://127.0.0.1:{port}{p}")).timeout(std::time::Duration::from_secs(3)).set("X-Token", token()).send_json(v).ok()?.into_json::<Value>().ok();
+    if let Some(c) = code {
+        tell("/api/share/incoming", json!({ "code": c }));
+    }
+    let there = tell("/api/focus", json!({})).is_some_and(|v| v["focused"] == true);
+    if open && !there {
+        crate::files::open_url(&format!("http://127.0.0.1:{port}/?t={}", token()));
+    }
+}
+
+/// An older ModHub is still open. This says so in a small window, and carries on by itself once that one is closed.
+fn waiting(why: &'static str, open: bool) {
+    crate::app::log(why);
+    if !open {
+        while !crate::move_in::free_now() {
+            std::thread::sleep(std::time::Duration::from_millis(500));
+        }
+        return crate::app::start_again();
+    }
+    let Ok(srv) = Server::http(("127.0.0.1", 0)) else { return };
+    let url = format!("http://127.0.0.1:{}/", srv.server_addr().to_ip().map_or(0, |a| a.port()));
+    std::thread::spawn(move || {
+        while !crate::move_in::free_now() {
+            std::thread::sleep(std::time::Duration::from_millis(700));
+        }
+        crate::app::start_again();
+    });
+    std::thread::spawn(move || for r in srv.incoming_requests() {
+        let page = include_str!("../ui/wait.html").replace("__WHY__", why);
+        send(r, 200, page.into_bytes(), "text/html; charset=utf-8", &[]);
+    });
+    crate::app::window(url);
+}
+
 pub fn run(open: bool, code: Option<String>) {
     if let Some(port) = running() {
-        println!("ModHub is already open.");
-        let tell = |p: &str, v: Value| ureq::post(&format!("http://127.0.0.1:{port}{p}")).timeout(std::time::Duration::from_secs(3)).set("X-Token", token()).send_json(v).ok()?.into_json::<Value>().ok();
-        if let Some(c) = code {
-            tell("/api/share/incoming", json!({ "code": c }));
-        }
-        let there = tell("/api/focus", json!({})).is_some_and(|v| v["focused"] == true);
-        if open && !there {
-            crate::files::open_url(&format!("http://127.0.0.1:{port}/?t={}", token()));
-        }
-        return;
+        return show(port, open, code);
     }
-    if let Err(e) = crate::move_in::take_over(std::env::args().any(|a| a == "--after-restart")) {
-        crate::app::log(&e.0);
-        std::process::exit(1);
+    if let Some(newer) = crate::move_in::newer_here() {
+        crate::app::log("A newer ModHub is set up here. Opening that one.");
+        if std::process::Command::new(newer).args(std::env::args().skip(1)).spawn().is_ok() {
+            return;
+        }
+    }
+    match crate::move_in::my_turn(std::env::args().any(|a| a == "--after-restart"), running) {
+        crate::move_in::Turn::Mine => {}
+        crate::move_in::Turn::Open(port) => return show(port, open, code),
+        crate::move_in::Turn::Later(why) => return waiting(why, open),
     }
     crate::move_in::first_time();
+    crate::app::check_last_update();
     let want: u16 = std::env::var("MODHUB_PORT").ok().and_then(|p| p.parse().ok()).unwrap_or(0);
     let srv = match Server::http(("127.0.0.1", want)) {
         Ok(s) => Arc::new(s),
@@ -201,7 +237,6 @@ pub fn run(open: bool, code: Option<String>) {
     println!("{url}");
     let _ = write_atomic(&data_dir().join("port"), port.to_string().as_bytes(), true);
     crate::move_in::running(port, token());
-    std::thread::spawn(crate::move_in::settled);
     std::thread::spawn(api::background);
     if let Some(c) = code {
         share::incoming(&c);

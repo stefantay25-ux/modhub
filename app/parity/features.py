@@ -22,13 +22,14 @@ def pack(classes, only="", **files):
         if n.startswith(only): z.write(f, n)
     for n, t in files.items(): z.writestr(n, t)
     z.close(); return b.getvalue()
-mix = {"org/spongepowered/asm/mixin/Mixin.java": "package org.spongepowered.asm.mixin; public @interface Mixin { Class<?>[] value() default {}; String[] targets() default {}; }",
+mix = {"org/spongepowered/asm/mixin/gen/Accessor.java": "package org.spongepowered.asm.mixin.gen; public @interface Accessor { String value() default \"\"; }",
+       "org/spongepowered/asm/mixin/Mixin.java": "package org.spongepowered.asm.mixin; public @interface Mixin { Class<?>[] value() default {}; String[] targets() default {}; }",
        "org/spongepowered/asm/mixin/Shadow.java": "package org.spongepowered.asm.mixin; public @interface Shadow {}",
        "org/spongepowered/asm/mixin/injection/At.java": "package org.spongepowered.asm.mixin.injection; public @interface At { String value(); String target() default \"\"; }",
        "org/spongepowered/asm/mixin/injection/Inject.java": "package org.spongepowered.asm.mixin.injection; public @interface Inject { String[] method(); At at(); }"}
 base = "package net.minecraft; public class Base { public int hp; public void hurt(int n) {} }"
-old = {**mix, "net/minecraft/Base.java": base, "net/minecraft/Pig.java": "package net.minecraft; public class Pig extends Base { private int age; public void tick() {} public void oink() {} public static Pig make() { return new Pig(); } }", "net/minecraft/Gone.java": "package net.minecraft; public class Gone {}"}
-new = {**mix, "net/minecraft/Base.java": base, "net/minecraft/Pig.java": "package net.minecraft; public class Pig extends Base { private int age; public void tick() {} public void snort() {} public static Pig make() { return new Pig(); } }"}
+old = {**mix, "net/minecraft/Base.java": base, "net/minecraft/Pig.java": "package net.minecraft; public class Pig extends Base { private int age; public void tick() {} public void oink() {} public void secret() {} public static Pig make() { return new Pig(); } }", "net/minecraft/Gone.java": "package net.minecraft; public class Gone {}"}
+new = {**mix, "net/minecraft/Base.java": base, "net/minecraft/Pig.java": "package net.minecraft; public class Pig extends Base { private int age; public void tick() {} public void snort() {} private void secret() {} public static Pig make() { return new Pig(); } }"}
 O, N = javac("old", old), javac("new", new)
 client = pack(N, "net/minecraft/")
 W = "https://"
@@ -41,6 +42,11 @@ def mod(pid, body, extra=None, repo=None):
     F.P[pid]["source_url"] = repo or ""
     F.ver(pid, "1.0", "2024-01-01", pack(c, "m/", **{"fabric.mod.json": json.dumps(F.fm(pid.lower(), "1.0", depends={"minecraft": "~1.20.1", "fabricloader": "*"})), "META-INF/X.SF": "sig"}), gvs=("1.20.1",))
 mod("FINE", "void f() { Pig p = Pig.make(); p.tick(); p.hurt(2); p.hp = 3; p.hashCode(); }")
+mod("GEN", "", {"m/G.java": "package m; import net.minecraft.*; public class G<T extends Pig, M extends java.util.List<T>> { T t; M m; }"})
+gen = "package m; import org.spongepowered.asm.mixin.*; import org.spongepowered.asm.mixin.gen.*; import net.minecraft.*; "
+mod("ACC", "", {"m/A.java": gen + "@Mixin(Pig.class) public interface A { @Accessor int getGone(); }"})
+mod("ACCOK", "", {"m/A.java": gen + "@Mixin(Pig.class) public interface A { @Accessor(\"age\") int modAge(); @Accessor int getAge(); }"})
+mod("PRIV", "void f() { Pig.make().secret(); }")
 mod("LISTS", "Pig[] f(Pig p, int a, int b, String s) { Pig.make().tick(); return null; }", {"m/L.java": "package m; public interface L { void go(net.minecraft.Pig p, int a, int b, int c, String s, java.util.List<net.minecraft.Pig> l); }"})
 inner = pack(javac("inner", {"i/I.java": "package i; public class I { void f() { net.minecraft.Pig.make().tick(); } }"}, str(O)), "i/", **{"fabric.mod.json": json.dumps(F.fm("inner", "1.0", depends={"minecraft": "1.20.1"}))})
 F.proj("NEST", "nest", "Nest"); F.P["NEST"]["source_url"] = ""
@@ -95,6 +101,7 @@ def port(pid, loader="fabric"):
         if p["status"] != "working": return p
         time.sleep(.05)
     return p
+changed = lambda p: (Path(p["dir"]) / "CHANGED_IN_GAME.txt").read_text() if (Path(p["dir"]) / "CHANGED_IN_GAME.txt").exists() else ""
 try:
     # built-in porting
     p = port("FINE"); check("only the version limit was in the way", p["status"] == "built" and p.get("how") == "limit" and "Unofficial" in p["notes"], p)
@@ -119,6 +126,11 @@ try:
     check("it can't read outside the folder or visit other sites", "outside the mod's folder" in t and "only reads pages from known" in t); check("a jar that would crash is refused", "would crash" in t, t[-1500:])
     check("the key never goes into the chat", "A" * 39 not in t)
     F.P["LOST"]["license"] = {"id": "ARR"}; check("all rights reserved is respected", "rights" in port("LOST").get("error", ""))
+    p = port("GEN"); check("type names in generics aren't mistaken for fields", p["status"] == "built", (p, changed(p)))
+    p = port("ACC"); check("an accessor whose field is gone is caught", p["status"] == "failed" and "Pig.gone" in changed(p), changed(p))
+    p = port("ACCOK"); check("and one whose field is there is fine", p["status"] == "built", (p, changed(p)))
+    p = port("PRIV"); check("a member that became private is caught", p["status"] == "failed" and "Pig.secret" in changed(p), changed(p))
+    check("Forge ports to old versions say why not", "26.1" in ask("/api/port/start_builtin", {"agree": True, "key": "modrinth:FINE", "version": GV, "loader": "forge"}).get("error", ""))
     # a port gets installed, and taken out again when it crashes
     prism = H / ".local/share/PrismLauncher/instances"; prism.mkdir(parents=True); g = prism / "P/.minecraft"; (g / "saves/World").mkdir(parents=True); (g / "saves/World/level.dat").write_text("world"); (prism / "P/modhub-instance.json").write_text("{}")  # one ModHub made earlier
     r = ask("/api/install", {"version": GV, "loader": "fabric", "launcher": "prism", "name": "P", "loadout": "p"}); it = next(i for i in r["items"] if i["id"] == "FINE"); check("a port fills the gap", it["status"] == "ready" and it.get("ported"), it)
