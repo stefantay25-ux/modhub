@@ -31,12 +31,9 @@ try:
     check("OneClient imports it", c == 0, o); base = Path(call("/api/state")["default_paths"]["oneclient"]) / "clusters"
     print("clusters:", [str(p.relative_to(base)) for p in sorted(base.rglob("*")) if p.is_file() and "/assets/" not in str(p)][:80])
     cli("clusters", "list"); name = next((d.name for d in base.iterdir() if (d / "config/modhub-pack.json").exists()), None); check("ModHub's mark is where it looks for it", name, [str(p) for p in H.rglob("modhub-pack.json")])
-    cli("cluster", name or "x", "package", "list"); cli("cluster", name or "x", "--help"); cli("cluster", name or "x", "launch", "--help")
-    if name and not (base / name / "mods").is_dir(): u = ask("/api/instances/update", {"id": f"oneclient:real pack {GV}"}); check("before the first start, ModHub asks for it", "Start it there once" in u.get("error", ""), u); cli("cluster", name, "launch", "--offline") if "--offline" in cli("cluster", name, "launch", "--help")[1] else cli("cluster", name, "launch")
-    mods = base / (name or "x") / "mods"; print("mods:", sorted(p.name for p in mods.glob("*")) if mods.exists() else "none")
-    if mods.is_dir():
-        call("/api/favorites/add", {"mod": fav("modmenu")}); call("/api/favorites/remove", {"source": "modrinth", "id": fav("lithium")["id"]}); u = ask("/api/instances/update", {"id": f"oneclient:real pack {GV}"}); names = sorted(p.name for p in mods.glob("*.jar"))
-        check("ModHub changes it in place", not u.get("export") and "error" not in u and any("modmenu" in x for x in names) and not any("lithium" in x for x in names), (u.get("error"), names)); c, o = cli("cluster", name, "package", "list"); cli("cluster", name, "launch"); c, o = cli("cluster", name, "package", "list"); names = sorted(p.name for p in mods.glob("*.jar")); print("after OneClient looked:", names)
-        check("OneClient keeps those changes", any("modmenu" in x for x in names) and not any("lithium" in x for x in names), (names, o))
+    c, o = cli("cluster", name or "x", "package", "list"); check("OneClient knows both mods", "Lithium" in o and "Sodium" in o, o)
+    # The game can't be started here (that needs a Minecraft account), so what OneClient does with changes after that isn't tested by this.
+    mods = base / (name or "x") / "mods"; check("it keeps the mods to itself until the first start", not list(mods.glob("*.jar")), list(mods.glob("*")))
+    u = ask("/api/instances/update", {"id": f"oneclient:real pack {GV}"}); check("so ModHub asks for that first, and changes nothing", "Start it there once" in u.get("error", "") and not list(mods.glob("*.jar")), u)
 finally: srv.kill()
 print("oneclient:", "all good" if not bad else bad); sys.exit(bool(bad))

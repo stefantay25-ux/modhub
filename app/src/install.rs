@@ -830,7 +830,7 @@ fn put_in(job: &Job, req: &Value, remember: bool, begun: &mut Option<String>) ->
     }
     job.progress(0.48);
     let home = if l.export() { imported(&c.cfg, l, &iid, &gv, &loader) } else { None };
-    if home.as_ref().is_some_and(|p| !p.join("mods").is_dir()) {
+    if home.as_ref().is_some_and(|p| !set_up(l, p)) {
         return err(format!("{} hasn't finished setting up \"{}\" yet. Start it there once, close Minecraft, then press Update again.", l.name, c.title));
     }
     let export_now = l.export() && home.is_none();
@@ -1060,12 +1060,19 @@ fn imported(c: &Value, l: &Launcher, iid: &str, gv: &str, loader: &str) -> Optio
     Some(p)
 }
 
+/// Whether the launcher has put the mods in place yet. OneClient keeps them to itself until the game's first start:
+/// a mod taken out before that would come straight back.
+fn set_up(l: &Launcher, game: &Path) -> bool {
+    let mods = game.join("mods");
+    mods.is_dir() && (l.id != "oneclient" || !crate::compat::jars_in(&mods).is_empty())
+}
+
 /// Notice packs you've imported since, so they're looked after like everything else.
 pub fn settle() {
     let c = cfg().0.clone();
     for r in list(&c["installs"]).iter().filter(|r| is_export(r)) {
         let Some(l) = by_id(&text(&r["launcher"])).filter(|l| l.export()) else { continue };
-        let Some(p) = imported(&c, l, &text(&r["id"]), &text(&r["version"]), &text(&r["loader"])).filter(|p| p.join("mods").is_dir()) else { continue };
+        let Some(p) = imported(&c, l, &text(&r["id"]), &text(&r["version"]), &text(&r["loader"])).filter(|p| set_up(l, p)) else { continue };
         let mut g = cfg();
         for x in g.0["installs"].as_array_mut().unwrap().iter_mut().filter(|x| x["id"] == r["id"] && is_export(x)) {
             x["path"] = json!(p.join("mods"));

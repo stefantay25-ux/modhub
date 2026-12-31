@@ -70,7 +70,8 @@ try:
             if f.startswith("overrides/") and not f.startswith("overrides/mods/" if l == "oneclient" else "-"): p = home / f[10:]; p.parent.mkdir(parents=True, exist_ok=True); p.write_bytes(z.read(f))
         for k, v in meta.items(): (home / k).resolve().write_text(json.dumps(v))
         if l == "oneclient":  # it fills the mods folder the first time you start the game
-            r = ask("/api/instances/update", {"id": rec(l)["id"]}); check("oneclient: asks you to start it once first", "Start it there once" in r.get("error", ""), r); (home / "mods").mkdir()
+            (home / "mods").mkdir()  # there, but empty: what the real one does
+            r = ask("/api/instances/update", {"id": rec(l)["id"]}); check("oneclient: asks you to start it once first", "Start it there once" in r.get("error", "") and rec(l)["export"] is True and not jars(home / "mods"), r)
             for f in z.namelist():
                 if f.startswith("overrides/mods/"): (home / f[10:]).write_bytes(z.read(f))
         for _ in range(60):
