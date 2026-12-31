@@ -1,0 +1,22 @@
+name: Real launchers
+# The launchers that can be run without a person: does the real thing take what ModHub makes?
+on:
+  push:
+    branches: [beta]
+    paths: ["app/src/launchers.rs", "app/parity/oneclient.py", ".github/workflows/clients.yml"]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  oneclient:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - name: OneClient, from its own releases
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          gh release list -R Polyfrost/OneLauncher -L 5; gh release view -R Polyfrost/OneLauncher --json tagName,assets --jq '.tagName, .assets[].name'
+          mkdir cli && gh release download -R Polyfrost/OneLauncher -D cli -p '*cli*linux*x86_64*' && ls -la cli && chmod +x cli/*
+      - working-directory: app
+        run: cargo build --locked && xvfb-run -a python3 parity/oneclient.py ../cli/$(ls ../cli | grep -v sha | head -1)

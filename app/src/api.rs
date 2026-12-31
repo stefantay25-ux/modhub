@@ -4,7 +4,7 @@ use crate::files::*;
 use crate::install::{self, LAUNCHERS};
 use crate::modrinth::{self as mr, list};
 use crate::net::{enc, get, json as ask, json_tries, MODRINTH};
-use crate::{app, care, compat, covers, crash, err, jobs, library, pmap, porting, re, safe, share, tweaks, version_tuple, Res, APP_VERSION, LOADERS, REPO};
+use crate::{app, care, compat, covers, crash, err, jobs, launchers, library, pmap, porting, re, safe, share, tweaks, version_tuple, Res, APP_VERSION, LOADERS, REPO};
 use serde_json::{json, Map, Value};
 use sha1::{Digest, Sha1};
 use std::fs;
@@ -200,12 +200,9 @@ fn state() -> Res<Value> {
     let arrived = text(&o["just_updated"]["to"]) == APP_VERSION;
     let packs: Vec<Value> = c.loadouts().iter().filter(|(_, l)| l["pack"].is_object()).map(|(k, l)| json!({"loadout": k, "name": l["name"], "number": l["pack"]["number"], "update": l["pack"]["update"]})).collect();
     let launchers: Vec<Value> = LAUNCHERS.iter().map(|l| {
-        let found = match l.path {
-            Some(p) => Some(launcher_path(o, p).exists()),
-            None if l.id == "lunar" => Some(home().join(".lunarclient").exists()),
-            None => None,
-        };
-        json!({"id": l.id, "name": l.name, "desc": l.desc, "found": found, "folder": l.folder})
+        let key = l.path.unwrap_or("");
+        // a launcher you keep somewhere unusual: Install asks where it is
+        json!({"id": l.id, "name": l.name, "the": l.the(), "desc": l.desc, "found": launchers::found(o, l), "folder": l.folder(), "key": key, "asks": l.way == install::Way::Instance, "how": l.how})
     }).collect();
     let mut watch: Vec<Value> = o["watch"].as_object().into_iter().flatten().map(|(k, w)| { let mut w = w.clone(); w["wk"] = json!(k); w }).collect();
     watch.sort_by_key(|w| std::cmp::Reverse(text(&w["since"])));
@@ -263,27 +260,14 @@ fn mod_folders(c: &Value) -> Vec<Value> {
     for d in subdirs(&mc.join("modhub-instances")) {
         add(&last(&d), "Minecraft Launcher", d.join("mods"));
     }
-    for d in install::prism_instances(c).map(|p| subdirs(&p)).unwrap_or_default() {
-        let t = fs::read(d.join("instance.cfg")).map(|b| String::from_utf8_lossy(&b).into_owned()).unwrap_or_default();
-        let name = re!(r"(?m)^name=(.+)$").captures(&t).map(|m| m[1].trim().to_string()).unwrap_or(last(&d));
-        if let Some(m) = [".minecraft", "minecraft"].iter().map(|s| d.join(s).join("mods")).find(|p| p.is_dir()) {
-            add(&name, "Prism Launcher", m);
+    for l in LAUNCHERS.iter().filter(|l| l.id != "official") {
+        for (name, g) in launchers::games(c, l) {
+            // Lunar's are the mods folders themselves
+            add(&name, l.name, if l.id == "lunar" { g } else { g.join("mods") });
         }
     }
-    for (key, sub, name) in [("modrinth_app", "profiles", "Modrinth App"), ("curseforge_app", "Instances", "CurseForge App")] {
-        for d in subdirs(&launcher_path(c, key).join(sub)) {
-            add(&last(&d), name, d.join("mods"));
-        }
-    }
-    let lunar = home().join(".lunarclient").join("profiles");
-    for a in subdirs(&lunar) {
-        for b in std::iter::once(a.clone()).chain(subdirs(&a)) {
-            if b.join("mods").is_dir() {
-                let n = b.strip_prefix(&lunar).unwrap().iter().map(|x| x.to_string_lossy()).collect::<Vec<_>>().join(" ");
-                add(&n, "Lunar Client", b.join("mods"));
-            }
-        }
-    }
+    let mut seen = std::collections::HashSet::new();
+    out.retain(|f| seen.insert(text(&f["path"]))); // some launchers share a folder
     out.sort_by(|a, b| b["modified"].as_f64().partial_cmp(&a["modified"].as_f64()).unwrap());
     out.truncate(30);
     out
@@ -321,14 +305,9 @@ fn files_like(dir: &Path, ext: &[&str]) -> Vec<PathBuf> {
 use crate::library::mc_versions_in;
 
 fn folder_version(p: &Path) -> Option<String> {
-    let inst = p.parent()?;
-    for up in [Some(inst), inst.parent()].into_iter().flatten() {
-        if let Some(v) = read_json(&up.join("mmc-pack.json")).and_then(|d| list(&d["components"]).iter().find(|c| c["uid"] == "net.minecraft").map(|c| text(&c["version"]))) {
-            return Some(v);
-        }
-        if let Some(d) = read_json(&up.join("profile.json")) {
-            return d["game_version"].as_str().or(d["metadata"]["game_version"].as_str()).map(String::from);
-        }
+    let v = launchers::made_for(p.parent()?).0;
+    if !v.is_empty() {
+        return Some(v);
     }
     mc_versions_in(&p.to_string_lossy()).pop()
 }
@@ -466,7 +445,7 @@ fn mod_updates(job: &jobs::Job) -> Res<Value> {
     let mut rows = vec![]; // instance, kind, key, file, version
     for r in &recs {
         let mods = PathBuf::from(text(&r["path"]));
-        for (kind, dir) in [("mod", mods.clone()), ("resourcepack", mods.with_file_name("resourcepacks")), ("shader", mods.with_file_name("shaderpacks"))] {
+        for (kind, dir) in [("mod", mods.clone()), ("resourcepack", install::side(&mods, "resourcepacks")), ("shader", install::side(&mods, "shaderpacks"))] {
             let (m, v) = (read_json(&dir.join(install::MANIFEST)).unwrap_or(Value::Null), read_json(&dir.join(".modhub-versions.json")).unwrap_or(Value::Null));
             for (k, f) in m.as_object().into_iter().flatten().filter(|(k, _)| k.starts_with("modrinth:") && !list(&r["disabled"]).iter().any(|d| d == k.as_str())) {
                 if dir.join(text(f)).exists() {
@@ -687,6 +666,7 @@ pub fn background() {
     }
     every(0, 1800, fetch_versions);
     every(3, 1800, fetch_notice);
+    every(5, 20, install::settle);
     every(20, 60, crash::scan);
     every(25, 1800, || { share::fetch_endpoints(); share::live_check(""); });
     every(30, 90, crash::precheck);
@@ -989,6 +969,7 @@ pub fn call(path: &str, b: &Value) -> Res<Value> {
             open_path(if p.is_dir() { &p } else { p.parent().unwrap_or(&p) });
             Ok(json!({"ok": true}))
         }
+        "/api/launcher/folders" => { let c = cfg().0.clone(); Ok(json!({"folders": launchers::folders(&c, &s("launcher"), &s("version"), &s("loader"))})) }
         "/api/mod_folders" => { let c = cfg().0.clone(); Ok(json!({"folders": mod_folders(&c)})) }
         "/api/settings_sources" => { let c = cfg().0.clone(); Ok(json!({"sources": settings_sources(&c)})) }
         "/api/instances/update" => { let i = s("id"); Ok(jobs::start(move |j| install::update_one(j, &i))) }

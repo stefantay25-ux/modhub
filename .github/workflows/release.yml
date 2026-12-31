@@ -31,7 +31,7 @@ jobs:
         run: |
           python3 parity/rules.py && cargo test --locked && cargo build --locked
           python3 parity/compare.py | tee /tmp/out && ! grep -q '^DIFF' /tmp/out
-          python3 parity/safety.py && python3 parity/features.py && python3 parity/page.py
+          python3 parity/safety.py && python3 parity/clients.py && python3 parity/features.py && python3 parity/page.py
       - name: Every launcher, with the real Modrinth (Modrinth being down doesn't hold up a fix)
         continue-on-error: true
         working-directory: app
@@ -43,7 +43,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
         with: { distribution: temurin, java-version: 21 }
-      - run: cargo build --locked && python parity/safety.py
+      - run: cargo build --locked && python parity/safety.py && python parity/clients.py
         shell: bash
         working-directory: app
       - run: python parity/real.py launchers
@@ -99,8 +99,16 @@ jobs:
       - name: And from 4.9.12 run with Python
         shell: bash
         run: |
-          curl -sfL "https://raw.githubusercontent.com/${{ github.repository }}/v4.9.12/modhub.py" -o old/modhub.py
+          gh api "repos/${{ github.repository }}/contents/modhub.py?ref=v4.9.12" -H "Accept: application/vnd.github.raw" > old/modhub.py
           python app/parity/upgrade.py old/modhub.py modhub.py "app/dist/${{ matrix.asset }}"
+      - name: And ModHub 5.0 updates itself to this one
+        shell: bash
+        env: { CARGO_PROFILE_RELEASE_DEBUG_ASSERTIONS: "true" }   # 5.0's own code, with only its test hooks switched on
+        run: |
+          mkdir five && gh api "repos/${{ github.repository }}/tarball/v5.0.0" > five.tgz && tar -xzf five.tgz -C five --strip-components=1
+          cp -r app/dist keep && (cd five/app && python packaging/build.py)
+          case "${{ matrix.asset }}" in *mac*) F=five/app/dist/ModHub.app ;; *.tar.gz) F=five/app/dist/ModHub ;; *) F=five/app/dist/ModHub.exe ;; esac
+          python app/parity/self.py "$F" "keep/${{ matrix.asset }}"
       - uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.asset }}

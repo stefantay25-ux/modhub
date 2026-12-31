@@ -168,26 +168,7 @@ pub fn text(v: &Value) -> String {
     }
 }
 
-pub fn default_paths() -> Vec<(&'static str, PathBuf)> {
-    let h = home();
-    let base = if cfg!(windows) {
-        std::env::var_os("APPDATA").map(PathBuf::from).unwrap_or_else(|| h.join("AppData").join("Roaming"))
-    } else if cfg!(target_os = "macos") {
-        h.join("Library").join("Application Support")
-    } else {
-        h.join(".local").join("share")
-    };
-    let official = if cfg!(windows) { base.join(".minecraft") } else if cfg!(target_os = "macos") { base.join("minecraft") } else { h.join(".minecraft") };
-    let mut prism = base.join("PrismLauncher");
-    if cfg!(target_os = "linux") && !prism.exists() {
-        let flat = h.join(".var/app/org.prismlauncher.PrismLauncher/data/PrismLauncher");
-        if flat.exists() {
-            prism = flat;
-        }
-    }
-    let cf = if cfg!(target_os = "macos") { h.join("Documents").join("curseforge").join("minecraft") } else { h.join("curseforge").join("minecraft") };
-    vec![("official", official), ("prism", prism), ("modrinth_app", base.join("ModrinthApp")), ("curseforge_app", cf)]
-}
+pub use crate::launchers::default_paths;
 
 pub fn launcher_path(c: &Value, key: &str) -> PathBuf {
     match c["paths"][key].as_str().filter(|s| !s.is_empty()) {

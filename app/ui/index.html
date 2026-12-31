@@ -1756,7 +1756,14 @@ section.enter{animation:pageIn2 .22s var(--ease-out)}
         <span class="field-label qn"><i>3</i>Which launcher do you play with?</span>
         <div class="launchers" id="launchers"></div>
         <button class="linkbtn hidden" id="moreLaunchers" style="margin-top:12px">Show other launchers</button>
+        <p class="help hidden" id="badlionNote">Badlion Client isn't here because it only runs its own built-in mods.</p>
+        <div id="whereRow" class="hidden" style="margin-top:16px">
+          <label class="field-label" for="whereIs" id="whereLabel"></label>
+          <div class="picker"><input id="whereIs"><button class="btn" data-browse="#whereIs" data-title="Choose the launcher's folder">Browse</button></div>
+          <p class="help">ModHub remembers this for next time.</p>
+        </div>
         <div id="folderRow" class="hidden" style="margin-top:16px">
+          <div id="folderPicks" class="hidden"></div>
           <label class="field-label" for="folder">Mods folder</label>
           <div class="picker"><input id="folder" placeholder="Choose the mods folder"><button class="btn" data-browse="#folder" data-title="Choose the mods folder to install into">Browse</button></div>
           <p class="help" id="folderHelp"></p>
@@ -1915,9 +1922,7 @@ section.enter{animation:pageIn2 .22s var(--ease-out)}
         </section>
         <details class="card adv">
           <summary class="card-h"><span class="card-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg></span><div><h3>Launcher folders</h3><p>ModHub finds these on its own. Change them only if you moved a launcher.</p></div></summary>
-          <div><label class="field-label">Minecraft Launcher (.minecraft)</label><input data-path="official"></div>
-          <div><label class="field-label">Prism Launcher data folder</label><input data-path="prism"></div>
-          <div><label class="field-label">Modrinth App data folder</label><input data-path="modrinth_app"></div>
+          <div id="pathRows"></div>
           <div class="actions"><button class="btn go" id="saveSettings">Save folders</button></div>
         </details>
         <section class="card about">
@@ -2554,6 +2559,7 @@ function renderLaunchers() {
     shown = S.launchers.filter(l => l.found || l.id === "folder" || l.id === launcher);
   }
   $("#moreLaunchers").classList.toggle("hidden", shown.length === S.launchers.length);
+  $("#badlionNote").classList.toggle("hidden", shown.length !== S.launchers.length);
   $("#launchers").innerHTML = shown.map(l => `
     <button class="lopt ${l.id === launcher ? "on" : ""}" data-l="${l.id}" role="radio" aria-checked="${l.id === launcher}">
       <span class="radio"></span>
@@ -2577,16 +2583,44 @@ function updateSteps() {
   const what = S.favorites.length ? `Install ${countText(S.favorites).replace("resource pack", "pack")}` : "Install mods";
   $("#installBtn").textContent = l ? `${what} to ${l.id === "folder" ? "a folder" : l.name}` : what;
   $("#folderRow").classList.toggle("hidden", !(l && l.folder));
+  const lost = l && l.asks && !l.found;
+  $("#whereRow").classList.toggle("hidden", !lost);
+  if (lost) { $("#whereLabel").textContent = `Where is ${l.name} on this computer?`; $("#whereIs").placeholder = S.default_paths[l.key] || ""; }
   if (carryLoaded) $("#carryBlock").classList.toggle("hidden", launcher === "lunar" || !$("#carryFrom").options.length);
   if (l && l.folder) {
-    const saved = (S.last.folders || {})[launcher];
-    if (saved && !$("#folder").value) $("#folder").value = saved;
-    $("#folderHelp").textContent = launcher === "lunar"
-      ? "Choose Lunar's Fabric mods folder. In Lunar it's under Settings, then Mods. Lunar runs Fabric mods only."
-      : "Choose the mods folder of the installed pack you want to fill. Click Browse to pick it.";
+    loadFolders(l, gv);
   }
 }
-$("#folder").addEventListener("input", updateSteps);
+// the mods folders this launcher has: the one for your version is picked for you
+let foldersFor = "", foldersOwn = false, foldersHave = [];
+async function loadFolders(l, gv) {
+  const want = [l.id, gv, loader].join("|");
+  if (want === foldersFor) return drawFolders(l, gv);
+  foldersFor = want; foldersOwn = false; foldersHave = [];
+  const saved = (S.last.folders || {})[l.id] || "";
+  $("#folder").value = l.id === "folder" ? saved : "";
+  drawFolders(l, gv);
+  if (l.id === "folder" || !gv) return;
+  let have = [];
+  try { have = (await api("/api/launcher/folders", {launcher: l.id, version: gv, loader})).folders; } catch (e) { /* choose it by hand */ }
+  if (want !== foldersFor) return;
+  foldersHave = have;
+  const fits = have.filter(f => f.fits);
+  if (!foldersOwn) $("#folder").value = fits.length === 1 ? fits[0].path : fits.some(f => f.path === saved) || (!have.length && saved) ? saved : "";
+  drawFolders(l, gv);
+}
+function drawFolders(l, gv) {
+  const now = $("#folder").value.trim(), fits = foldersHave.filter(f => f.fits), rest = foldersHave.filter(f => !f.fits);
+  const chip = f => `<button class="fpick ${f.path === now ? "on" : ""}" data-fpick="${esc(f.path)}" role="radio" aria-checked="${f.path === now}"><b data-no-tr>${esc(f.name)}</b><small>${f.version ? `Minecraft ${esc(f.version)}` : ""}${f.loader ? ` ${LOADER_NAMES[f.loader] || ""}` : ""}${f.count ? `, ${plural(f.count, "mod", "mods")}` : ""}</small></button>`;
+  $("#folderPicks").classList.toggle("hidden", !foldersHave.length);
+  $("#folderPicks").innerHTML = (fits.length ? `<span class="field-label">Which one in ${esc(l.name)}?</span><div class="fpicks" role="radiogroup">${fits.map(chip).join("")}</div>` : "")
+    + (rest.length ? `<details class="notes"><summary>For other Minecraft versions (${rest.length})</summary><div class="fpicks">${rest.map(chip).join("")}</div></details>` : "");
+  $$("[data-fpick]").forEach(b => b.onclick = () => { foldersOwn = true; $("#folder").value = b.dataset.fpick; updateSteps(); });
+  $("#folderHelp").textContent = l.id === "folder" ? "Choose the mods folder of the installed pack you want to fill. Click Browse to pick it."
+    : fits.length ? (now ? "" : "Pick one above, or choose the folder yourself.")
+    : l.how.replace("{}", `${gv || ""} (${LOADER_NAMES[loader]})`);
+}
+$("#folder").addEventListener("input", () => { foldersOwn = true; updateSteps(); });
 
 function resultRow(i, gv, extra = "") {
   const stateTxt = {ready: ["ready", i.ported ? "Your port" : "Ready"], not_ready: ["missing", "Not updated yet"], manual: ["attn", "Download by hand"],
@@ -2606,12 +2640,14 @@ function countText(items) {
   if (sh) parts.push(`${sh} ${sh === 1 ? "shader" : "shaders"}`);
   return parts.length > 2 ? parts.slice(0, -1).join(", ") + " and " + parts[parts.length - 1] : parts.join(" and ");
 }
+const launcherOf = id => S.launchers.find(l => l.id === id);
 function renderOutcome(res, gv, kind, l) {
   const by = s => res.items.filter(i => i.status === s);
   const ready = by("ready"), missing = by("not_ready"), attn = [...by("needs_file"), ...by("failed")], skipped = by("duplicate");
   let h = "";
   if (kind === "install") {
-    h += `<div class="banner"><div class="grow"><b>Installed ${countText(ready)} for Minecraft ${esc(gv)}</b><p>${l === "official" || (l && l.id === "official") ? `<strong>To play:</strong> open the Minecraft Launcher, pick your new profile next to the Play button, and press Play.<br>` : ""}${esc(res.message)}${res.brought && res.brought.length ? ` Brought along: ${esc(res.brought.join(", "))}.` : ""}</p></div>
+    h += res.export ? `<div class="banner"><div class="grow"><b>One step left: import it into ${esc((launcherOf(res.launcher) || {}).name || "your launcher")}</b><p>${esc(res.message)}</p></div>
+      ${res.open ? `<button class="btn sm go" id="openBtn">Show the file</button>` : ""}</div>` : `<div class="banner"><div class="grow"><b>Installed ${countText(ready)} for Minecraft ${esc(gv)}</b><p>${l === "official" || (l && l.id === "official") ? `<strong>To play:</strong> open the Minecraft Launcher, pick your new profile next to the Play button, and press Play.<br>` : ""}${esc(res.message)}${res.brought && res.brought.length ? ` Brought along: ${esc(res.brought.join(", "))}.` : ""}</p></div>
       ${res.open ? `<button class="btn sm" id="openBtn">Show in folder</button>` : ""}</div>`;
   } else {
     h += `<div class="banner ${ready.length ? "" : "warn"}"><div class="grow"><b>${ready.length} of ${res.items.length} ready for Minecraft ${esc(gv)}</b><p>Nothing was installed. Pick a launcher and choose Install when you're happy.</p></div></div>`;
@@ -2629,7 +2665,7 @@ function renderOutcome(res, gv, kind, l) {
       <div class="list">${attn.map(i => resultRow(i, gv, i.status === "needs_file" ? `${safeUrl(i.url) ? ` <a class="btn sm quiet" href="${esc(i.url)}" target="_blank" rel="noopener">Open page</a>` : ""} <button class="btn sm go" data-addfile="${esc(i.id)}">Add file</button>` : "")).join("")}</div></div>`;
   }
   if (ready.length) {
-    h += `<div class="group"><div class="group-h"><h3>${kind === "install" ? "Installed" : "Ready"}</h3><span class="count">${ready.length}</span></div>
+    h += `<div class="group"><div class="group-h"><h3>${res.export ? "Inside the file" : kind === "install" ? "Installed" : "Ready"}</h3><span class="count">${ready.length}</span></div>
       <div class="list"><div class="chips">${ready.map(i => `<span class="chip ${i.ported ? "port" : ""}" title="${esc(i.version)}${i.dep_of.length ? " (needed by " + esc(i.dep_of.join(", ")) + ")" : ""}">${ico(i)}${esc(i.name)}</span>`).join("")}</div></div></div>`;
   }
   if (skipped.length) {
@@ -2653,7 +2689,15 @@ async function runJob(kind) {
   const l = S.launchers.find(x => x.id === launcher);
   if (!gv) { $("#outcome").innerHTML = `<div class="banner err"><div class="grow"><b>Choose a Minecraft version first</b><p>Pick one from the list at the top.</p></div></div>`; return; }
   if (kind === "install" && !l) { $("#outcome").innerHTML = `<div class="banner err"><div class="grow"><b>Choose where your mods should go</b><p>Pick a launcher above.</p></div></div>`; return; }
-  if (kind === "install" && l.folder && !$("#folder").value.trim()) { $("#outcome").innerHTML = `<div class="banner err"><div class="grow"><b>Choose the mods folder</b><p>Click Browse next to Mods folder.</p></div></div>`; return; }
+  if (kind === "install" && l.asks && !l.found) {
+    const at = $("#whereIs").value.trim();
+    if (!at) { $("#outcome").innerHTML = `<div class="banner err"><div class="grow"><b>Where is ${esc(l.name)}?</b><p>Click Browse and choose the folder it's in.</p></div></div>`; return; }
+    try { S = await api("/api/settings", {paths: {...S.paths, [l.key]: at}}); } catch (e) { toast(e.message); return; }
+    const now = S.launchers.find(x => x.id === l.id); renderLaunchers();
+    if (!now.found) { $("#outcome").innerHTML = `<div class="banner err"><div class="grow"><b>${esc(l.name)} isn't in that folder</b><p>Choose the folder that has the launcher and its instances folder inside.</p></div></div>`; updateSteps(); return; }
+    updateSteps();
+  }
+  if (kind === "install" && l.folder && !$("#folder").value.trim()) { $("#outcome").innerHTML = `<div class="banner err"><div class="grow"><b>Choose the mods folder</b><p>${foldersHave.length ? "Pick one under your launcher, or click Browse." : "Click Browse next to Mods folder."}</p></div></div>`; return; }
   const body = {version: gv, loader, launcher, name: $("#iname").value.trim() || $("#iname").placeholder, folder: $("#folder").value.trim(),
                 settings_from: $("#carryOn").checked && !$("#carryBlock").classList.contains("hidden") && launcher !== "lunar" ? $("#carryFrom").value : ""};
   $("#checkBtn").disabled = $("#installBtn").disabled = true;
@@ -3654,10 +3698,12 @@ function renderInstances() {
     return `<div class="inst" data-inst="${esc(r.id)}">
       <div class="inst-top"><div class="inst-ico">${esc(r.version)}</div>
         <div class="body"><div class="t"><span class="nm" title="${esc(r.name)}">${esc(r.name)}</span><button class="ren" data-iren="${esc(r.id)}" title="Rename" aria-label="Rename ${esc(r.name)}"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><path d="M4 20h4L19 9l-4-4L4 16v4z"/></svg></button></div>
-          <div class="s">Minecraft ${esc(r.version)} with ${LOADER_NAMES[r.loader] || esc(r.loader)}, ${r.export ? "built for" : "in"} ${r.launcher === "folder" ? "a folder" : esc(r.launcher_name)}</div>
+          <div class="s">Minecraft ${esc(r.version)} with ${LOADER_NAMES[r.loader] || esc(r.loader)}, ${r.export ? "built for" : "in"} ${r.launcher === "folder" ? "a folder" : esc(r.launcher_name)}</div>${r.export && launcherOf(r.launcher) ? `
+          <div class="s">Not imported yet. ${esc(launcherOf(r.launcher).how)}</div>` : ""}
           <div class="meta">${(S.crashes || []).some(c => c.install_id === r.id) ? `<span class="tag" style="color:var(--missing);background:rgba(255,90,95,.12)">Crashed</span>` : ""}${(r.name || "").startsWith(r.loadout_name || "My mods") ? "" : `<span class="tag" title="The modpack it was made from">${esc(r.loadout_name || "My mods")}</span>`}${what ? `<span class="tag">${esc(what)}</span>` : ""}<span class="tag">Updated ${esc(timeAgo(r.updated))}</span>${r.orphan ? `<span class="tag warn" title="It still works, but ModHub can't update it any more">Its modpack was deleted</span>` : chN(r) ? `<span class="tag warn">You ${esc(chText(r.pending))}</span>` : !r.export && !upN(r) && S.mod_updates ? `<span class="tag good">Up to date</span>` : ""}</div>
         </div></div>
       <div class="actions">
+        ${r.export ? `<button class="btn go" data-iopen="${esc(r.open)}">Show the file to import</button>` : ""}
         ${r.orphan ? "" : r.export ? `<button class="btn" data-iup="${esc(r.id)}">Build a fresh pack</button>` : `<button class="btn ${upN(r) || chN(r) ? "go" : ""}" data-iup="${esc(r.id)}">${chN(r) ? "Put my changes in" : upN(r) ? `Update ${plural(upN(r), "mod", "mods")}` : "Check for updates"}</button>`}
         ${r.export || !feat("why") ? "" : `<button class="btn" data-itools="${esc(r.id)}" data-t="cfg">Mod settings</button>`}
         ${r.export ? "" : `<button class="btn" data-icheck="${esc(r.id)}" title="Looks for mods that crash the game or don't work together, and fixes them">Fix problems</button>`}
@@ -4678,12 +4724,18 @@ $("#shortcutLater").onclick = async () => { S.shortcut_done = true; renderAppBit
 function renderSettings() {
   $("#dataDir").textContent = S.data_dir;
   $("#aboutVer").textContent = S.version;
+  if (!$("#pathRows").contains(document.activeElement)) {
+    const row = l => `<div><label class="field-label" for="p-${l.key}">${esc(l.name)}</label><input id="p-${l.key}" data-path="${l.key}"></div>`;
+    const all = S.launchers.filter(l => l.key), near = all.filter(l => l.found || S.paths[l.key]), far = all.filter(l => !near.includes(l));
+    const open = $("#pathMore") && $("#pathMore").open;
+    $("#pathRows").innerHTML = near.map(row).join("") + (far.length ? `<details class="notes" id="pathMore"${open || !near.length ? " open" : ""}><summary>Launchers ModHub didn't find (${far.length})</summary>${far.map(row).join("")}</details>` : "");
+  }
   $$("[data-path]").forEach(i => { i.value = S.paths[i.dataset.path] || ""; i.placeholder = S.default_paths[i.dataset.path] || ""; });
 }
 $("#saveSettings").onclick = async () => {
   const btn = $("#saveSettings");
   const body = {paths: {}};
-  $$("[data-path]").forEach(i => body.paths[i.dataset.path] = i.value);
+  $$("[data-path]").forEach(i => body.paths[i.dataset.path] = i.value); document.activeElement.blur();
   btn.disabled = true; btn.textContent = "Saving...";
   try {
     S = await api("/api/settings", body);
@@ -5532,15 +5584,18 @@ function renderHome() {
   const recent = inst.slice().sort((a, b) => (b.updated || "").localeCompare(a.updated || ""));
   // one box at the top: your modpack, how it's doing, and the next thing to press
   const cur = (S.loadouts || []).find(l => l.id === S.active_loadout) || {}, mine = recent.find(r => r.loadout === cur.id), here = mine ? ups.filter(x => x.instance === mine.id).length : 0;
+  const waiting = (S.installs || []).filter(r => r.export && r.loadout === cur.id && launcherOf(r.launcher)).pop();
   const top = (t, p, btns) => `<div class="hero"><img src="${cur.id ? coverSrc(cur) : ""}" alt=""><div class="grow"><small data-no-tr>${esc(cur.name || "")}</small><h2>${t}</h2><p>${p}</p><div class="actions">${btns}</div></div></div>`;
   let u;
   if (!S.favorites.length) u = top("Add your first mods", "Look through popular mods, or bring in the ones you already play with.", `<button class="btn go" data-go="discover">Find mods</button><button class="btn" id="heroImport">Import mods I already have</button>`);
+  else if (!mine && waiting) u = top(`One step left: import it into ${esc(launcherOf(waiting.launcher).name)}`, esc(launcherOf(waiting.launcher).how), `<button class="btn go" id="heroFile">Show the file</button><button class="btn" data-go="library">See my mods</button>`);
   else if (!mine) u = top("Ready to install", `You've picked ${countText(S.favorites)}. Install them to play.`, `<button class="btn go" data-go="install">Install</button><button class="btn" data-go="library">See my mods</button>`);
   else if (modCheckRunning) u = top("Checking for updates", `<span class="spin"></span> Looking for newer versions of your mods...`, "");
   else if (chN(mine)) u = top(`${plural(chN(mine), "change", "changes")} to put in`, `You ${esc(chText(mine.pending))} since you last installed. Update so you can play with ${chN(mine) === 1 ? "it" : "them"}.`, `<button class="btn go" id="heroPut">Put my changes in</button><button class="btn" data-go="library">See my mods</button>`);
   else if (ups.length) u = top(here || !ups.length ? `${plural(ups.length, "update", "updates")} ready` : `${plural(ups.length, "update", "updates")} ready for ${esc(ups[0].instance_name)}`, esc(ups.slice(0, 4).map(x => x.name).join(", ")) + (ups.length > 4 ? ` and ${ups.length - 4} more` : ""), `<button class="btn go" id="homeUpdAll">Update all</button><button class="btn" id="homeUpdSee">See what's new</button>`);
-  else u = top("Ready to play", `Open ${mine.launcher_name && mine.launcher !== "folder" ? (mine.launcher === "lunar" ? "" : "the ") + esc(mine.launcher_name) : "your launcher"} and pick <b data-no-tr>${esc(mine.name)}</b>. ${mu ? `Your mods are up to date.` : ""}`, `<button class="btn" id="homeCheck">Check for updates</button><button class="btn" data-go="library">Change my mods</button>`);
+  else u = top("Ready to play", `Open ${mine.launcher !== "folder" && launcherOf(mine.launcher) ? esc(launcherOf(mine.launcher).the) : "your launcher"} and pick <b data-no-tr>${esc(mine.name)}</b>. ${mu ? `Your mods are up to date.` : ""}`, `<button class="btn" id="homeCheck">Check for updates</button><button class="btn" data-go="library">Change my mods</button>`);
   $("#homeUpd").innerHTML = u;
+  $("#heroFile") && ($("#heroFile").onclick = () => api("/api/open", {path: waiting.open}).catch(e => toast(e.message)));
   $("#heroPut") && ($("#heroPut").onclick = () => { go("instances"); setTimeout(() => { const b = $(`[data-iup="${CSS.escape(mine.id)}"]`); if (b) b.click(); }, 260); });
   $("#heroImport") && ($("#heroImport").onclick = () => openImport());
   // what's installed, when there's more than the one above

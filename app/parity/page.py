@@ -13,7 +13,7 @@ def ok(what, good, more=""):
     if not good: fails.append(what); print("FAIL", what, str(more)[:300])
 try:
     with sync_playwright() as p:
-        b = p.chromium.launch(); c = b.new_context(viewport={"width": 1280, "height": 860}); g = c.new_page(); errs, bad = [], []
+        b = p.chromium.launch(executable_path=os.environ.get("CHROME")); c = b.new_context(viewport={"width": 1280, "height": 860}); g = c.new_page(); errs, bad = [], []
         g.on("pageerror", lambda e: errs.append(str(e))); g.on("response", lambda r: bad.append((r.url.split("7742")[-1], r.text()[:120])) if "7742/api" in r.url and r.status >= 400 else None)
         c.route("https://**", lambda r: r.abort())
         shot = lambda n: g.screenshot(path=f"/tmp/page/{n}.png")

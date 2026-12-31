@@ -12,6 +12,7 @@ mod crash;
 mod files;
 mod install;
 mod jobs;
+mod launchers;
 mod library;
 mod modrinth;
 mod move_in;
@@ -25,7 +26,7 @@ mod tweaks;
 use std::fmt;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-pub const APP_VERSION: &str = "5.0.0";
+pub const APP_VERSION: &str = "5.1.0";
 pub const APP_NAME: &str = "ModHub";
 pub const REPO: &str = "stefantay25-ux/modhub";
 pub const LOADERS: [&str; 4] = ["fabric", "quilt", "forge", "neoforge"];

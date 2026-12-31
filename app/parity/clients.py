@@ -1,0 +1,116 @@
+"""Every launcher and client: is it found, do the mods go where that launcher reads them, and do later changes go into the same place?
+Each one's folders are laid out the way its own source code (or its help pages) says."""
+import io, json, os, shutil, subprocess, sys, tempfile, threading, time, urllib.error, urllib.request, zipfile
+from http.server import ThreadingHTTPServer
+from pathlib import Path
+HERE = Path(__file__).resolve().parent; sys.path.insert(0, str(HERE)); import fakenet as F
+WIN, MAC = os.name == "nt", sys.platform == "darwin"; GV, T, bad, n = F.GV, Path(tempfile.gettempdir()).resolve() / "clients", [], 0
+shutil.rmtree(T, ignore_errors=True); T.mkdir(); ThreadingHTTPServer.handle_error = lambda *a: None
+NET = ThreadingHTTPServer(("127.0.0.1", 7750), F.H); threading.Thread(target=NET.serve_forever, daemon=True).start()
+def check(what, good, more=""):
+    global n; n += 1
+    if not good: bad.append(what); print("FAIL", what, "|", str(more)[:700], flush=True)
+def fav(p): return dict(source="modrinth", id=p, slug=F.P[p]["slug"], name=F.P[p]["title"], icon="", desc="", url="https://modrinth.com/x", kind=F.P[p]["project_type"])
+H = T / "home"; D = H / ".modhub"; ROAM, LOCAL = H / "AppData/Roaming", H / "AppData/Local"; SUP, SHARE, CONF = H / "Library/Application Support", H / ".local/share", H / ".config"
+pick = lambda w, m, l: w if WIN else m if MAC else l
+BASE = pick(ROAM, SUP, SHARE); EL = pick(ROAM, SUP, CONF); MC = pick(ROAM / ".minecraft", SUP / "minecraft", H / ".minecraft")
+D.mkdir(parents=True); MC.mkdir(parents=True); (MC / "launcher_profiles.json").write_text("{}"); (D / "session-key").write_text("k" * 32)
+(D / "config.json").write_text(json.dumps({"seen_newest": GV, "loadouts": {"a": {"name": "Pack", "favorites": [fav("SOD"), fav("MM")]}}, "active_loadout": "a"}))
+def call(path, body=None):
+    r = urllib.request.Request(f"http://127.0.0.1:7751{path}", json.dumps(body or {}).encode(), {"X-Token": "k" * 32})
+    try: return json.loads(urllib.request.urlopen(r).read())
+    except urllib.error.HTTPError as e: return json.loads(e.read())
+def ask(path, body=None):
+    v = call(path, body)
+    while "job" in v:
+        j = call("/api/job", {"id": v["job"]})
+        if j["done"]: return j["result"] if not j["error"] else {"error": j["error"]}
+        time.sleep(.03)
+    return v
+cfg = lambda: json.loads((D / "config.json").read_text(encoding="utf-8")); rec = lambda l: next((i for i in cfg()["installs"] if i["launcher"] == l), None)
+srv = subprocess.Popen([str(HERE.parent / ("target/debug/modhub" + (".exe" if WIN else ""))), "--no-browser"], stdout=open(T / "log", "w"), stderr=subprocess.STDOUT,
+    env={**{k: v for k, v in os.environ.items() if not k.startswith("XDG_")}, "MODHUB_TEST_NET": "http://127.0.0.1:7750", "MODHUB_NO_OPEN": "1", "HOME": str(H), "USERPROFILE": str(H), "APPDATA": str(ROAM), "LOCALAPPDATA": str(LOCAL), "MODHUB_DATA": str(D), "MODHUB_PORT": "7751", "MODHUB_TEST_RUNNING": str(T / "none")})
+for _ in range(100):
+    try: call("/api/state"); break
+    except OSError: time.sleep(.05)
+found = lambda l: next(x["found"] for x in call("/api/state")["launchers"] if x["id"] == l)
+jars = lambda d: sorted(p.name.split("-")[0] for p in Path(d).glob("*.jar"))
+def mods_of(l, home):  # change the modpack twice, and see it arrive in the same place
+    own = home / "mods/my-own.jar"; own.write_bytes(b"mine"); i = rec(l)["id"]
+    call("/api/favorites/add", {"mod": fav("LITH")}); r = ask("/api/instances/update", {"id": i})
+    check(f"{l}: a mod added later goes into the same one", "lithium" in jars(home / "mods") and not r.get("export") and "error" not in r, (r.get("error"), r.get("message"), jars(home / "mods")))
+    call("/api/favorites/remove", {"source": "modrinth", "id": "LITH"}); r = ask("/api/instances/update", {"id": i})
+    check(f"{l}: and one you take out leaves again, your own stays", "lithium" not in jars(home / "mods") and "sodium" in jars(home / "mods") and own.exists(), jars(home / "mods"))
+    check(f"{l}: listed once", sum(x["launcher"] == l for x in cfg()["installs"]) == 1); own.unlink()
+    check(f"{l}: its mods can be brought into ModHub", any(Path(f["path"]) == home / "mods" for f in call("/api/mod_folders")["folders"]), call("/api/mod_folders"))
+try:
+    # ---- the ones that import a pack file once ----
+    gd = BASE / "gdlauncher_carbon"; xm = EL / "xmcl"; games = H / "Games/xmcl"
+    EXPORT = {
+        "modrinth": (BASE / "ModrinthApp", "profiles/{}", {}), "curseforge": (H / ("Documents/curseforge/minecraft" if MAC else "curseforge/minecraft"), "Instances/{}", {}),
+        "oneclient": (BASE / "Polyfrost/OneClient", "clusters/{}", {".instance.json": {"name": "N", "mc_version": GV, "mc_loader": "fabric"}}),
+        "norisk": (pick(ROAM / "norisk/NoRiskClientV3/data", SUP / "gg.norisk.NoRiskClientV3", SHARE / "noriskclientv3"), "profiles/{}", {}),
+        "atlauncher": (pick(ROAM / "ATLauncher", SUP / "ATLauncher", SHARE / "atlauncher"), "instances/{}", {"instance.json": {"id": GV, "launcher": {"name": "N", "loaderVersion": {"type": "Fabric"}}}}),
+        "gdlauncher": (gd / "data", "instances/{}/instance", {"../instance.json": {"name": "N", "game_configuration": {"version": {"release": GV, "modloaders": [{"type": "Fabric", "version": "0.16"}]}}}}),
+        "xmcl": (games, "instances/{}", {"instance.json": {"name": "N", "runtime": {"minecraft": GV, "fabricLoader": "0.16"}}}),
+        "hmcl": (MC, "versions/{}", {}), "dawn": (EL / "Dawn", "profiles/{}", {})}
+    for l, (root, inst, meta) in EXPORT.items():
+        if l != "hmcl": check(f"{l}: not found before it's there", found(l) is False)
+        root.mkdir(parents=True, exist_ok=True)
+        if l == "xmcl": xm.mkdir(parents=True); (xm / "root").write_text(str(games))
+        if l == "hmcl": pick(ROAM / ".hmcl", SUP / "hmcl", SHARE / "hmcl").mkdir(parents=True)
+        check(f"{l}: found", found(l) is True, call("/api/state")["default_paths"])
+        r = ask("/api/install", {"version": GV, "loader": "fabric", "launcher": l}); check(f"{l}: builds a pack", r.get("export") is True and Path(r["open"]).is_file() and r["launcher"] == l, r)
+        if "error" in r: continue
+        z = zipfile.ZipFile(r["open"]); x = json.loads(z.read("manifest.json" if l == "curseforge" else "modrinth.index.json"))
+        check(f"{l}: with the right Minecraft and loader", (x["minecraft"]["version"] == GV and x["minecraft"]["modLoaders"][0]["id"] == "fabric-0.16") if l == "curseforge" else x["dependencies"] == {"minecraft": GV, "fabric-loader": "0.16"}, x)
+        check(f"{l}: says how to import it", len(r["message"]) > 60 and ("Drag" in r["message"] or ">" in r["message"]), r["message"])
+        home = root / inst.format("Pack " + GV); (root / inst.format("Someone else's") / "mods").mkdir(parents=True)
+        for f in z.namelist():
+            if f.startswith("overrides/") and not f.startswith("overrides/mods/" if l == "oneclient" else "-"): p = home / f[10:]; p.parent.mkdir(parents=True, exist_ok=True); p.write_bytes(z.read(f))
+        for k, v in meta.items(): (home / k).resolve().write_text(json.dumps(v))
+        if l == "oneclient":  # it fills the mods folder the first time you start the game
+            r = ask("/api/instances/update", {"id": rec(l)["id"]}); check("oneclient: asks you to start it once first", "Start it there once" in r.get("error", ""), r); (home / "mods").mkdir()
+            for f in z.namelist():
+                if f.startswith("overrides/mods/"): (home / f[10:]).write_bytes(z.read(f))
+        for _ in range(60):
+            if not rec(l)["export"]: break
+            time.sleep(.5)
+        check(f"{l}: ModHub notices it's been imported", rec(l)["export"] is False and Path(rec(l)["path"]) == home / "mods", rec(l))
+        if Path(rec(l)["path"] or "x") == home / "mods": mods_of(l, home)
+        check(f"{l}: the other one is left alone", not list((root / inst.format("Someone else's") / "mods").iterdir()))
+        # another Minecraft version is a new pack, and never overwrites this one
+    r = ask("/api/install", {"version": GV, "loader": "quilt", "launcher": "gdlauncher", "name": "Pack " + GV}); check("another loader builds a new pack instead of mixing", r.get("export") is True or "error" in r, r)
+
+    # ---- the ones ModHub writes itself ----
+    r = ask("/api/install", {"version": GV, "loader": "fabric", "launcher": "multimc"}); check("multimc: says where it looked", "Couldn't find MultiMC" in r.get("error", ""), r); check("multimc: asks where it is", next(x for x in call("/api/state")["launchers"] if x["id"] == "multimc")["asks"] is True)
+    odd = H / "My Stuff/MultiMC"; odd.mkdir(parents=True); call("/api/settings", {"paths": {"multimc": str(odd)}}); check("multimc: an empty folder isn't it", found("multimc") is False)
+    (odd / "multimc.cfg").write_text("InstanceDir=packs\nLanguage=en\n"); (odd / "packs/Mine").mkdir(parents=True); (odd / "packs/Mine/instance.cfg").write_text("InstanceType=OneSix\nname=Mine\n"); check("multimc: found where you said", found("multimc") is True)
+    r = ask("/api/install", {"version": GV, "loader": "fabric", "launcher": "multimc", "name": "Fun #1"}); i = odd / "packs/Fun #1"; p = json.loads((i / "mmc-pack.json").read_text()) if i.exists() else {}
+    check("multimc: a ready instance", p.get("components", [{}])[0].get("version") == GV and "name=Fun \\#1" in (i / "instance.cfg").read_text() and "[General]" not in (i / "instance.cfg").read_text() and jars(i / ".minecraft/mods") == ["modmenu", "sodium"], (r, p)); mods_of("multimc", i / ".minecraft")
+    call("/api/instances/rename", {"id": rec("multimc")["id"], "name": "Funnier #2"}); check("multimc: renaming works", "name=Funnier \\#2" in (i / "instance.cfg").read_text() and "InstanceType=OneSix" in (i / "instance.cfg").read_text(), (i / "instance.cfg").read_text())
+    r = ask("/api/install", {"version": GV, "loader": "fabric", "launcher": "multimc", "name": "Mine"}); check("multimc: never takes over your own", not (odd / "packs/Mine/mmc-pack.json").exists() and (odd / "packs/Mine (2)/mmc-pack.json").exists(), r)
+
+    # ---- the ones you choose a folder in: the right one is offered ----
+    def offered(l, gv=GV, lo="fabric"): return call("/api/launcher/folders", {"launcher": l, "version": gv, "loader": lo})["folders"]
+    lun = H / ".lunarclient/profiles"
+    for v, d in (("1.21", f"fabric-{GV}"), ("1.21", "fabric-1.21.11"), ("1.8", "forge-1.8.9")): (lun / v / "mods" / d).mkdir(parents=True)
+    ftb = pick(LOCAL, SUP, H) / ".ftba"; far = H / "Big disk/ftb"
+    for r_, v, name in ((ftb / "instances", GV, "Skies"), (ftb / "instances", "1.20.1", "Old one"), (far, GV, "On the big disk")): d = r_ / name.lower(); d.mkdir(parents=True); (d / "instance.json").write_text(json.dumps({"name": name, "mcVersion": v, "modLoader": f"{v}-fabric-0.16"}))
+    (ftb / "storage").mkdir(); (ftb / "storage/settings.json").write_text(json.dumps({"instanceLocation": str(far)}))
+    (MC / "sklauncher").mkdir(); (MC / "instances" / f"My_{GV}").mkdir(parents=True)
+    tech = pick(ROAM / ".technic", SUP / "technic", H / ".technic"); (tech / f"modpacks/pack-{GV}/mods").mkdir(parents=True)
+    lab = MC / "labymod-neo"; (lab / f"fabric/{GV}/mods").mkdir(parents=True); (lab / "assets").mkdir()
+    for l, name, want in (("lunar", f"1.21 fabric-{GV}", lun / f"1.21/mods/fabric-{GV}"), ("ftb", "Skies", ftb / "instances/skies/mods"), ("sklauncher", f"My_{GV}", MC / f"instances/My_{GV}/mods"), ("technic", f"pack-{GV}", tech / f"modpacks/pack-{GV}/mods"), ("labymod", f"fabric {GV}", lab / f"fabric/{GV}/mods")):
+        check(f"{l}: found", found(l) is True); fs = offered(l); fit = [f for f in fs if f["fits"]]
+        check(f"{l}: offers the folder for your version first", fs and Path(fs[0]["path"]) == want or l == "ftb" and any(Path(f["path"]) == want for f in fit), fs); check(f"{l}: with a name you'd know", any(f["name"] == name for f in fit), fs)
+        r = ask("/api/install", {"version": GV, "loader": "fabric", "launcher": l, "folder": str(want)}); check(f"{l}: the mods are in", jars(want) == ["modmenu", "sodium"], r)
+        if l != "lunar": mods_of(l, want.parent)
+    check("ftb: also where you moved them to", any(Path(f["path"]) == far / "on the big disk/mods" for f in offered("ftb")), offered("ftb")); check("ftb: the other version isn't offered as a match", [f["name"] for f in offered("ftb") if not f["fits"]] == ["Old one"], offered("ftb"))
+    call("/api/favorites/add", {"mod": fav("SH")}); w = lun / f"1.21/mods/fabric-{GV}"; r = ask("/api/instances/update", {"id": rec("lunar")["id"]}); check("lunar: shaders go where Lunar reads them", any((MC / "shaderpacks").glob("bsl*")) and not (lun / "1.21/mods/shaderpacks").exists(), r)
+    call("/api/favorites/remove", {"source": "modrinth", "id": "SH"}); ask("/api/instances/update", {"id": rec("lunar")["id"]}); check("lunar: and leave again", not any((MC / "shaderpacks").glob("bsl*")))
+    r = ask("/api/install", {"version": GV, "loader": "neoforge", "launcher": "lunar", "folder": str(w)}); check("lunar: only what Lunar can run", "Lunar Client runs Fabric mods" in r.get("error", ""), r); check("lunar: 1.8.9 with Forge is offered", any(f["fits"] and "1.8.9" in f["path"] for f in offered("lunar", "1.8.9", "forge")), offered("lunar", "1.8.9", "forge"))
+    check("nothing to offer is fine", offered("folder") == [] and offered("nope") == [])
+    s = call("/api/state"); check("every launcher has a name, a description and a folder", all(x["name"] and x["desc"] and (x["key"] or x["id"] == "folder") for x in s["launchers"]) and len({x["id"] for x in s["launchers"]}) == len(s["launchers"]) == 18 and all(x["key"] in s["default_paths"] for x in s["launchers"] if x["key"]), len(s["launchers"]))
+finally: srv.kill()
+print(f"clients: {n - len(bad)} of {n} good"); sys.exit(bool(bad))

@@ -186,3 +186,13 @@ input[type=number]{height:42px;padding:0 10px;border-radius:12px;border:1px soli
   .side .side-packs{margin-top:8px;padding-top:8px}
   .side .foot{padding-top:6px}.side .foot .help-btn{padding-top:5px;padding-bottom:5px}
 }
+/* titles are painted by their background, so the box has to reach below the letters' tails (g, y, p) */
+h1{padding-bottom:.2em;margin-bottom:calc(6px - .2em)}
+.ttile b{line-height:1.4}
+/* the folders a launcher already has */
+#folderPicks{margin-bottom:16px}#folderPicks details{margin-top:10px}
+.fpicks{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px}
+.fpick{display:grid;gap:2px;text-align:left;padding:10px 14px;border-radius:10px;background:var(--stone-2);border:1px solid var(--edge);color:inherit;cursor:pointer;max-width:100%}
+.fpick b{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.fpick small{color:var(--muted);font-size:12.5px}
+.fpick.on{border-color:var(--accent);background:var(--accent-tint)}
+#pathRows{display:grid;gap:14px}#pathRows details>div{margin-top:14px}

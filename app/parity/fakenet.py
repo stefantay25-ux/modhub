@@ -87,7 +87,7 @@ class H(BaseHTTPRequestHandler):
             if path.endswith("profile/json"): return s.out({"id": f"fabric-loader-0.16-{GV}", "inheritsFrom": GV})
             return s.out([{"loader": {"version": "0.17-beta", "stable": False}}, {"loader": {"version": "0.16", "stable": True}}] if GV in path else [])
         if host == "meta.quiltmc.org": return s.out([{"loader": {"version": "0.27-beta"}}, {"loader": {"version": "0.26"}}])
-        if host == "meta.prismlauncher.org": return s.out({"versions": [{"version": "0.17", "requires": []}, {"version": "0.16", "recommended": True}, {"version": "9", "recommended": True, "requires": [{"uid": "net.minecraft", "equals": "1.0"}]}]})
+        if host in ("meta.prismlauncher.org", "meta.multimc.org"): return s.out({"versions": [{"version": "0.17", "requires": []}, {"version": "0.16", "recommended": True}, {"version": "9", "recommended": True, "requires": [{"uid": "net.minecraft", "equals": "1.0"}]}]})
         s.out({}, 404)
     def do_POST(s):
         time.sleep(DELAY)

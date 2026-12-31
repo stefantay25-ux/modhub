@@ -23,7 +23,9 @@ class App:
         base = home / "AppData/Roaming" if WIN else home / "Library/Application Support" if MAC else home / ".local/share"
         s.mc = base / ".minecraft" if WIN else base / "minecraft" if MAC else home / ".minecraft"
         s.prism, s.mrapp = base / "PrismLauncher/instances", base / "ModrinthApp/profiles"; s.cf = (home / "Documents" if MAC else home) / "curseforge/minecraft/Instances"
-        for d in (s.mc, s.prism, s.mrapp, s.cf, home / "lunar", home / "any"): d.mkdir(parents=True)
+        s.mmc = home / "MultiMC/instances"
+        for d in (s.mc, s.prism, s.mmc, s.mrapp, s.cf, home / "lunar", home / "any"): d.mkdir(parents=True)
+        (home / "MultiMC/multimc.cfg").write_text("Language=en\n")
         (s.mc / "launcher_profiles.json").write_text(json.dumps({"profiles": {"old": {"name": "My own profile", "type": "custom", "lastVersionId": "1.20.1"}}}))
         (s.D / "session-key").write_text("k" * 32); s.favs(mods, True)
         s.srv = subprocess.Popen([str(HERE.parent / ("target/debug/modhub" + (".exe" if WIN else ""))), "--no-browser"], stdout=open(home / "log", "a"), stderr=subprocess.STDOUT,
@@ -64,7 +66,7 @@ say("Newest Minecraft:", VERS[:6])
 
 if "launchers" in what:
     GV = "1.21.1"; a = App(T / "l", ["sodium", "lithium"])
-    for lid in ("official", "prism", "modrinth", "curseforge", "lunar", "folder"):
+    for lid in ("official", "prism", "multimc", "modrinth", "curseforge", "lunar", "folder"):
         say(f"== {lid}"); a.call("/api/loadouts/switch", {"id": "a"})
         have = {f["slug"] for f in a.call("/api/state")["favorites"]}
         for f in a.call("/api/state")["favorites"]:
@@ -83,7 +85,7 @@ if "launchers" in what:
         else: mods = Path(a.cfg()["installs"][-1]["path"]) if a.cfg()["installs"][-1]["launcher"] == lid else Path(next(i["path"] for i in a.cfg()["installs"] if i["launcher"] == lid))
         got = ids(mods); check("the mods are there", {"sodium", "lithium"} <= set(got), got)
         own = mods / "my-own.jar"; own.write_bytes(b"mine"); (mods.parent / "options.txt").write_text("fov:0.5\n"); w = mods.parent / "saves/World"; w.mkdir(parents=True, exist_ok=True); (w / "level.dat").write_bytes(b"world")
-        homes = lambda: sorted(p.name for r in (a.prism, a.mrapp, a.cf) for p in r.iterdir()); before = homes()
+        homes = lambda: sorted(p.name for r in (a.prism, a.mmc, a.mrapp, a.cf) for p in r.iterdir()); before = homes()
         # add one to the modpack that's already installed, then press Update
         a.call("/api/favorites/add", {"mod": fav("modmenu")}); rec = next(i for i in a.cfg()["installs"] if i["launcher"] == lid); r = a.ask("/api/instances/update", {"id": rec["id"]})
         got = ids(mods); check("a mod added to the modpack goes into the same one", "modmenu" in got and {"sodium", "lithium"} <= set(got), (r, got)); check("no second one appears, and nothing to import again", homes() == before and not r.get("export"), (homes(), r.get("message")))
@@ -91,6 +93,8 @@ if "launchers" in what:
         check("your own mod, settings and world stay", own.read_bytes() == b"mine" and (mods.parent / "options.txt").read_text() == "fov:0.5\n" and (w / "level.dat").read_bytes() == b"world")
         own.unlink()
     pr = json.loads((a.mc / "launcher_profiles.json").read_text())["profiles"]; check("the Minecraft Launcher keeps your own profile, and has one from ModHub", len(pr) == 2 and pr["old"]["name"] == "My own profile", pr)
+    for l, gv in (("neoforge", GV), ("quilt", GV), ("forge", "1.20.1"), ("fabric", VERS[0])):  # MultiMC keeps its own list of loaders
+        a.call("/api/loadouts/create", {"name": "mmc " + l}); a.call("/api/favorites/add", {"mod": fav("jade")}); r = a.ask("/api/install", {"version": gv, "loader": l, "launcher": "multimc"}); check(f"multimc: {l} {gv}", "error" not in r or "yet" in r["error"], r); say("        ", r.get("error") or json.loads((a.mmc / f"mmc {l} {gv}" / "mmc-pack.json").read_text())["components"])
     for loader, want in (("neoforge", "sodium"), ("quilt", "sodium"), ("forge", "embeddium")):
         gv = "1.20.1" if loader == "forge" else GV; a.call("/api/loadouts/create", {"name": loader.title()}); a.call("/api/favorites/add", {"mod": fav(want)}); (a.H / loader).mkdir()
         r = a.ask("/api/install", {"version": gv, "loader": loader, "launcher": "folder", "folder": str(a.H / loader)}); d = Path(a.cfg()["installs"][-1]["path"]); g1 = ids(d); check(f"{loader}: installs", want in g1 or "embeddium" in g1, (r.get("error"), g1))

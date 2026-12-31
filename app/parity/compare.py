@@ -88,6 +88,11 @@ def both(path, body=None, label=None):
     a, b = (norm(one(n, path, body or {}), S[n][0]) for n in S)
     if "loadouts" in a and "launchers" in a:
         for x in (a, b): [x.pop(k, None) for k in STATE_ONLY]
+        # 5.1 knows many more launchers: the ones both have still have to be the same
+        old = {l["id"]: l for l in a["launchers"]}; b["launchers"] = [{k: v for k, v in l.items() if k in old[l["id"]]} for l in b["launchers"] if l["id"] in old]
+        for l in a["launchers"] + b["launchers"]: l.pop("desc") if l["id"] == "lunar" else None
+        b["default_paths"] = {k: v for k, v in b["default_paths"].items() if k in a["default_paths"]}
+    if isinstance(b.get("result"), dict) and path == "/api/install" or path == "/api/instances/update": b["result"].pop("launcher", None) if isinstance(b.get("result"), dict) else None
     a, b = plain(a), plain(b)
     report(label or f"{path} {json.dumps(body or {})[:90]}", diff(a, b)); return a, b
 def tree(name):
@@ -118,7 +123,7 @@ try:
     both("/api/install", {"version": GV, "loader": "fabric", "launcher": "prism", "name": "My: Pack?", "title": "Shown"}); files("install to Prism")
     both("/api/install", {"version": GV, "loader": "fabric", "launcher": "folder", "folder": "$H/loose/mods", "loadout": "b"}); files("install to a folder")
     for l in ("modrinth", "curseforge"): both("/api/install", {"version": GV, "loader": "fabric", "launcher": l, "loadout": "b"}); files("export for " + l)
-    for b in ({"version": "", "loader": "fabric"}, {"version": GV, "loader": "x"}, {"version": GV, "loader": "fabric", "launcher": "x"}, {"version": GV, "loader": "forge", "launcher": "lunar", "folder": "$H/l"},
+    for b in ({"version": "", "loader": "fabric"}, {"version": GV, "loader": "x"}, {"version": GV, "loader": "fabric", "launcher": "x"},
               {"version": "9.9", "loader": "fabric", "launcher": "official"}, {"version": GV, "loader": "quilt", "launcher": "folder", "folder": "$H/q/mods", "loadout": "q"}): both("/api/install", b)
     files("odd installs")
     for n in S:  # one copy goes stale: an older Sodium by hand, as if installed weeks ago

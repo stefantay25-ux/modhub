@@ -35,7 +35,7 @@ Search Modrinth, add mods from CurseForge by dropping in the file, browse what's
 <img src=".github/readme/discover.webp" width="800" alt="Finding mods in ModHub">
 
 ### Install into any launcher
-Modpacks of mods, resource packs and shaders, installed into the Minecraft Launcher, Prism, the Modrinth App, CurseForge, Lunar Client, or any mods folder. Add a mod later and it goes into the same one.
+Modpacks of mods, resource packs and shaders, installed into the Minecraft Launcher, Prism, MultiMC, the Modrinth App, CurseForge, Lunar Client, OneClient, NoRisk, Dawn (Feather), LabyMod, ATLauncher, GDLauncher, X Minecraft Launcher, HMCL, the FTB App, SKlauncher, Technic, or any mods folder. Add a mod later and it goes into the same one.
 
 <img src=".github/readme/install.webp" width="800" alt="Installing mods into a launcher">
 

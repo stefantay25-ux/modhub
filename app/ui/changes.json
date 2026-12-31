@@ -1,5 +1,15 @@
 [
  {
+  "version": "5.1.0",
+  "notes": [
+   "ModHub works with twelve more launchers: OneClient, NoRisk Client, Dawn (Feather), LabyMod, MultiMC, ATLauncher, GDLauncher, X Minecraft Launcher, HMCL, the FTB App, SKlauncher and Technic. It finds the ones on your computer by itself.",
+   "Lunar Client: ModHub finds the right mods folder for your version, so you don't have to look for it.",
+   "Import a pack into your launcher once, and ModHub notices. From then on, changes go straight in.",
+   "Bring in mods, settings and keybinds from any of these launchers too.",
+   "Letters like g and y in page titles aren't cut off any more."
+  ]
+ },
+ {
   "version": "5.0.0",
   "notes": [
    "ModHub is a new app, rebuilt from the ground up. It opens faster, scrolls smoother and is a much smaller download. Your modpacks, installs and settings come along.",

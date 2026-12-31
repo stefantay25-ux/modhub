@@ -603,6 +603,17 @@ pub fn undo_update() -> Res<Value> {
     let Some(old) = before() else {
         return if crate::move_in::can_go_back() { crate::move_in::go_back() } else { err("There's no earlier version to go back to.") };
     };
+    // if ModHub also keeps a copy somewhere lasting, that's the newer one: it mustn't open instead of the one you go back to.
+    // The older one makes itself at home again when it starts
+    let mark = || {
+        let mut g = cfg();
+        if g.0["five"].is_object() {
+            g.0["five"]["ok"] = json!(false);
+        }
+        // you went back for a reason: this version isn't put in again by itself, only when you press Update
+        g.0["update_tried"] = json!(APP_VERSION);
+        let _ = g.save();
+    };
     if let Some(app) = bundle().filter(|_| cfg!(target_os = "macos")) {
         let aside = old.with_file_name("ModHub undone.app");
         let _ = fs::remove_dir_all(&aside);
@@ -611,6 +622,7 @@ pub fn undo_update() -> Res<Value> {
             let _ = fs::rename(&aside, &app);
             return Err(e.into());
         }
+        mark();
         restart();
         return Ok(json!({"restarting": true}));
     }
@@ -622,6 +634,7 @@ pub fn undo_update() -> Res<Value> {
         return Err(e.into());
     }
     let _ = fs::rename(&tmp, me.with_extension("undone"));
+    mark();
     restart();
     Ok(json!({"restarting": true}))
 }

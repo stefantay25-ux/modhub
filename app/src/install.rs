@@ -332,7 +332,7 @@ fn take_out(job: &Job, mods: &Path, before: &[Value], items: &[Value]) {
     if gone.is_empty() {
         return;
     }
-    for dir in [mods.to_path_buf(), mods.with_file_name("resourcepacks"), mods.with_file_name("shaderpacks")] {
+    for dir in [mods.to_path_buf(), side(mods, "resourcepacks"), side(mods, "shaderpacks")] {
         let (mut m, mut v) = (map_at(&dir.join(MANIFEST)), map_at(&dir.join(VERSIONS)));
         let mut hit = false;
         for k in &gone {
@@ -349,6 +349,14 @@ fn take_out(job: &Job, mods: &Path, before: &[Value], items: &[Value]) {
             let _ = write_json(&dir.join(VERSIONS), &Value::Object(v));
         }
     }
+}
+
+/// Where resource packs and shaders go. Lunar keeps a mods folder for each version, and reads these from .minecraft.
+pub fn side(mods: &Path, dir: &str) -> PathBuf {
+    if mods.parent().and_then(Path::file_name).is_some_and(|n| n.eq_ignore_ascii_case("mods")) {
+        return launcher_path(&cfg().0, "official").join(dir);
+    }
+    mods.with_file_name(dir)
 }
 
 fn of_kind(items: &[Value], kind: &str) -> Vec<usize> {
@@ -389,7 +397,7 @@ fn install_mods(job: &Job, mods: &Path, items: &mut [Value], managed: bool) -> R
             continue;
         }
         job.log(format!("Adding {} {}...", which.len(), if which.len() == 1 { one } else { many }));
-        let folder = mods.parent().unwrap_or(mods).join(dir);
+        let folder = side(mods, dir);
         let (m, _) = place(job, &folder, items, &which, managed, 0.8, 0.92)?;
         if managed {
             write_json(&folder.join(MANIFEST), &Value::Object(m))?;
@@ -433,25 +441,7 @@ pub fn loader_version(loader: &str, gv: &str) -> Res<String> {
 
 // ---- launchers ----
 
-pub struct Launcher {
-    pub id: &'static str,
-    pub name: &'static str,
-    pub desc: &'static str,
-    pub path: Option<&'static str>,
-    pub folder: bool,
-    pub export: bool,
-}
-pub const LAUNCHERS: &[Launcher] = &[
-    Launcher { id: "official", name: "Minecraft Launcher", path: Some("official"), folder: false, export: false,
-        desc: "Adds a new profile with its own mods folder. Fabric and Quilt are fully automatic. Forge/NeoForge need the loader installed once." },
-    Launcher { id: "prism", name: "Prism Launcher", path: Some("prism"), folder: false, export: false, desc: "Creates a ready-to-play instance with the right loader." },
-    Launcher { id: "modrinth", name: "Modrinth App", path: Some("modrinth_app"), folder: false, export: true,
-        desc: "Builds a modpack file and opens it in the Modrinth App so you can import it." },
-    Launcher { id: "curseforge", name: "CurseForge App", path: Some("curseforge_app"), folder: false, export: true,
-        desc: "Builds a profile .zip. Import it with Create Custom Profile > Import." },
-    Launcher { id: "lunar", name: "Lunar Client", path: None, folder: true, export: false, desc: "Copies Fabric mods into the Lunar mods folder you choose." },
-    Launcher { id: "folder", name: "Any launcher or folder", path: None, folder: true, export: false, desc: "Copies mods into any mods folder. Works with every launcher." },
-];
+pub use crate::launchers::{by_id, Launcher, Way, LAUNCHERS};
 
 struct Ctx<'a> {
     job: &'a Job,
@@ -544,24 +534,23 @@ fn official(c: &mut Ctx) -> Res<PathBuf> {
     Ok(game.join("mods"))
 }
 
-pub fn prism_instances(cfg: &Value) -> Res<PathBuf> {
-    let base = launcher_path(cfg, "prism");
+fn mmc_instances(cfg: &Value, id: &str) -> Res<PathBuf> {
+    let base = launcher_path(cfg, id);
     if !base.is_dir() {
-        return err(format!("Couldn't find Prism Launcher at {}. Set its folder in Settings.", base.display()));
+        let n = by_id(id).map(|l| l.name).unwrap_or(id);
+        return err(format!("Couldn't find {n} at {}. Set its folder in Settings, under Launcher folders.", base.display()));
     }
-    let t = fs::read(base.join("prismlauncher.cfg")).map(|b| String::from_utf8_lossy(&b).into_owned()).unwrap_or_default();
-    let inst = re!(r"(?m)^InstanceDir=(.+)$").captures(&t).map(|c| c[1].trim().to_string()).filter(|s| !s.is_empty()).unwrap_or("instances".into());
-    Ok(base.join(inst)) // an absolute folder replaces the base
+    Ok(crate::launchers::mmc_root(&base, id))
 }
 
-/// Marks a Prism instance ModHub made, so it never takes over one of yours.
+/// Marks a Prism or MultiMC instance ModHub made, so it never takes over one of yours.
 const PRISM_MARK: &str = "modhub-instance.json";
-/// The name to use in Prism: another one if you already have an instance called that.
-fn prism_name(cfg: &Value, name: &str) -> String {
-    let Ok(root) = prism_instances(cfg) else { return name.into() };
+/// The name to use there: another one if you already have an instance called that.
+fn mmc_name(cfg: &Value, id: &str, name: &str) -> String {
+    let Ok(root) = mmc_instances(cfg, id) else { return name.into() };
     let free = |n: &str| {
         let d = root.join(safe_name(n));
-        !d.exists() || d.join(PRISM_MARK).exists() || list(&cfg["installs"]).iter().any(|r| r["id"] == format!("prism:{}", n.to_lowercase()).as_str())
+        !d.exists() || d.join(PRISM_MARK).exists() || list(&cfg["installs"]).iter().any(|r| r["id"] == format!("{id}:{}", n.to_lowercase()).as_str())
     };
     std::iter::once(name.to_string()).chain((2..).map(|i| format!("{name} ({i})"))).find(|n| free(n)).unwrap()
 }
@@ -577,17 +566,18 @@ fn guard_worlds(job: &Job, game: &Path, old: &str, new: &str) -> Res<()> {
     Ok(())
 }
 
-fn prism(c: &mut Ctx) -> Res<PathBuf> {
-    let root = prism_instances(&c.cfg)?;
+fn mmc(c: &mut Ctx, id: &str) -> Res<PathBuf> {
+    let root = mmc_instances(&c.cfg, id)?;
+    let app = if id == "prism" { "Prism" } else { "MultiMC" };
     let (gv, loader) = (c.gv.as_str(), c.loader.as_str());
     let uid = match loader { "fabric" => "net.fabricmc.fabric-loader", "quilt" => "org.quiltmc.quilt-loader", "forge" => "net.minecraftforge", _ => "net.neoforged" };
-    let idx = get(&format!("https://meta.prismlauncher.org/v1/{uid}/index.json"))?;
+    let idx = get(&format!("https://meta.{}/v1/{uid}/index.json", if id == "prism" { "prismlauncher.org" } else { "multimc.org" }))?;
     let fits: Vec<&Value> = list(&idx["versions"]).iter().filter(|v| {
         let mut mc = list(&v["requires"]).iter().filter(|r| r["uid"] == "net.minecraft").peekable();
         mc.peek().is_none() || mc.any(|r| r["equals"] == gv)
     }).collect();
     let Some(v) = fits.iter().find(|v| v["recommended"] == true).or(fits.first()) else {
-        return err(format!("{} doesn't support Minecraft {gv} yet (according to Prism).", loader_name(loader)));
+        return err(format!("{} doesn't support Minecraft {gv} yet (according to {app}).", loader_name(loader)));
     };
     let lv = text(&v["version"]);
     let mut comps = vec![json!({"uid": "net.minecraft", "version": gv, "important": true})];
@@ -623,14 +613,16 @@ fn prism(c: &mut Ctx) -> Res<PathBuf> {
     write_json(&inst.join(PRISM_MARK), &json!({"made_with": "ModHub"}))?;
     let ini = inst.join("instance.cfg");
     if !ini.exists() {
-        fs::write(ini, format!("[General]\nConfigVersion=1.2\nInstanceType=OneSix\nname={}\niconKey=default\n", c.title))?;
+        // MultiMC has no sections in its files, and # starts a comment there
+        let t = if id == "prism" { format!("[General]\nConfigVersion=1.2\nInstanceType=OneSix\nname={}\niconKey=default\n", c.title) } else { format!("InstanceType=OneSix\nname={}\niconKey=default\n", c.title.replace('#', "\\#")) };
+        fs::write(ini, t)?;
     }
     let mut game = inst.join(".minecraft");
     if !game.exists() && inst.join("minecraft").exists() {
         game = inst.join("minecraft");
     }
-    c.job.log(format!("Prism instance ready ({loader} {lv})"));
-    c.message = format!("Created the Prism instance \"{}\". If Prism was open and you don't see it, restart Prism.", c.title);
+    c.job.log(format!("{app} instance ready ({loader} {lv})"));
+    c.message = format!("Created the {app} instance \"{}\". If {app} was open and you don't see it, restart {app}.", c.title);
     c.open = inst;
     Ok(game.join("mods"))
 }
@@ -639,14 +631,11 @@ fn folder(c: &mut Ctx, lunar: bool) -> Res<PathBuf> {
     if c.folder.trim().trim_matches('"').is_empty() {
         return err("Pick the mods folder to install into.");
     }
-    if lunar && c.loader != "fabric" {
-        return err("Lunar Client only runs Fabric mods. Switch the loader to Fabric.");
-    }
     let p = expand(&c.folder);
     if p.file_name().is_none_or(|n| !n.eq_ignore_ascii_case("mods")) && crate::compat::jars_in(&p).is_empty() && !p.join("mods").exists() {
         c.job.log(format!("Note: {} isn't called 'mods'. Installing there anyway.", p.display()));
     }
-    c.message = format!("Copied your mods into {}.{}", p.display(), if lunar { " Lunar only loads Fabric mods it supports, so some may not show up in game." } else { "" });
+    c.message = format!("Copied your mods into {}.{}", p.display(), if lunar { " Some mods don't work together with Lunar's own, so a few may not show up in game." } else { "" });
     c.open = p.clone();
     Ok(p)
 }
@@ -683,29 +672,33 @@ pub fn walk(dir: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
-fn export(c: &mut Ctx, launcher: &str) -> Res<()> {
+fn export(c: &mut Ctx, l: &Launcher) -> Res<()> {
     let dir = data_dir().join("exports");
-    if launcher == "modrinth" {
+    let out = if l.way == Way::Mrpack {
         let key = match c.loader.as_str() { "fabric" => "fabric-loader", "quilt" => "quilt-loader", l => l };
         let mut deps = json!({ "minecraft": c.gv });
         deps[key] = json!(c.lv);
         let out = dir.join(format!("{}.mrpack", safe_name(&c.name)));
         zip_pack(c, &out, "modrinth.index.json", &json!({"formatVersion": 1, "game": "minecraft", "versionId": chrono::Local::now().format("%Y.%m.%d").to_string(),
             "name": c.title, "summary": "Made with ModHub", "files": [], "dependencies": deps}))?;
-        let n = out.file_name().unwrap().to_string_lossy().into_owned();
-        c.message = if std::env::var_os("MODHUB_NO_OPEN").is_some() || open_path(&out) {
-            format!("Built {n} and sent it to the Modrinth App. Confirm the import there. If nothing opened: Modrinth App > + (Create instance) > From file, then pick it.")
-        } else {
-            format!("Built {n}. In the Modrinth App: + (Create instance) > From file, then pick it.")
-        };
-        c.open = out;
+        out
     } else {
         let out = dir.join(format!("{}-curseforge.zip", safe_name(&c.name)));
         zip_pack(c, &out, "manifest.json", &json!({"minecraft": {"version": c.gv, "modLoaders": [{"id": format!("{}-{}", c.loader, c.lv), "primary": true}]},
             "manifestType": "minecraftModpack", "manifestVersion": 1, "name": c.title, "version": "1.0", "author": "ModHub", "files": [], "overrides": "overrides"}))?;
-        c.message = format!("Built {}. In the CurseForge app: Minecraft > Create Custom Profile > Import (top right), then pick this file.", out.file_name().unwrap().to_string_lossy());
-        c.open = out;
+        out
+    };
+    let n = out.file_name().unwrap().to_string_lossy().into_owned();
+    // only the Modrinth App opens these files itself; for the others, show the file so it can be dragged in
+    c.message = if l.id == "modrinth" && (std::env::var_os("MODHUB_NO_OPEN").is_some() || open_path(&out)) {
+        format!("Built {n} and sent it to the Modrinth App. Confirm the import there. If nothing opened: Modrinth App > + (Create instance) > From file, then pick it.")
+    } else {
+        format!("Built {n}. {}", l.how)
+    };
+    if !matches!(l.id, "modrinth" | "curseforge") {
+        c.message += " You only do this once: later changes go straight in.";
     }
+    c.open = out;
     Ok(())
 }
 
@@ -776,7 +769,10 @@ fn put_in(job: &Job, req: &Value, remember: bool, begun: &mut Option<String>) ->
     if !LOADERS.contains(&loader.as_str()) {
         return err("Pick a mod loader.");
     }
-    let Some(l) = LAUNCHERS.iter().find(|l| l.id == launcher) else { return err("Pick a launcher.") };
+    let Some(l) = by_id(&launcher) else { return err("Pick a launcher.") };
+    if l.id == "lunar" && loader != "fabric" && !(loader == "forge" && matches!(gv.as_str(), "1.8.9" | "1.12.2")) {
+        return err("Lunar Client runs Fabric mods, and Forge mods for Minecraft 1.8.9 and 1.12.2. Change the loader to Fabric.");
+    }
     let (lid, lname) = {
         let mut c = cfg();
         if remember {
@@ -800,7 +796,7 @@ fn put_in(job: &Job, req: &Value, remember: bool, begun: &mut Option<String>) ->
     };
     let name = Some(s("name")).filter(|n| !n.is_empty()).unwrap_or_else(|| if lname == "My mods" { format!("ModHub {gv}") } else { format!("{lname} {gv}") });
     let wanted = name;
-    let name = if launcher == "prism" { prism_name(&cfg().0.clone(), &wanted) } else { wanted.clone() };
+    let name = if l.way == Way::Instance { mmc_name(&cfg().0.clone(), l.id, &wanted) } else { wanted.clone() };
     let title = Some(s("title").chars().take(40).collect::<String>()).filter(|t| !t.is_empty() && name == wanted).unwrap_or(name.clone());
     // one change at a time in each place; what you've picked is read after the last one is done
     let iid = install_id(l, &s("folder"), &name);
@@ -813,7 +809,7 @@ fn put_in(job: &Job, req: &Value, remember: bool, begun: &mut Option<String>) ->
         return err(format!("The modpack \"{lname}\" is empty. Add some mods on My mods first."));
     }
     let before = list(&snap["installs"]).iter().find(|r| r["id"] == iid.as_str()).cloned().unwrap_or(Value::Null);
-    let there = if l.folder { expand(&s("folder")) } else { PathBuf::from(text(&before["path"])) };
+    let there = if l.folder() { expand(&s("folder")) } else { PathBuf::from(text(&before["path"])) };
     if !crate::compat::jars_in(&there).is_empty() && crate::crash::running_in(there.parent().unwrap_or(&there)) {
         return err("Minecraft is open, and it keeps its mods in use. Close it, then try again.");
     }
@@ -833,19 +829,21 @@ fn put_in(job: &Job, req: &Value, remember: bool, begun: &mut Option<String>) ->
         return err(format!("Nothing in \"{lname}\" has been updated to {gv} for {loader} yet. Nothing was installed."));
     }
     job.progress(0.48);
-    let home = if l.export { imported(&c.cfg, &launcher, &iid, &gv, &loader) } else { None };
-    let export_now = l.export && home.is_none();
-    let mods = match launcher.as_str() {
+    let home = if l.export() { imported(&c.cfg, l, &iid, &gv, &loader) } else { None };
+    if home.as_ref().is_some_and(|p| !p.join("mods").is_dir()) {
+        return err(format!("{} hasn't finished setting up \"{}\" yet. Start it there once, close Minecraft, then press Update again.", l.name, c.title));
+    }
+    let export_now = l.export() && home.is_none();
+    let mods = match () {
         _ if home.is_some() => {
             let p = home.unwrap();
-            c.message = format!("Updated {} in the {}. There's nothing to import again.", c.title, l.name);
+            c.message = format!("Updated {} in {}. There's nothing to import again.", c.title, l.the());
             c.open = p.clone();
             p.join("mods")
         }
-        "official" => official(&mut c)?,
-        "prism" => prism(&mut c)?,
-        "lunar" => folder(&mut c, true)?,
-        "folder" => folder(&mut c, false)?,
+        _ if l.way == Way::Official => official(&mut c)?,
+        _ if l.way == Way::Instance => mmc(&mut c, l.id)?,
+        _ if l.way == Way::Folder => folder(&mut c, l.id == "lunar")?,
         _ => {
             c.lv = loader_version(&loader, &gv)?;
             let t = tempfile::Builder::new().prefix("modhub-").tempdir()?;
@@ -858,7 +856,7 @@ fn put_in(job: &Job, req: &Value, remember: bool, begun: &mut Option<String>) ->
         c.message += &format!(" You already had an instance called \"{wanted}\", so ModHub left that one alone.");
     }
     if !export_now {
-        if !matches!(launcher.as_str(), "prism" | "official") && before["path"] == json!(mods) {
+        if !matches!(l.way, Way::Instance | Way::Official) && before["path"] == json!(mods) {
             guard_worlds(job, mods.parent().unwrap_or(&mods), &text(&before["version"]), &gv)?;
         }
         let mut again = req.clone();
@@ -895,7 +893,7 @@ fn put_in(job: &Job, req: &Value, remember: bool, begun: &mut Option<String>) ->
         }
         let at = c.stage.as_ref().unwrap().path().join("overrides").join("config").join(PACK_MARK);
         write_json(&at, &json!({"made_with": "ModHub", "id": iid, "version": gv, "loader": loader, "files": files}))?;
-        export(&mut c, &launcher)?;
+        export(&mut c, l)?;
     }
     let added = items.iter().filter(|i| i["status"] == "ready").count();
     job.log(format!("Done! {added} installed."));
@@ -903,11 +901,11 @@ fn put_in(job: &Job, req: &Value, remember: bool, begun: &mut Option<String>) ->
     record(&c, l, &iid, export_now, &lid, &lname, &mods, &items, &updates)?;
     safe::finished(&iid);
     Ok(json!({"items": items, "message": c.message, "open": c.open, "changes": job.changes(), "install_id": iid, "problems": problems,
-              "export": export_now, "brought": brought, "updates": updates}))
+              "export": export_now, "launcher": l.id, "brought": brought, "updates": updates}))
 }
 
 fn install_id(l: &Launcher, folder: &str, name: &str) -> String {
-    format!("{}:{}", l.id, if l.folder { folder.trim() } else { name }.to_lowercase())
+    format!("{}:{}", l.id, if l.folder() { folder.trim() } else { name }.to_lowercase())
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1007,16 +1005,17 @@ pub fn rename(iid: &str, name: &str) -> Res<String> {
             }
         }
         say = if hit { " If the Minecraft Launcher is open, restart it to see the new name." } else { " Couldn't find its profile in the Minecraft Launcher, so only ModHub shows the new name." }.into();
-    } else if r["launcher"] == "prism" {
+    } else if by_id(&text(&r["launcher"])).is_some_and(|l| l.way == Way::Instance) {
+        let app = if r["launcher"] == "prism" { "Prism" } else { "MultiMC" };
         let p = Path::new(&text(&r["open"])).join("instance.cfg");
         if let Ok(b) = fs::read(&p) {
             let t = String::from_utf8_lossy(&b).into_owned();
-            let line = format!("name={name}");
+            let line = format!("name={}", if app == "Prism" { name.clone() } else { name.replace('#', "\\#") });
             let t = if re!(r"(?m)^name=").is_match(&t) { re!(r"(?m)^name=.*$").replace(&t, regex::NoExpand(&line)).into_owned() } else { re!(r"(?m)^\[General\]\s*$").replace(&t, regex::NoExpand(&format!("[General]\n{line}"))).into_owned() };
             write_atomic(&p, t.as_bytes(), false)?;
-            say = " If Prism is open, restart it to see the new name.".into();
+            say = format!(" If {app} is open, restart it to see the new name.");
         } else {
-            say = " Couldn't find it in Prism, so only ModHub shows the new name.".into();
+            say = format!(" Couldn't find it in {app}, so only ModHub shows the new name.");
         }
     } else if is_export(&r) {
         say = " The next pack you build for it uses the new name.".into();
@@ -1038,20 +1037,19 @@ pub fn rename(iid: &str, name: &str) -> Res<String> {
     Ok(format!("Renamed {old} to {name}.{say}"))
 }
 
-// ---- new in 5.0: packs in the Modrinth App and CurseForge App update in place ----
+// ---- packs you import yourself update in place after that ----
 
 /// Goes into every pack file ModHub builds. Once the app has imported the pack, this is how ModHub knows its folder.
 const PACK_MARK: &str = "modhub-pack.json";
 
 /// The folder the app made for this pack, if you've imported it. Its own mods list comes along, so old versions can be tidied up.
-fn imported(c: &Value, launcher: &str, iid: &str, gv: &str, loader: &str) -> Option<PathBuf> {
-    let root = if launcher == "modrinth" { launcher_path(c, "modrinth_app").join("profiles") } else { launcher_path(c, "curseforge_app").join("Instances") };
-    let mut hits: Vec<(PathBuf, Value)> = fs::read_dir(root).ok()?.flatten().map(|e| e.path()).filter_map(|p| {
+fn imported(c: &Value, l: &Launcher, iid: &str, gv: &str, loader: &str) -> Option<PathBuf> {
+    let mut hits: Vec<(PathBuf, Value)> = crate::launchers::games(c, l).into_iter().filter_map(|(_, p)| {
         let m = [p.join(PACK_MARK), p.join("config").join(PACK_MARK)].iter().find_map(|f| read_json(f))?;
-        (m["id"] == iid && m["version"] == gv && m["loader"] == loader && p.join("mods").is_dir()).then_some((p, m))
+        (m["id"] == iid && m["version"] == gv && m["loader"] == loader).then_some((p, m))
     }).collect();
     // imported more than once: the newest is the one in use
-    hits.sort_by_key(|(p, _)| fs::metadata(p.join("mods")).and_then(|m| m.modified()).ok());
+    hits.sort_by_key(|(p, _)| fs::metadata(p.join("mods")).or_else(|_| fs::metadata(p)).and_then(|m| m.modified()).ok());
     let (p, m) = hits.pop()?;
     for (dir, list) in [("mods", "mod"), ("resourcepacks", "resourcepack"), ("shaderpacks", "shader")] {
         let f = p.join(dir).join(MANIFEST);
@@ -1060,6 +1058,22 @@ fn imported(c: &Value, launcher: &str, iid: &str, gv: &str, loader: &str) -> Opt
         }
     }
     Some(p)
+}
+
+/// Notice packs you've imported since, so they're looked after like everything else.
+pub fn settle() {
+    let c = cfg().0.clone();
+    for r in list(&c["installs"]).iter().filter(|r| is_export(r)) {
+        let Some(l) = by_id(&text(&r["launcher"])).filter(|l| l.export()) else { continue };
+        let Some(p) = imported(&c, l, &text(&r["id"]), &text(&r["version"]), &text(&r["loader"])).filter(|p| p.join("mods").is_dir()) else { continue };
+        let mut g = cfg();
+        for x in g.0["installs"].as_array_mut().unwrap().iter_mut().filter(|x| x["id"] == r["id"] && is_export(x)) {
+            x["path"] = json!(p.join("mods"));
+            x["open"] = json!(p);
+            x["export"] = json!(false);
+        }
+        let _ = g.save();
+    }
 }
 
 /// The mods you turned off here. One whose file is back under its own name has been turned on again.
