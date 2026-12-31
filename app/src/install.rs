@@ -640,7 +640,7 @@ fn folder(c: &mut Ctx, lunar: bool) -> Res<PathBuf> {
     Ok(p)
 }
 
-fn zip_pack(c: &Ctx, out: &Path, index_name: &str, index: &Value) -> Res<()> {
+fn zip_pack(c: &Ctx, out: &Path, index_name: &str, index: &Value) -> Res<PathBuf> {
     fs::create_dir_all(out.parent().unwrap())?;
     let root = c.stage.as_ref().unwrap().path().join("overrides");
     let mut files = vec![];
@@ -658,8 +658,10 @@ fn zip_pack(c: &Ctx, out: &Path, index_name: &str, index: &Value) -> Res<()> {
         std::io::copy(&mut fs::File::open(f)?, &mut z)?;
     }
     z.finish().map_err(bad)?;
-    fs::rename(tmp, out)?;
-    Ok(())
+    // the last one may still be open in the launcher: then this one gets another name
+    let out = std::iter::once(out.to_path_buf()).chain((2..10).map(|i| out.with_file_name(format!("{} ({i}).{}", out.file_stem().unwrap().to_string_lossy(), out.extension().unwrap().to_string_lossy()))))
+        .find(|o| fs::rename(&tmp, o).is_ok());
+    out.ok_or(UserError("Couldn't save the pack file. If it's open somewhere, close it and try again.".into()))
 }
 
 pub fn walk(dir: &Path, out: &mut Vec<PathBuf>) {
@@ -678,15 +680,15 @@ fn export(c: &mut Ctx, l: &Launcher) -> Res<()> {
         let key = match c.loader.as_str() { "fabric" => "fabric-loader", "quilt" => "quilt-loader", l => l };
         let mut deps = json!({ "minecraft": c.gv });
         deps[key] = json!(c.lv);
-        let out = dir.join(format!("{}.mrpack", safe_name(&c.name)));
+        // each launcher gets its own file, so one you haven't imported yet isn't replaced
+        let whose = if l.id == "modrinth" { String::new() } else { format!(" for {}", l.name) };
+        let out = dir.join(safe_name(&format!("{}{whose}", c.name)) + ".mrpack");
         zip_pack(c, &out, "modrinth.index.json", &json!({"formatVersion": 1, "game": "minecraft", "versionId": chrono::Local::now().format("%Y.%m.%d").to_string(),
-            "name": c.title, "summary": "Made with ModHub", "files": [], "dependencies": deps}))?;
-        out
+            "name": c.title, "summary": "Made with ModHub", "files": [], "dependencies": deps}))?
     } else {
         let out = dir.join(format!("{}-curseforge.zip", safe_name(&c.name)));
         zip_pack(c, &out, "manifest.json", &json!({"minecraft": {"version": c.gv, "modLoaders": [{"id": format!("{}-{}", c.loader, c.lv), "primary": true}]},
-            "manifestType": "minecraftModpack", "manifestVersion": 1, "name": c.title, "version": "1.0", "author": "ModHub", "files": [], "overrides": "overrides"}))?;
-        out
+            "manifestType": "minecraftModpack", "manifestVersion": 1, "name": c.title, "version": "1.0", "author": "ModHub", "files": [], "overrides": "overrides"}))?
     };
     let n = out.file_name().unwrap().to_string_lossy().into_owned();
     // only the Modrinth App opens these files itself; for the others, show the file so it can be dragged in

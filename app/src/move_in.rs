@@ -239,6 +239,9 @@ fn settle_in() {
     let exe = crate::app::lasting_copy().unwrap_or(me);
     {
         let mut g = cfg();
+        if crate::app::LEAVING.load(std::sync::atomic::Ordering::SeqCst) {
+            return;
+        }
         let f = g.0["five"].clone();
         if f["ok"] == true && f["path"] == json!(exe) && f["version"] == APP_VERSION && f["tries"].as_u64().unwrap_or(0) == 0 && g.0["stay_on_4"].is_null() {
             return;

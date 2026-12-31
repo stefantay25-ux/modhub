@@ -4,9 +4,9 @@ import io, json, os, shutil, subprocess, sys, tempfile, threading, time, urllib.
 from http.server import ThreadingHTTPServer
 from pathlib import Path
 HERE = Path(__file__).resolve().parent; sys.path.insert(0, str(HERE)); import fakenet as F
-WIN, MAC = os.name == "nt", sys.platform == "darwin"; GV, T, bad, n = F.GV, Path(tempfile.gettempdir()).resolve() / "clients", [], 0
+WIN, MAC = os.name == "nt", sys.platform == "darwin"; GV, T, bad, n = F.GV, Path(tempfile.gettempdir()).resolve() / "clients", [], 0; PORT = int(os.environ.get("TEST_PORT", "7750"))
 shutil.rmtree(T, ignore_errors=True); T.mkdir(); ThreadingHTTPServer.handle_error = lambda *a: None
-NET = ThreadingHTTPServer(("127.0.0.1", 7750), F.H); threading.Thread(target=NET.serve_forever, daemon=True).start()
+NET = ThreadingHTTPServer(("127.0.0.1", PORT), F.H); threading.Thread(target=NET.serve_forever, daemon=True).start()
 def check(what, good, more=""):
     global n; n += 1
     if not good: bad.append(what); print("FAIL", what, "|", str(more)[:700], flush=True)
@@ -17,7 +17,7 @@ BASE = pick(ROAM, SUP, SHARE); EL = pick(ROAM, SUP, CONF); MC = pick(ROAM / ".mi
 D.mkdir(parents=True); MC.mkdir(parents=True); (MC / "launcher_profiles.json").write_text("{}"); (D / "session-key").write_text("k" * 32)
 (D / "config.json").write_text(json.dumps({"seen_newest": GV, "loadouts": {"a": {"name": "Pack", "favorites": [fav("SOD"), fav("MM")]}}, "active_loadout": "a"}))
 def call(path, body=None):
-    r = urllib.request.Request(f"http://127.0.0.1:7751{path}", json.dumps(body or {}).encode(), {"X-Token": "k" * 32})
+    r = urllib.request.Request(f"http://127.0.0.1:{PORT + 1}{path}", json.dumps(body or {}).encode(), {"X-Token": "k" * 32})
     try: return json.loads(urllib.request.urlopen(r).read())
     except urllib.error.HTTPError as e: return json.loads(e.read())
 def ask(path, body=None):
@@ -29,7 +29,7 @@ def ask(path, body=None):
     return v
 cfg = lambda: json.loads((D / "config.json").read_text(encoding="utf-8")); rec = lambda l: next((i for i in cfg()["installs"] if i["launcher"] == l), None)
 srv = subprocess.Popen([str(HERE.parent / ("target/debug/modhub" + (".exe" if WIN else ""))), "--no-browser"], stdout=open(T / "log", "w"), stderr=subprocess.STDOUT,
-    env={**{k: v for k, v in os.environ.items() if not k.startswith("XDG_")}, "MODHUB_TEST_NET": "http://127.0.0.1:7750", "MODHUB_NO_OPEN": "1", "HOME": str(H), "USERPROFILE": str(H), "APPDATA": str(ROAM), "LOCALAPPDATA": str(LOCAL), "MODHUB_DATA": str(D), "MODHUB_PORT": "7751", "MODHUB_TEST_RUNNING": str(T / "none")})
+    env={**{k: v for k, v in os.environ.items() if not k.startswith("XDG_")}, "MODHUB_TEST_NET": f"http://127.0.0.1:{PORT}", "MODHUB_NO_OPEN": "1", "HOME": str(H), "USERPROFILE": str(H), "APPDATA": str(ROAM), "LOCALAPPDATA": str(LOCAL), "MODHUB_DATA": str(D), "MODHUB_PORT": str(PORT + 1), "MODHUB_TEST_RUNNING": str(T / "none")})
 for _ in range(100):
     try: call("/api/state"); break
     except OSError: time.sleep(.05)
@@ -65,6 +65,9 @@ try:
         z = zipfile.ZipFile(r["open"]); x = json.loads(z.read("manifest.json" if l == "curseforge" else "modrinth.index.json"))
         check(f"{l}: with the right Minecraft and loader", (x["minecraft"]["version"] == GV and x["minecraft"]["modLoaders"][0]["id"] == "fabric-0.16") if l == "curseforge" else x["dependencies"] == {"minecraft": GV, "fabric-loader": "0.16"}, x)
         check(f"{l}: says how to import it", len(r["message"]) > 60 and ("Drag" in r["message"] or ">" in r["message"]), r["message"])
+        if l == "atlauncher":  # built again while the launcher still has the file open
+            h_ = open(r["open"], "rb"); r2 = ask("/api/install", {"version": GV, "loader": "fabric", "launcher": l}); h_.close(); check("a file that's still open doesn't stop a new one", "error" not in r2 and Path(r2["open"]).is_file(), r2)
+        check(f"{l}: its file isn't another launcher's", len({Path(i["open"]).name for i in cfg()["installs"] if i["export"]} | {Path(r["open"]).name}) == len([i for i in cfg()["installs"] if i["export"]]) or l == "atlauncher", [i["open"] for i in cfg()["installs"]])
         home = root / inst.format("Pack " + GV); (root / inst.format("Someone else's") / "mods").mkdir(parents=True)
         for f in z.namelist():
             if f.startswith("overrides/") and not f.startswith("overrides/mods/" if l == "oneclient" else "-"): p = home / f[10:]; p.parent.mkdir(parents=True, exist_ok=True); p.write_bytes(z.read(f))

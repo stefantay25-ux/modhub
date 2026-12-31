@@ -599,6 +599,8 @@ pub fn own_backup() -> bool {
 pub fn has_backup() -> bool {
     own_backup() || crate::move_in::can_go_back()
 }
+/// Going back to the version before: this one doesn't make itself at home any more.
+pub static LEAVING: AtomicBool = AtomicBool::new(false);
 pub fn undo_update() -> Res<Value> {
     let Some(old) = before() else {
         return if crate::move_in::can_go_back() { crate::move_in::go_back() } else { err("There's no earlier version to go back to.") };
@@ -606,6 +608,7 @@ pub fn undo_update() -> Res<Value> {
     // if ModHub also keeps a copy somewhere lasting, that's the newer one: it mustn't open instead of the one you go back to.
     // The older one makes itself at home again when it starts
     let mark = || {
+        LEAVING.store(true, Ordering::SeqCst);
         let mut g = cfg();
         if g.0["five"].is_object() {
             g.0["five"]["ok"] = json!(false);
