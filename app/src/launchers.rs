@@ -79,6 +79,20 @@ pub const LAUNCHERS: &[Launcher] = &[
     Launcher { id: "folder", name: "Any launcher or folder", path: None, way: Way::Folder, inst: "", game: "", how: "", desc: "Copies mods into any mods folder. Works with every launcher." },
 ];
 
+/// Some clients bring mods of their own. What that means for yours: always, and if your modpack has one of these.
+pub fn own_mods(id: &str) -> (&'static str, &'static [&'static str], &'static str) {
+    match id {
+        "oneclient" => ("Your pack gets its own instance, without OneClient's own mods. Want those too? Open the instance's settings in OneClient and turn on OneClient features.", &[], ""),
+        "norisk" => ("Your pack is imported without NoRisk's own mods. Want those too? Choose NoRisk Client when you import it, or later in the profile.", &[], ""),
+        "lunar" => ("Lunar already comes with mods like Sodium, Iris and Fabric API on Fabric, so you don't need to add those.", &["sodium", "iris", "replaymod", "noxesium", "phosphor"],
+            "Lunar already comes with {}. If Lunar says something clashes, take yours out of the modpack."),
+        "dawn" => ("Dawn can add performance mods like Sodium by itself. If your pack has one of them, Dawn uses yours.", &[], ""),
+        "labymod" => ("LabyMod's own features keep working next to your mods.", &["sodium", "iris"], "{} can't run together with OptiFine. If you have OptiFine turned on in LabyMod, turn it off first."),
+        "ftb" | "technic" => ("These packs already have mods. If one ends up in there twice, ModHub tells you and lets you keep just one.", &[], ""),
+        _ => ("", &[], ""),
+    }
+}
+
 pub fn by_id(id: &str) -> Option<&'static Launcher> {
     LAUNCHERS.iter().find(|l| l.id == id)
 }

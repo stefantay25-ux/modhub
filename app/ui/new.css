@@ -207,3 +207,4 @@ h1{padding-bottom:.2em;margin-bottom:calc(6px - .2em)}
 .lmore .lgroup+.lgroup{margin-top:16px}.lmore .help{margin:12px 0 0}
 .ldesc{margin:16px 0 0;color:var(--muted);font-size:14px}.ldesc:empty{display:none}.ldesc b{color:var(--text,inherit)}
 .funsure{display:block;margin-top:12px}
+.lown{margin-top:6px}.ldesc+.lown:empty{display:none}

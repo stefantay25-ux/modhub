@@ -1756,6 +1756,7 @@ section.enter{animation:pageIn2 .22s var(--ease-out)}
         <span class="field-label qn"><i>3</i>Which launcher do you play with?</span>
         <div id="launchers" role="radiogroup" aria-label="Which launcher do you play with?"></div>
         <p class="ldesc" id="launcherDesc" aria-live="polite"></p>
+        <p class="ldesc lown" id="launcherOwn" aria-live="polite"></p>
         <div id="whereRow" class="hidden" style="margin-top:16px">
           <label class="field-label" for="whereIs" id="whereLabel"></label>
           <div class="picker"><input id="whereIs"><button class="btn" data-browse="#whereIs" data-title="Choose the launcher's folder">Browse</button></div>
@@ -2571,8 +2572,16 @@ function renderLaunchers() {
   const m = $("#moreLaunchers"); let was = open; if (m) m.addEventListener("toggle", () => { if (m.isConnected && m.open !== was) showAllLaunchers = was = m.open; });
   const now = S.launchers.find(l => l.id === launcher);
   $("#launcherDesc").innerHTML = now ? `<b>${esc(now.name)}</b> <span>${esc(L_DESC[now.id] || now.desc)}</span>` : "";
+  ownNote();
 }
 
+// clients with mods of their own: what that means for the ones in your modpack
+function ownNote() {
+  const l = S.launchers.find(x => x.id === launcher), el = $("#launcherOwn"); if (!el) return;
+  const both = l && (l.has || []).length && loader === "fabric" ? (S.favorites || []).filter(f => l.has.includes(f.slug)).map(f => f.name) : [];
+  const names = both.length > 1 ? both.slice(0, -1).join(", ") + " and " + both[both.length - 1] : both[0];
+  el.textContent = !l ? "" : both.length ? l.clash.replace("{}", names) : l.own || "";
+}
 const L_DESC = {official: "Adds a separate profile, so your normal Minecraft stays as it is.", folder: "Copies the mods into a folder you choose. Works with every launcher."};
 let inameOwn = false;
 $("#iname").addEventListener("input", () => { inameOwn = $("#iname").value.trim() !== "" && $("#iname").value.trim() !== $("#iname").placeholder; });
@@ -2585,6 +2594,7 @@ function updateSteps() {
   if (!inameOwn) $("#iname").value = autoName;  // named after the modpack, unless you typed your own
   const what = S.favorites.length ? `Install ${countText(S.favorites).replace("resource pack", "pack")}` : "Install mods";
   $("#installBtn").textContent = l ? `${what} to ${l.id === "folder" ? "a folder" : l.name}` : what;
+  ownNote();
   $("#folderRow").classList.toggle("hidden", !(l && l.folder));
   const lost = l && l.asks && !l.found;
   $("#whereRow").classList.toggle("hidden", !lost);
@@ -2662,7 +2672,7 @@ function renderOutcome(res, gv, kind, l) {
   const ready = by("ready"), missing = by("not_ready"), attn = [...by("needs_file"), ...by("failed")], skipped = by("duplicate");
   let h = "";
   if (kind === "install") {
-    h += res.export ? `<div class="banner"><div class="grow"><b>One step left: import it into ${esc((launcherOf(res.launcher) || {}).name || "your launcher")}</b><p>${esc(res.message)}</p></div>
+    h += res.export ? `<div class="banner"><div class="grow"><b>One step left: import it into ${esc((launcherOf(res.launcher) || {}).name || "your launcher")}</b><p>${esc(res.message)}</p>${(launcherOf(res.launcher) || {}).own ? `<p>${esc(launcherOf(res.launcher).own)}</p>` : ""}</div>
       ${res.open ? `<button class="btn sm go" id="openBtn">Show the file</button>` : ""}</div>` : `<div class="banner"><div class="grow"><b>Installed ${countText(ready)} for Minecraft ${esc(gv)}</b><p>${l === "official" || (l && l.id === "official") ? `<strong>To play:</strong> open the Minecraft Launcher, pick your new profile next to the Play button, and press Play.<br>` : ""}${esc(res.message)}${res.brought && res.brought.length ? ` Brought along: ${esc(res.brought.join(", "))}.` : ""}</p></div>
       ${res.open ? `<button class="btn sm" id="openBtn">Show in folder</button>` : ""}</div>`;
   } else {

@@ -202,7 +202,7 @@ fn state() -> Res<Value> {
     let launchers: Vec<Value> = LAUNCHERS.iter().map(|l| {
         let key = l.path.unwrap_or("");
         // a launcher you keep somewhere unusual: Install asks where it is
-        json!({"id": l.id, "name": l.name, "the": l.the(), "desc": l.desc, "found": launchers::found(o, l), "folder": l.folder(), "key": key, "asks": l.way == install::Way::Instance, "how": l.how, "way": if l.folder() { "folder" } else if l.export() { "import" } else { "auto" },
+        json!({"id": l.id, "name": l.name, "the": l.the(), "desc": l.desc, "found": launchers::found(o, l), "folder": l.folder(), "key": key, "asks": l.way == install::Way::Instance, "how": l.how, "own": launchers::own_mods(l.id).0, "has": launchers::own_mods(l.id).1, "clash": launchers::own_mods(l.id).2, "way": if l.folder() { "folder" } else if l.export() { "import" } else { "auto" },
             "client": matches!(l.id, "lunar" | "oneclient" | "norisk" | "dawn" | "labymod")})
     }).collect();
     let mut watch: Vec<Value> = o["watch"].as_object().into_iter().flatten().map(|(k, w)| { let mut w = w.clone(); w["wk"] = json!(k); w }).collect();

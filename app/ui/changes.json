@@ -1,5 +1,12 @@
 [
  {
+  "version": "5.1.1",
+  "notes": [
+   "Some clients come with mods of their own, like OneClient, NoRisk, Lunar, Dawn and LabyMod. ModHub now tells you what that means for your modpack when you choose one.",
+   "If your modpack has a mod that Lunar already comes with, or one that clashes with OptiFine in LabyMod, you see it before you install."
+  ]
+ },
+ {
   "version": "5.1.0",
   "notes": [
    "ModHub works with twelve more launchers: OneClient, NoRisk Client, Dawn (Feather), LabyMod, MultiMC, ATLauncher, GDLauncher, X Minecraft Launcher, HMCL, the FTB App, SKlauncher and Technic. It finds the ones on your computer by itself.",
