@@ -3,7 +3,7 @@ name: Live update check
 on:
   push:
     branches: [beta]
-    paths: ["app/parity/live.py", ".github/workflows/live.yml"]
+    paths: ["app/parity/live.py", "app/parity/live5.py", ".github/workflows/live.yml"]
   workflow_dispatch:
 permissions:
   contents: read
@@ -31,6 +31,16 @@ jobs:
             *) F=old/ModHub.exe ;;
           esac
           python app/parity/live.py "$F"
+      - name: From the published 5.0.0
+        shell: bash
+        run: |
+          mkdir old5 && gh release download v5.0.0 -p "${{ matrix.asset }}" -D old5
+          case "${{ matrix.asset }}" in
+            *mac*.zip) ditto -x -k "old5/${{ matrix.asset }}" old5; F=old5/ModHub.app/Contents/MacOS/ModHub ;;
+            *.tar.gz) tar -xzf "old5/${{ matrix.asset }}" -C old5; F=old5/ModHub ;;
+            *) F=old5/ModHub.exe ;;
+          esac
+          python app/parity/live5.py "$F" "$(gh release view --json tagName --jq .tagName)"
       - name: The download on the website is the one that was published
         shell: bash
         run: |
