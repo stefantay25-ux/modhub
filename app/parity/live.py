@@ -9,7 +9,11 @@ def call(p): i = json.loads((D / "running.json").read_text()); return json.loads
 def ver():
     try: return call("/api/state")["version"]
     except Exception: return None
-def start(): subprocess.Popen([*cmd, "--no-browser"], env=env, cwd=H, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+def start(): subprocess.Popen([*cmd, "--no-browser"], env=env, cwd=H, stdout=open(T / "out.log", "a"), stderr=subprocess.STDOUT)
+def limit():  # GitHub answers 60 questions an hour for each internet address, and these machines share theirs
+    try: r = json.loads(urllib.request.urlopen("https://api.github.com/rate_limit", timeout=30).read())["resources"]["core"]; return f"{r['remaining']} of {r['limit']} left, new ones in {round((r['reset'] - time.time()) / 60)} min"
+    except Exception as e: return repr(e)
+print("GitHub's limit here:", limit(), flush=True)
 for n in range(1, 6):
     start(); t = time.time(); v = None
     while not v and time.time() - t < 90: time.sleep(1); v = ver()
@@ -20,6 +24,7 @@ for n in range(1, 6):
         if list((D / "updates").glob("modhub-4.9.13.py")) or (c.get("five") or {}).get("version"): break
         time.sleep(3)
     print("   ready next time:", [x.name for x in (D / "updates").glob("modhub-*.py")], c.get("five", {}).get("version"), c.get("update_last_check"), flush=True)
+    if (c.get("update_last_check") or {}).get("status") == "error": print("   GitHub's limit here:", limit(), "\n   ", "\n    ".join((T / "out.log").read_text(errors="replace").strip().splitlines()[-4:]), flush=True)
     try: call("/api/quit")
     except Exception: pass
     time.sleep(5)

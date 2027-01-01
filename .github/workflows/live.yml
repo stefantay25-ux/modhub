@@ -32,6 +32,7 @@ jobs:
           esac
           python app/parity/live.py "$F"
       - name: From the published 5.0.0
+        if: ${{ !cancelled() }}
         shell: bash
         run: |
           mkdir old5 && gh release download v5.0.0 -p "${{ matrix.asset }}" -D old5
