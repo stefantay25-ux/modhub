@@ -41,7 +41,18 @@ jobs:
             *.tar.gz) tar -xzf "old5/${{ matrix.asset }}" -C old5; F=old5/ModHub ;;
             *) F=old5/ModHub.exe ;;
           esac
-          python app/parity/live5.py "$F" "$(gh release view --json tagName --jq .tagName)"
+          python app/parity/live5.py "$F" 5.0.0 "$(gh release view --json tagName --jq .tagName)"
+      - name: From the published 5.1.0
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: |
+          mkdir old51 && gh release download v5.1.0 -p "${{ matrix.asset }}" -D old51
+          case "${{ matrix.asset }}" in
+            *mac*.zip) ditto -x -k "old51/${{ matrix.asset }}" old51; F=old51/ModHub.app/Contents/MacOS/ModHub ;;
+            *.tar.gz) tar -xzf "old51/${{ matrix.asset }}" -C old51; F=old51/ModHub ;;
+            *) F=old51/ModHub.exe ;;
+          esac
+          python app/parity/live5.py "$F" 5.1.0 "$(gh release view --json tagName --jq .tagName)"
       - name: The download on the website is the one that was published
         shell: bash
         run: |
