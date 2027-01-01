@@ -15,6 +15,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 pub const MANIFEST: &str = ".modhub.json";
 const VERSIONS: &str = ".modhub-versions.json";
+/// Mods that were already in a folder of yours when ModHub came along. They're kept up to date, but never taken out.
+const YOURS: &str = ".modhub-yours.json";
 const AT_ONCE: usize = 8;
 
 // ---- what to install ----
@@ -248,13 +250,12 @@ pub fn others(dir: &Path, mine: &Path) -> HashSet<String> {
 }
 
 /// Put these items into a folder and tidy up the versions they replace. Returns the folder's record of what's whose.
-fn place(job: &Job, folder: &Path, mods: &Path, items: &mut [Value], which: &[usize], managed: bool, from: f64, to: f64) -> Res<(Map<String, Value>, Vec<usize>)> {
+fn place(job: &Job, folder: &Path, mods: &Path, items: &mut [Value], which: &[usize], managed: bool, yours: bool, from: f64, to: f64) -> Res<(Map<String, Value>, Vec<usize>)> {
     fs::create_dir_all(folder)?;
     safe::sweep(folder);
     let (mpath, vpath) = book(folder, mods);
     let (mut manifest, mut versions) = if managed { (map_at(&mpath), map_at(&vpath)) } else { Default::default() };
     let theirs = others(folder, &mpath);
-    let alone = folder == mods || shared(mods).is_none();
     let done = AtomicUsize::new(0);
     let all: &[Value] = items;
     let known: HashSet<String> = manifest.values().map(text).chain(theirs.iter().cloned()).chain(safe::leftovers(folder)).collect();
@@ -326,10 +327,15 @@ fn place(job: &Job, folder: &Path, mods: &Path, items: &mut [Value], which: &[us
                                        "changelog": it["changelog"].as_str().unwrap_or("")}));
                 }
             }
-            // in a folder that isn't only this install's, a file you already had stays yours
-            Did::Had if !alone && !known.contains(&file) => {
-                placed.push(i);
-                continue;
+            // a folder of yours, and you already had this file: it stays yours
+            Did::Had if yours && managed && !known.contains(&file) => {
+                if folder != mods {
+                    placed.push(i);
+                    continue;
+                }
+                let mut y = map_at(&mods.join(YOURS));
+                y.insert(key.clone(), json!(file));
+                let _ = write_json(&mods.join(YOURS), &Value::Object(y));
             }
             Did::Had => {}
         }
@@ -365,11 +371,16 @@ fn take_out(job: &Job, mods: &Path, before: &[Value], items: &[Value]) {
         let (mpath, vpath) = book(&dir, mods);
         let (mut m, mut v) = (map_at(&mpath), map_at(&vpath));
         let theirs = others(&dir, &mpath);
+        let yours = map_at(&dir.join(YOURS));
         let mut hit = false;
         for k in &gone {
             let Some(f) = m.shift_remove(k).map(|f| text(&f)) else { continue };
             v.shift_remove(k);
             hit = true;
+            if yours.get(k.as_str()).is_some_and(|y| *y == f.as_str()) {
+                job.log(format!("    left {f} where it was: you had it before ModHub"));
+                continue;
+            }
             if safe_filename(&f).is_ok_and(|s| s == f) && !theirs.contains(&f) && !m.values().any(|x| *x == f.as_str()) && dir.join(&f).exists() && safe::remove(&dir, &f) {
                 job.log(format!("  - {f} (not in the modpack any more)"));
                 job.changed(re!(r"\.(jar|zip)$").replace(&f, "").as_ref());
@@ -394,9 +405,9 @@ fn of_kind(items: &[Value], kind: &str) -> Vec<usize> {
     (0..items.len()).filter(|&i| items[i]["status"] == "ready" && items[i]["kind"] == kind).collect()
 }
 
-fn install_mods(job: &Job, mods: &Path, items: &mut [Value], managed: bool) -> Res<()> {
+fn install_mods(job: &Job, mods: &Path, items: &mut [Value], managed: bool, yours: bool) -> Res<()> {
     let which = of_kind(items, "mod");
-    let (mut manifest, mut placed) = place(job, mods, mods, items, &which, managed, 0.5, 0.8)?;
+    let (mut manifest, mut placed) = place(job, mods, mods, items, &which, managed, yours, 0.5, 0.8)?;
     // the same mod twice (from Modrinth and as your own file): keep one, preferring what you picked yourself
     placed.sort_by_key(|&i| (items[i]["favorite"] != true, items[i]["source"] != "modrinth"));
     let mut seen: HashMap<String, usize> = HashMap::new();
@@ -429,7 +440,7 @@ fn install_mods(job: &Job, mods: &Path, items: &mut [Value], managed: bool) -> R
         }
         job.log(format!("Adding {} {}...", which.len(), if which.len() == 1 { one } else { many }));
         let folder = side(mods, dir);
-        let (m, _) = place(job, &folder, mods, items, &which, managed, 0.8, 0.92)?;
+        let (m, _) = place(job, &folder, mods, items, &which, managed, yours, 0.8, 0.92)?;
         if managed {
             write_json(&book(&folder, mods).0, &Value::Object(m))?;
         }
@@ -917,7 +928,7 @@ fn put_in(job: &Job, req: &Value, remember: bool, begun: &mut Option<String>) ->
         take_out(job, &mods, was.map(|r| list(&r["keys"])).unwrap_or(&[]), &items);
     }
     job.log(format!("Downloading {ready} items..."));
-    install_mods(job, &mods, &mut items, !export_now)?;
+    install_mods(job, &mods, &mut items, !export_now, l.folder())?;
     job.progress(0.93);
     let problems = check_and_fix(job, &mods, &gv, &loader, !export_now);
     if export_now {
@@ -1104,6 +1115,7 @@ fn set_up(l: &Launcher, game: &Path) -> bool {
 
 /// If three or more of its mods are all gone at once, OneClient takes that for a broken folder and puts them back, next to the new ones.
 /// One of them left behind as switched off tells it they were changed on purpose.
+const ONE_LEFT: &str = ".modhub-one-left";
 struct AllNew {
     mods: PathBuf,
     had: Vec<PathBuf>,
@@ -1113,14 +1125,25 @@ impl AllNew {
     fn before(l: &Launcher, mods: &Path) -> Option<AllNew> {
         let had = if l.id == "oneclient" { crate::compat::jars_in(mods) } else { vec![] };
         let keep = mods.join(".modhub-one-old");
+        // the one left behind last time has done its job
+        if l.id == "oneclient" {
+            let note = mods.join(ONE_LEFT);
+            if let Some(n) = fs::read_to_string(&note).ok().filter(|n| safe_filename(n).is_ok_and(|s| s == *n) && n.ends_with(".disabled")) {
+                let _ = fs::remove_file(mods.join(n));
+            }
+            let _ = fs::remove_file(note);
+        }
         (had.len() >= 3 && fs::copy(&had[0], &keep).is_ok()).then(|| AllNew { mods: mods.into(), had, keep })
     }
 }
 impl Drop for AllNew {
     fn drop(&mut self) {
-        let off = self.mods.join(format!("{}.disabled", self.had[0].file_name().unwrap_or_default().to_string_lossy()));
+        let name = format!("{}.disabled", self.had[0].file_name().unwrap_or_default().to_string_lossy());
+        let off = self.mods.join(&name);
         if self.had.iter().any(|p| p.exists()) || off.exists() || fs::rename(&self.keep, off).is_err() {
             let _ = fs::remove_file(&self.keep);
+        } else {
+            let _ = fs::write(self.mods.join(ONE_LEFT), name);
         }
     }
 }

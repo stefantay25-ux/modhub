@@ -108,7 +108,7 @@ pub fn default_paths() -> Vec<(&'static str, PathBuf)> {
     let one = if one_old.join("settings.json").is_file() { one_old } else { base.join("Polyfrost").join("OneClient") };
     let one = moved(one.join("settings.json"), "data_dir").unwrap_or(one);
     // HMCL plays from a .minecraft next to itself
-    let hmcl = ["", "HMCL", "hmcl", "Desktop", "Desktop/HMCL", "Downloads", "Downloads/HMCL", "Documents/HMCL", "Games", "Games/HMCL"].iter().map(|d| h.join(d).join(".minecraft")).find(|p| *p != mc && p.with_file_name(".hmcl").is_dir()).unwrap_or(mc.clone());
+    let hmcl = ["", "HMCL", "hmcl", "Desktop", "Desktop/HMCL", "Downloads", "Downloads/HMCL", "Documents/HMCL", "Games", "Games/HMCL"].iter().map(|d| h.join(d).join(".minecraft")).find(|p| *p != mc && p.is_dir() && p.with_file_name(".hmcl").is_dir()).unwrap_or(mc.clone());
     let mut multi = if mac {
         vec![PathBuf::from("/Applications/MultiMC.app/Data"), h.join("Applications/MultiMC.app/Data")]
     } else if win {
@@ -162,7 +162,7 @@ fn hmcl_home() -> PathBuf {
     } else if cfg!(target_os = "macos") {
         h.join("Library/Application Support/hmcl")
     } else {
-        h.join(".local/share/hmcl")
+        std::env::var_os("XDG_DATA_HOME").filter(|v| !v.is_empty()).map(PathBuf::from).unwrap_or_else(|| h.join(".local/share")).join("hmcl")
     }
 }
 
@@ -200,6 +200,7 @@ pub fn games(c: &Value, l: &Launcher) -> Vec<(String, PathBuf)> {
         _ => {
             let mut roots = vec![base.join(l.inst)];
             if l.id == "hmcl" {
+                roots.extend(default_paths().into_iter().find(|p| p.0 == "official").map(|p| p.1.join("versions")));
                 roots.push(base.join(".minecraft/versions")); // HMCL's own folder was chosen in Settings
                 let d = read_json(&hmcl_home().join("config/user-game-directories.json")).unwrap_or(Value::Null);
                 roots.extend(list(&d["directories"]).iter().map(|x| PathBuf::from(text(&x["path"])).join("versions")).filter(|p| p.is_absolute()));

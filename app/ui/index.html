@@ -2605,11 +2605,11 @@ async function loadFolders(l, gv, again = false) {
     foldersFor = want; foldersOwn = false; foldersHave = [];
     $("#folder").value = l.id === "folder" ? saved : "";
   }
-  drawFolders(l, gv);
+  if (!again) drawFolders(l, gv);
   if (l.id === "folder" || !gv) return;
   let have = [];
   try { have = (await api("/api/launcher/folders", {launcher: l.id, version: gv, loader})).folders; } catch (e) { /* choose it by hand */ }
-  if (want !== foldersFor) return;
+  if (want !== foldersFor || (again && JSON.stringify(have) === JSON.stringify(foldersHave))) return;
   foldersHave = have;
   const fits = have.filter(f => f.fits);
   if (!foldersOwn) $("#folder").value = fits.length === 1 ? fits[0].path : fits.some(f => f.path === saved) || (!have.length && saved) ? saved : "";
@@ -2708,9 +2708,10 @@ async function runJob(kind) {
   if (kind === "install" && l.asks && !l.found) {
     const at = $("#whereIs").value.trim();
     if (!at) { $("#outcome").innerHTML = `<div class="banner err"><div class="grow"><b>Where is ${esc(l.name)}?</b><p>Click Browse and choose the folder it's in.</p></div></div>`; return; }
-    try { S = await api("/api/settings", {paths: {...S.paths, [l.key]: at}}); } catch (e) { toast(e.message); return; }
+    const before = {...S.paths};
+    try { S = await api("/api/settings", {paths: {...before, [l.key]: at}}); } catch (e) { toast(e.message); return; }
     const now = S.launchers.find(x => x.id === l.id); renderLaunchers();
-    if (!now.found) { $("#outcome").innerHTML = `<div class="banner err"><div class="grow"><b>${esc(l.name)} isn't in that folder</b><p>Choose the folder that has the launcher and its instances folder inside.</p></div></div>`; updateSteps(); return; }
+    if (!now.found) { S = await api("/api/settings", {paths: before}).catch(() => S); $("#outcome").innerHTML = `<div class="banner err"><div class="grow"><b>${esc(l.name)} isn't in that folder</b><p>Choose the folder that has the launcher and its instances folder inside.</p></div></div>`; updateSteps(); return; }
     updateSteps();
   }
   if (kind === "install" && l.folder && !$("#folder").value.trim()) { $("#outcome").innerHTML = `<div class="banner err"><div class="grow"><b>Choose the mods folder</b><p>${foldersHave.length ? "Pick one under your launcher, or click Browse." : "Click Browse next to Mods folder."}</p></div></div>`; return; }

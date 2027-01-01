@@ -996,6 +996,17 @@ pub fn call(path: &str, b: &Value) -> Res<Value> {
             }))
         }
         "/api/instances/remove" => {
+            // in .minecraft's shared folders, its record would go on holding its files
+            if let Ok(r) = install::instance(&s("id")) {
+                let mods = PathBuf::from(text(&r["path"]));
+                for d in ["resourcepacks", "shaderpacks"] {
+                    let dir = install::side(&mods, d);
+                    let (m, v) = install::book(&dir, &mods);
+                    if !text(&r["path"]).is_empty() && m.file_name().is_some_and(|n| n != install::MANIFEST) {
+                        let _ = (fs::remove_file(m), fs::remove_file(v));
+                    }
+                }
+            }
             change(|c| { c.0["installs"].as_array_mut().unwrap().retain(|r| r["id"] != s("id").as_str()); Ok(()) })?;
             safe::finished(&s("id"));
             state()
