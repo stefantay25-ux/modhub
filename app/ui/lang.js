@@ -201,6 +201,16 @@ One step left: import it into {0}|Falta un paso: impórtalo en {0}|Noch ein Schr
 Show the file|Mostrar el archivo|Datei zeigen|Afficher le fichier|Mostrar o arquivo|显示文件|Tunjuk fail
 Show the file to import|Mostrar el archivo para importar|Datei zum Importieren zeigen|Afficher le fichier à importer|Mostrar o arquivo para importar|显示要导入的文件|Tunjuk fail untuk diimport
 Launchers ModHub didn't find ({0})|Launchers que ModHub no encontró ({0})|Launcher, die ModHub nicht gefunden hat ({0})|Launchers que ModHub n'a pas trouvés ({0})|Launchers que o ModHub não encontrou ({0})|ModHub 未找到的启动器（{0}）|Pelancar yang tidak ditemui ({0})
+Sets everything up|Lo prepara todo|Richtet alles ein|Prépare tout|Prepara tudo|全部设置好|Menyediakan semuanya
+Import once|Importar una vez|Einmal importieren|À importer une fois|Importar uma vez|导入一次|Import sekali
+Adds to its mods folder|Añade a su carpeta de mods|Kommt in seinen Mods-Ordner|Ajoute à son dossier mods|Adiciona à pasta de mods|加入其模组文件夹|Tambah ke folder mod
+You pick the folder|Tú eliges la carpeta|Du wählst den Ordner|Tu choisis le dossier|Você escolhe a pasta|由你选择文件夹|Anda pilih folder
+Other launchers ({0})|Otros launchers ({0})|Andere Launcher ({0})|Autres launchers ({0})|Outros launchers ({0})|其他启动器（{0}）|Pelancar lain ({0})
+All launchers|Todos los launchers|Alle Launcher|Tous les launchers|Todos os launchers|所有启动器|Semua pelancar
+Clients|Clientes|Clients|Clients|Clientes|客户端|Klien
+Launchers|Launchers|Launcher|Launchers|Launchers|启动器|Pelancar
+Not in the list?|¿No está en la lista?|Nicht dabei?|Pas dans la liste ?|Não está na lista?|不在列表中？|Tiada dalam senarai?
+Check that these are for Minecraft {0}|Comprueba que son para Minecraft {0}|Prüfe, ob diese für Minecraft {0} sind|Vérifie qu'ils sont pour Minecraft {0}|Confira se são para o Minecraft {0}|请确认这些适用于 Minecraft {0}|Pastikan ini untuk Minecraft {0}
 Copy settings|Copiar ajustes|Einstellungen kopieren|Copier les paramètres|Copiar configurações|复制设置|Salin tetapan
 Not updated yet|Aún sin actualizar|Noch nicht aktualisiert|Pas encore mis à jour|Ainda não atualizado|尚未更新|Belum dikemas kini
 Not updated to {0} yet|Aún sin actualizar a {0}|Noch nicht auf {0} aktualisiert|Pas encore mis à jour pour {0}|Ainda não atualizado para {0}|尚未更新到 {0}|Belum dikemas kini ke {0}

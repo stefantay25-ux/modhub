@@ -67,9 +67,9 @@ pub const LAUNCHERS: &[Launcher] = &[
         how: "In LabyMod's launcher, press the puzzle icon, make a modpack for Minecraft {}, then press Open Directory to see its folder." },
     Launcher { id: "multimc", name: "MultiMC", path: Some("multimc"), way: Way::Instance, inst: "instances", game: "", how: "", desc: "Creates a ready-to-play instance with the right loader." },
     Launcher { id: "atlauncher", name: "ATLauncher", path: Some("atlauncher"), way: Way::Mrpack, inst: "instances", game: "", how: "In ATLauncher: Instances > Import, then pick it.", desc: IMPORT },
-    Launcher { id: "gdlauncher", name: "GDLauncher", path: Some("gdlauncher"), way: Way::Mrpack, inst: "instances", game: "instance", how: "In GDLauncher: New Instance > Import > Import from File, then pick it.", desc: IMPORT },
+    Launcher { id: "gdlauncher", name: "GDLauncher", path: Some("gdlauncher"), way: Way::Mrpack, inst: "instances", game: "instance", how: "In GDLauncher: New Instance > Import, then pick it.", desc: IMPORT },
     Launcher { id: "xmcl", name: "X Minecraft Launcher", path: Some("xmcl"), way: Way::Mrpack, inst: "instances", game: "", how: "Drag the file onto the launcher's window and say yes to importing it.", desc: IMPORT },
-    Launcher { id: "hmcl", name: "HMCL", path: Some("hmcl"), way: Way::Mrpack, inst: "versions", game: "", how: "Drag the file onto HMCL's window. Or open Download > Modpacks > Import from Local File.", desc: IMPORT },
+    Launcher { id: "hmcl", name: "HMCL", path: Some("hmcl"), way: Way::Mrpack, inst: "versions", game: "", how: "Drag the file onto HMCL's window. Or open Download > Modpacks > Install Modpack > Import from Local File.", desc: IMPORT },
     Launcher { id: "ftb", name: "FTB App", path: Some("ftb"), way: Way::Folder, inst: "instances", game: "", desc: "Adds your mods to an instance you have in the FTB App.",
         how: "In the FTB App, press Create your own and pick Minecraft {}. It shows up here once it's installed." },
     Launcher { id: "sklauncher", name: "SKlauncher", path: Some("sklauncher"), way: Way::Folder, inst: "instances", game: "", desc: "Adds your mods to an installation you made in SKlauncher.",
@@ -88,7 +88,7 @@ pub fn default_paths() -> Vec<(&'static str, PathBuf)> {
     let h = home();
     let env = |k: &str, or: PathBuf| std::env::var_os(k).filter(|v| !v.is_empty()).map(PathBuf::from).unwrap_or(or);
     let (win, mac) = (cfg!(windows), cfg!(target_os = "macos"));
-    let base = if win { env("APPDATA", h.join("AppData").join("Roaming")) } else if mac { h.join("Library").join("Application Support") } else { h.join(".local").join("share") };
+    let base = if win { env("APPDATA", h.join("AppData").join("Roaming")) } else if mac { h.join("Library").join("Application Support") } else { env("XDG_DATA_HOME", h.join(".local").join("share")) };
     // Electron apps on Linux keep their things in .config instead
     let electron = if win || mac { base.clone() } else { env("XDG_CONFIG_HOME", h.join(".config")) };
     let local = if win { env("LOCALAPPDATA", h.join("AppData").join("Local")) } else { base.clone() };
@@ -101,6 +101,14 @@ pub fn default_paths() -> Vec<(&'static str, PathBuf)> {
     let gd = base.join("gdlauncher_carbon");
     let gdata = fs::read_to_string(gd.join("runtime_path_override")).ok().map(|t| PathBuf::from(t.trim())).filter(|p| p.is_absolute()).unwrap_or_else(|| gd.join("data"));
     let norisk = if win { base.join("norisk").join("NoRiskClientV3").join("data") } else if mac { base.join("gg.norisk.NoRiskClientV3") } else { base.join("noriskclientv3") };
+    // both of these can be told to keep their things somewhere else
+    let moved = |file: PathBuf, key: &str| read_json(&file).map(|s| text(&s[key])).filter(|s| !s.is_empty()).map(PathBuf::from).filter(|p| p.is_absolute());
+    let norisk = moved(norisk.join("launcher_config.json"), "custom_game_directory").or_else(|| moved(norisk.with_file_name("launcher_config.json"), "custom_game_directory")).unwrap_or(norisk);
+    let one_old = if win { local.join("Polyfrost").join("OneClient").join("data") } else if mac { base.join("org.Polyfrost.OneClient") } else { base.join("oneclient") };
+    let one = if one_old.join("settings.json").is_file() { one_old } else { base.join("Polyfrost").join("OneClient") };
+    let one = moved(one.join("settings.json"), "data_dir").unwrap_or(one);
+    // HMCL plays from a .minecraft next to itself
+    let hmcl = ["", "HMCL", "hmcl", "Desktop", "Desktop/HMCL", "Downloads", "Downloads/HMCL", "Documents/HMCL", "Games", "Games/HMCL"].iter().map(|d| h.join(d).join(".minecraft")).find(|p| *p != mc && p.with_file_name(".hmcl").is_dir()).unwrap_or(mc.clone());
     let mut multi = if mac {
         vec![PathBuf::from("/Applications/MultiMC.app/Data"), h.join("Applications/MultiMC.app/Data")]
     } else if win {
@@ -117,7 +125,7 @@ pub fn default_paths() -> Vec<(&'static str, PathBuf)> {
         ("modrinth_app", first(vec![base.join("ModrinthApp"), flat("com.modrinth.ModrinthApp", "ModrinthApp")])),
         ("curseforge_app", if mac { h.join("Documents").join("curseforge").join("minecraft") } else { h.join("curseforge").join("minecraft") }),
         ("lunar", h.join(".lunarclient")),
-        ("oneclient", first(vec![base.join("Polyfrost").join("OneClient"), base.join("OneClient")])),
+        ("oneclient", one),
         ("norisk", norisk),
         ("dawn", first(vec![electron.join("Dawn"), electron.join("dawn"), electron.join("Dawn Launcher"), electron.join("dawn-launcher"), electron.join("gg.dawn"), h.join(".dawn"), electron.join(".dawn"), local.join("Dawn")])),
         ("labymod", first(vec![mc.join("labymod-neo"), base.join("LabyMod"), h.join(".var/app/net.labymod.LabyMod/data")])),
@@ -125,7 +133,7 @@ pub fn default_paths() -> Vec<(&'static str, PathBuf)> {
         ("atlauncher", first(if mac { vec![PathBuf::from("/Applications/ATLauncher.app/Contents/Java"), base.join("ATLauncher"), base.join(".atlauncher")] } else { vec![base.join(if win { "ATLauncher" } else { "atlauncher" }), base.join("ATLauncher"), h.join("ATLauncher"), flat("com.atlauncher.ATLauncher", "")] })),
         ("gdlauncher", gdata),
         ("xmcl", xroot),
-        ("hmcl", mc.clone()),
+        ("hmcl", hmcl),
         ("ftb", if win { local.join(".ftba") } else if mac { base.join(".ftba") } else { h.join(".ftba") }),
         ("sklauncher", mc),
         ("technic", if win { base.join(".technic") } else if mac { base.join("technic") } else { h.join(".technic") }),
@@ -142,6 +150,7 @@ pub fn found(c: &Value, l: &Launcher) -> Option<bool> {
         "hmcl" => p.is_dir() && (own || hmcl_home().is_dir()),
         "sklauncher" => p.is_dir() && (own || p.join("sklauncher").exists() || p.join("sklauncher-fx.jar").exists() || p.join("sklauncher.properties").exists() || p.with_file_name("sklauncher").is_dir() || h.join(".sklauncher").is_dir()),
         "multimc" => p.join("multimc.cfg").is_file() || p.join("instances").is_dir(),
+        "prism" if own => p.join("prismlauncher.cfg").is_file() || p.join("instances").is_dir(),
         _ => p.exists(),
     })
 }
@@ -191,6 +200,7 @@ pub fn games(c: &Value, l: &Launcher) -> Vec<(String, PathBuf)> {
         _ => {
             let mut roots = vec![base.join(l.inst)];
             if l.id == "hmcl" {
+                roots.push(base.join(".minecraft/versions")); // HMCL's own folder was chosen in Settings
                 let d = read_json(&hmcl_home().join("config/user-game-directories.json")).unwrap_or(Value::Null);
                 roots.extend(list(&d["directories"]).iter().map(|x| PathBuf::from(text(&x["path"])).join("versions")).filter(|p| p.is_absolute()));
             }

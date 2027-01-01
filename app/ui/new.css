@@ -196,3 +196,14 @@ h1{padding-bottom:.2em;margin-bottom:calc(6px - .2em)}
 .fpick b{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.fpick small{color:var(--muted);font-size:12.5px}
 .fpick.on{border-color:var(--accent);background:var(--accent-tint)}
 #pathRows{display:grid;gap:14px}#pathRows details>div{margin-top:14px}
+/* choosing a launcher: yours first, the rest folded away */
+#launchers{display:grid;gap:18px}.lgroup{display:grid;gap:8px}
+.lhead{font-size:13px;font-weight:650;color:var(--muted)}
+#launchers .launchers{grid-template-columns:repeat(auto-fill,minmax(215px,1fr));gap:8px}
+#launchers .lopt{padding:11px 14px;align-items:center;gap:11px;border-radius:12px}
+#launchers .lopt .radio{flex:none;margin:0}.lname{min-width:0}
+#launchers .lopt .t{font-size:15px;line-height:1.35}#launchers .lopt .d{display:block;font-size:12.5px;margin-top:0}
+.lmore>summary{cursor:pointer;font-weight:650;width:max-content;max-width:100%}.lmore[open]>summary{margin-bottom:14px}
+.lmore .lgroup+.lgroup{margin-top:16px}.lmore .help{margin:12px 0 0}
+.ldesc{margin:16px 0 0;color:var(--muted);font-size:14px}.ldesc:empty{display:none}.ldesc b{color:var(--text,inherit)}
+.funsure{display:block;margin-top:12px}

@@ -114,6 +114,28 @@ try:
     call("/api/favorites/add", {"mod": fav("SH")}); w = lun / f"1.21/mods/fabric-{GV}"; r = ask("/api/instances/update", {"id": rec("lunar")["id"]}); check("lunar: shaders go where Lunar reads them", any((MC / "shaderpacks").glob("bsl*")) and not (lun / "1.21/mods/shaderpacks").exists(), r)
     call("/api/favorites/remove", {"source": "modrinth", "id": "SH"}); ask("/api/instances/update", {"id": rec("lunar")["id"]}); check("lunar: and leave again", not any((MC / "shaderpacks").glob("bsl*")))
     r = ask("/api/install", {"version": GV, "loader": "neoforge", "launcher": "lunar", "folder": str(w)}); check("lunar: only what Lunar can run", "Lunar Client runs Fabric mods" in r.get("error", ""), r); check("lunar: 1.8.9 with Forge is offered", any(f["fits"] and "1.8.9" in f["path"] for f in offered("lunar", "1.8.9", "forge")), offered("lunar", "1.8.9", "forge"))
+    # several Lunar versions share .minecraft's shaders: each install only ever takes out its own
+    sp = MC / "shaderpacks"; w2 = lun / "1.21/mods/fabric-1.21.11"; lid = rec("lunar")["id"]; keep = lambda: sorted(p.name for p in sp.glob("*.zip"))
+    call("/api/favorites/add", {"mod": fav("SH")}); ask("/api/instances/update", {"id": lid}); had = keep(); bsl = (sp / had[0]).read_bytes()
+    call("/api/favorites/remove", {"source": "modrinth", "id": "SH"}); ask("/api/instances/update", {"id": lid}); check("lunar: the shader is gone again", had and not keep(), (had, keep()))
+    (sp / had[0]).write_bytes(bsl); call("/api/favorites/add", {"mod": fav("SH")}); ask("/api/instances/update", {"id": lid}); call("/api/favorites/remove", {"source": "modrinth", "id": "SH"}); ask("/api/instances/update", {"id": lid}); check("lunar: a shader you already had is never deleted", keep() == had, keep()); (sp / had[0]).unlink()
+    call("/api/favorites/add", {"mod": fav("SH")}); ask("/api/instances/update", {"id": lid}); (sp / ".modhub-for-1.20-fabric-1.20.1.json").write_text(json.dumps({"modrinth:SH": had[0]})); call("/api/favorites/remove", {"source": "modrinth", "id": "SH"}); ask("/api/instances/update", {"id": lid}); check("lunar: nor one that another Lunar version uses", keep() == had, keep())
+    # HMCL with its usual folder, next to itself; Prism in a folder that isn't Prism's; a pack whose version nobody wrote down
+    hm = H / "Downloads/HMCL"; (hm / ".hmcl").mkdir(parents=True); (hm / ".minecraft/versions").mkdir(parents=True); check("hmcl: its own folder is found", Path(call("/api/state")["default_paths"]["hmcl"]) == hm / ".minecraft", call("/api/state")["default_paths"]["hmcl"])
+    call("/api/settings", {"paths": {"hmcl": str(hm)}}); call("/api/loadouts/create", {"name": "H"}); call("/api/favorites/add", {"mod": fav("SOD")}); r = ask("/api/install", {"version": GV, "loader": "fabric", "launcher": "hmcl"}); z = zipfile.ZipFile(r["open"]); g = hm / f".minecraft/versions/H {GV}"
+    for f in z.namelist():
+        if f.startswith("overrides/"): p = g / f[10:]; p.parent.mkdir(parents=True, exist_ok=True); p.write_bytes(z.read(f))
+    z.close(); hid = f"hmcl:h {GV}"; r = ask("/api/instances/update", {"id": hid}); check("hmcl: also when you chose HMCL's own folder", not r.get("export") and "error" not in r, r)
+    (H / "x").mkdir(); (H / "x/prismlauncher.exe").write_bytes(b""); call("/api/settings", {"paths": {"prism": str(H / "x")}}); check("prism: a folder without its instances isn't it", found("prism") is False); call("/api/settings", {"paths": {}})
+    (tech / "modpacks/tekkit").mkdir(); f = next(f for f in offered("technic") if f["name"] == "tekkit"); check("a pack of unknown version says so", f["version"] == "" and f["fits"] is False, f)
+    # OneClient puts everything back if three or more mods all vanish at once: one is left as switched off, so it sees they were changed
+    one = next(i for i in cfg()["installs"] if i["launcher"] == "oneclient"); o = Path(one["path"]); call("/api/loadouts/switch", {"id": one["loadout"]}); call("/api/favorites/add", {"mod": fav("LITH")}); ask("/api/instances/update", {"id": one["id"]})
+    def ages(which):  # as if these were installed in older versions
+        m = json.loads((o / ".modhub.json").read_text())
+        for i, (k, f) in enumerate(list(m.items())[:which]): (o / f).unlink(); (o / f"old-{i}.jar").write_bytes(b"old%d" % i); m[k] = f"old-{i}.jar"
+        (o / ".modhub.json").write_text(json.dumps(m)); ask("/api/instances/update", {"id": one["id"]}); return sorted(p.name for p in o.iterdir())
+    n0 = len(jars(o)); left = ages(n0); check("oneclient: when every mod is new, it's told so", n0 >= 3 and len(jars(o)) == n0 and [x for x in left if x.startswith("old-")] == ["old-0.jar.disabled"] and ".modhub-one-old" not in left, (n0, left)); (o / "old-0.jar.disabled").unlink()
+    left = ages(n0 - 1); check("oneclient: and not when one stayed", not [x for x in left if "old" in x], left)
     check("nothing to offer is fine", offered("folder") == [] and offered("nope") == [])
     s = call("/api/state"); check("every launcher has a name, a description and a folder", all(x["name"] and x["desc"] and (x["key"] or x["id"] == "folder") for x in s["launchers"]) and len({x["id"] for x in s["launchers"]}) == len(s["launchers"]) == 18 and all(x["key"] in s["default_paths"] for x in s["launchers"] if x["key"]), len(s["launchers"]))
 finally: srv.kill()

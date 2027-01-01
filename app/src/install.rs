@@ -226,14 +226,38 @@ enum Did {
     Failed(String),
 }
 
+/// Several Lunar versions share .minecraft's shaders and resource packs, so there each install keeps its own record.
+fn shared(mods: &Path) -> Option<String> {
+    let v = mods.parent().filter(|p| p.file_name().is_some_and(|n| n.eq_ignore_ascii_case("mods")))?;
+    let name = |p: &Path| p.file_name().unwrap_or_default().to_string_lossy().into_owned();
+    Some(format!("{}-{}", name(v.parent().unwrap_or(v)), name(mods)))
+}
+/// Where ModHub writes down which files in `dir` are its own, and their versions.
+pub fn book(dir: &Path, mods: &Path) -> (PathBuf, PathBuf) {
+    match shared(mods).filter(|_| dir != mods) {
+        Some(n) => (dir.join(format!(".modhub-for-{n}.json")), dir.join(format!(".modhub-versions-for-{n}.json"))),
+        None => (dir.join(MANIFEST), dir.join(VERSIONS)),
+    }
+}
+/// Files in here that another install still uses.
+pub fn others(dir: &Path, mine: &Path) -> HashSet<String> {
+    fs::read_dir(dir).into_iter().flatten().flatten().map(|e| e.path()).filter(|p| {
+        let n = p.file_name().unwrap_or_default().to_string_lossy().into_owned();
+        p != mine && (n == MANIFEST || (n.starts_with(".modhub-for-") && n.ends_with(".json")))
+    }).flat_map(|p| map_at(&p).values().map(text).collect::<Vec<_>>()).collect()
+}
+
 /// Put these items into a folder and tidy up the versions they replace. Returns the folder's record of what's whose.
-fn place(job: &Job, folder: &Path, items: &mut [Value], which: &[usize], managed: bool, from: f64, to: f64) -> Res<(Map<String, Value>, Vec<usize>)> {
+fn place(job: &Job, folder: &Path, mods: &Path, items: &mut [Value], which: &[usize], managed: bool, from: f64, to: f64) -> Res<(Map<String, Value>, Vec<usize>)> {
     fs::create_dir_all(folder)?;
     safe::sweep(folder);
-    let (mut manifest, mut versions) = if managed { (map_at(&folder.join(MANIFEST)), map_at(&folder.join(VERSIONS))) } else { Default::default() };
+    let (mpath, vpath) = book(folder, mods);
+    let (mut manifest, mut versions) = if managed { (map_at(&mpath), map_at(&vpath)) } else { Default::default() };
+    let theirs = others(folder, &mpath);
+    let alone = folder == mods || shared(mods).is_none();
     let done = AtomicUsize::new(0);
     let all: &[Value] = items;
-    let known: HashSet<String> = manifest.values().map(text).chain(safe::leftovers(folder)).collect();
+    let known: HashSet<String> = manifest.values().map(text).chain(theirs.iter().cloned()).chain(safe::leftovers(folder)).collect();
     // a file with the same name that ModHub didn't put there is yours: keep it, under another name
     let aside = |target: &Path| -> std::io::Result<()> {
         let n = target.file_name().unwrap_or_default().to_string_lossy().into_owned();
@@ -302,11 +326,16 @@ fn place(job: &Job, folder: &Path, items: &mut [Value], which: &[usize], managed
                                        "changelog": it["changelog"].as_str().unwrap_or("")}));
                 }
             }
+            // in a folder that isn't only this install's, a file you already had stays yours
+            Did::Had if !alone && !known.contains(&file) => {
+                placed.push(i);
+                continue;
+            }
             Did::Had => {}
         }
         if let Some(o) = old.filter(|o| *o != file && !o.contains(['/', '\\']) && o != ".." && folder.join(o).exists()) {
             // only ModHub's own older copy, and only if nothing else in this install uses that name
-            if !manifest.iter().any(|(k, v)| *k != key && *v == o.as_str()) {
+            if !theirs.contains(&o) && !manifest.iter().any(|(k, v)| *k != key && *v == o.as_str()) {
                 if safe::remove(folder, &o) {
                     job.log(format!("    removed older copy {o}"));
                 } else {
@@ -321,7 +350,7 @@ fn place(job: &Job, folder: &Path, items: &mut [Value], which: &[usize], managed
         placed.push(i);
     }
     if managed {
-        let _ = write_json(&folder.join(VERSIONS), &Value::Object(versions));
+        let _ = write_json(&vpath, &Value::Object(versions));
     }
     Ok((manifest, placed))
 }
@@ -333,27 +362,29 @@ fn take_out(job: &Job, mods: &Path, before: &[Value], items: &[Value]) {
         return;
     }
     for dir in [mods.to_path_buf(), side(mods, "resourcepacks"), side(mods, "shaderpacks")] {
-        let (mut m, mut v) = (map_at(&dir.join(MANIFEST)), map_at(&dir.join(VERSIONS)));
+        let (mpath, vpath) = book(&dir, mods);
+        let (mut m, mut v) = (map_at(&mpath), map_at(&vpath));
+        let theirs = others(&dir, &mpath);
         let mut hit = false;
         for k in &gone {
             let Some(f) = m.shift_remove(k).map(|f| text(&f)) else { continue };
             v.shift_remove(k);
             hit = true;
-            if safe_filename(&f).is_ok_and(|s| s == f) && !m.values().any(|x| *x == f.as_str()) && dir.join(&f).exists() && safe::remove(&dir, &f) {
+            if safe_filename(&f).is_ok_and(|s| s == f) && !theirs.contains(&f) && !m.values().any(|x| *x == f.as_str()) && dir.join(&f).exists() && safe::remove(&dir, &f) {
                 job.log(format!("  - {f} (not in the modpack any more)"));
                 job.changed(re!(r"\.(jar|zip)$").replace(&f, "").as_ref());
             }
         }
         if hit {
-            let _ = write_json(&dir.join(MANIFEST), &Value::Object(m));
-            let _ = write_json(&dir.join(VERSIONS), &Value::Object(v));
+            let _ = write_json(&mpath, &Value::Object(m));
+            let _ = write_json(&vpath, &Value::Object(v));
         }
     }
 }
 
 /// Where resource packs and shaders go. Lunar keeps a mods folder for each version, and reads these from .minecraft.
 pub fn side(mods: &Path, dir: &str) -> PathBuf {
-    if mods.parent().and_then(Path::file_name).is_some_and(|n| n.eq_ignore_ascii_case("mods")) {
+    if shared(mods).is_some() {
         return launcher_path(&cfg().0, "official").join(dir);
     }
     mods.with_file_name(dir)
@@ -365,7 +396,7 @@ fn of_kind(items: &[Value], kind: &str) -> Vec<usize> {
 
 fn install_mods(job: &Job, mods: &Path, items: &mut [Value], managed: bool) -> Res<()> {
     let which = of_kind(items, "mod");
-    let (mut manifest, mut placed) = place(job, mods, items, &which, managed, 0.5, 0.8)?;
+    let (mut manifest, mut placed) = place(job, mods, mods, items, &which, managed, 0.5, 0.8)?;
     // the same mod twice (from Modrinth and as your own file): keep one, preferring what you picked yourself
     placed.sort_by_key(|&i| (items[i]["favorite"] != true, items[i]["source"] != "modrinth"));
     let mut seen: HashMap<String, usize> = HashMap::new();
@@ -398,9 +429,9 @@ fn install_mods(job: &Job, mods: &Path, items: &mut [Value], managed: bool) -> R
         }
         job.log(format!("Adding {} {}...", which.len(), if which.len() == 1 { one } else { many }));
         let folder = side(mods, dir);
-        let (m, _) = place(job, &folder, items, &which, managed, 0.8, 0.92)?;
+        let (m, _) = place(job, &folder, mods, items, &which, managed, 0.8, 0.92)?;
         if managed {
-            write_json(&folder.join(MANIFEST), &Value::Object(m))?;
+            write_json(&book(&folder, mods).0, &Value::Object(m))?;
         }
     }
     Ok(())
@@ -879,7 +910,9 @@ fn put_in(job: &Job, req: &Value, remember: bool, begun: &mut Option<String>) ->
     if items.iter().any(|i| i["ported"] == true && i["status"] == "ready" && !mods.join(text(&i["file"]["filename"])).exists()) {
         crate::app::backup_worlds(job, mods.parent().unwrap_or(&mods));
     }
+    let _all_new;
     if !export_now {
+        _all_new = AllNew::before(l, &mods);
         let was = list(&c.cfg["installs"]).iter().find(|r| r["id"] == iid.as_str() && r["loadout"] == lid.as_str() && r["path"] == json!(mods));
         take_out(job, &mods, was.map(|r| list(&r["keys"])).unwrap_or(&[]), &items);
     }
@@ -1067,6 +1100,29 @@ fn imported(c: &Value, l: &Launcher, iid: &str, gv: &str, loader: &str) -> Optio
 fn set_up(l: &Launcher, game: &Path) -> bool {
     let mods = game.join("mods");
     mods.is_dir() && (l.id != "oneclient" || !crate::compat::jars_in(&mods).is_empty())
+}
+
+/// If three or more of its mods are all gone at once, OneClient takes that for a broken folder and puts them back, next to the new ones.
+/// One of them left behind as switched off tells it they were changed on purpose.
+struct AllNew {
+    mods: PathBuf,
+    had: Vec<PathBuf>,
+    keep: PathBuf,
+}
+impl AllNew {
+    fn before(l: &Launcher, mods: &Path) -> Option<AllNew> {
+        let had = if l.id == "oneclient" { crate::compat::jars_in(mods) } else { vec![] };
+        let keep = mods.join(".modhub-one-old");
+        (had.len() >= 3 && fs::copy(&had[0], &keep).is_ok()).then(|| AllNew { mods: mods.into(), had, keep })
+    }
+}
+impl Drop for AllNew {
+    fn drop(&mut self) {
+        let off = self.mods.join(format!("{}.disabled", self.had[0].file_name().unwrap_or_default().to_string_lossy()));
+        if self.had.iter().any(|p| p.exists()) || off.exists() || fs::rename(&self.keep, off).is_err() {
+            let _ = fs::remove_file(&self.keep);
+        }
+    }
 }
 
 /// Notice packs you've imported since, so they're looked after like everything else.

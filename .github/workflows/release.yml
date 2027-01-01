@@ -31,7 +31,7 @@ jobs:
         run: |
           python3 parity/rules.py && cargo test --locked && cargo build --locked
           python3 parity/compare.py | tee /tmp/out && ! grep -q '^DIFF' /tmp/out
-          python3 parity/safety.py && python3 parity/clients.py && python3 parity/features.py && python3 parity/page.py
+          python3 parity/safety.py && python3 parity/clients.py && python3 parity/features.py && python3 parity/page.py && python3 parity/picker.py
       - name: Every launcher, with the real Modrinth (Modrinth being down doesn't hold up a fix)
         continue-on-error: true
         working-directory: app

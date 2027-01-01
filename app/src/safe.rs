@@ -93,8 +93,8 @@ pub fn sweep(dir: &Path) {
     if l.is_empty() {
         return;
     }
-    let used = read_json(&dir.join(MANIFEST)).unwrap_or(Value::Null);
-    let used = |n: &str| used.as_object().is_some_and(|m| m.values().any(|v| v == n));
+    let used = crate::install::others(dir, Path::new(""));
+    let used = |n: &str| used.contains(n);
     let left: Vec<String> = l.into_iter().filter(|n| safe_filename(n).is_ok_and(|s| s == *n) && !used(n) && dir.join(n).exists() && fs::remove_file(dir.join(n)).is_err()).collect();
     if left.is_empty() {
         let _ = fs::remove_file(dir.join(LATER));

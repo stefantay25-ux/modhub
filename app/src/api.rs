@@ -202,7 +202,8 @@ fn state() -> Res<Value> {
     let launchers: Vec<Value> = LAUNCHERS.iter().map(|l| {
         let key = l.path.unwrap_or("");
         // a launcher you keep somewhere unusual: Install asks where it is
-        json!({"id": l.id, "name": l.name, "the": l.the(), "desc": l.desc, "found": launchers::found(o, l), "folder": l.folder(), "key": key, "asks": l.way == install::Way::Instance, "how": l.how})
+        json!({"id": l.id, "name": l.name, "the": l.the(), "desc": l.desc, "found": launchers::found(o, l), "folder": l.folder(), "key": key, "asks": l.way == install::Way::Instance, "how": l.how, "way": if l.folder() { "folder" } else if l.export() { "import" } else { "auto" },
+            "client": matches!(l.id, "lunar" | "oneclient" | "norisk" | "dawn" | "labymod")})
     }).collect();
     let mut watch: Vec<Value> = o["watch"].as_object().into_iter().flatten().map(|(k, w)| { let mut w = w.clone(); w["wk"] = json!(k); w }).collect();
     watch.sort_by_key(|w| std::cmp::Reverse(text(&w["since"])));
@@ -446,7 +447,8 @@ fn mod_updates(job: &jobs::Job) -> Res<Value> {
     for r in &recs {
         let mods = PathBuf::from(text(&r["path"]));
         for (kind, dir) in [("mod", mods.clone()), ("resourcepack", install::side(&mods, "resourcepacks")), ("shader", install::side(&mods, "shaderpacks"))] {
-            let (m, v) = (read_json(&dir.join(install::MANIFEST)).unwrap_or(Value::Null), read_json(&dir.join(".modhub-versions.json")).unwrap_or(Value::Null));
+            let (mp, vp) = install::book(&dir, &mods);
+            let (m, v) = (read_json(&mp).unwrap_or(Value::Null), read_json(&vp).unwrap_or(Value::Null));
             for (k, f) in m.as_object().into_iter().flatten().filter(|(k, _)| k.starts_with("modrinth:") && !list(&r["disabled"]).iter().any(|d| d == k.as_str())) {
                 if dir.join(text(f)).exists() {
                     rows.push((r, kind, k.clone(), text(f), text(&v[k])));

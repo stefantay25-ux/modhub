@@ -1754,9 +1754,8 @@ section.enter{animation:pageIn2 .22s var(--ease-out)}
       </div>
       <div class="block">
         <span class="field-label qn"><i>3</i>Which launcher do you play with?</span>
-        <div class="launchers" id="launchers"></div>
-        <button class="linkbtn hidden" id="moreLaunchers" style="margin-top:12px">Show other launchers</button>
-        <p class="help hidden" id="badlionNote">Badlion Client isn't here because it only runs its own built-in mods.</p>
+        <div id="launchers" role="radiogroup" aria-label="Which launcher do you play with?"></div>
+        <p class="ldesc" id="launcherDesc" aria-live="polite"></p>
         <div id="whereRow" class="hidden" style="margin-top:16px">
           <label class="field-label" for="whereIs" id="whereLabel"></label>
           <div class="picker"><input id="whereIs"><button class="btn" data-browse="#whereIs" data-title="Choose the launcher's folder">Browse</button></div>
@@ -2147,7 +2146,7 @@ function go(tab) {
   if (typeof settle === "function") settle();
   clearInterval(portsPoll);
   if (tab === "ports") { loadPorts(); portsPoll = setInterval(loadPorts, 4000); }
-  if (tab === "install" && S) { updateSteps(); loadCarry(); }
+  if (tab === "install" && S) { updateSteps(); loadCarry(); lookAgain(); }
   if (tab === "instances" && S) renderInstances();
   if (tab === "discover" && S) { $("#homePop").classList.toggle("hidden", !feat("popular")); if (feat("popular")) renderHomePop(); }
   if (tab === "discover" && S && (!discData || discStale)) loadDiscover();
@@ -2520,7 +2519,7 @@ async function follow(id, onUpdate) {
 }
 
 /* ---------- install ---------- */
-let showAllLaunchers = false;
+let showAllLaunchers = null;
 function getVersion() { return $("#verSel").value === "__other" || !$("#verSel").options.length ? $("#verOther").value.trim() : $("#verSel").value; }
 function renderVersions(selected) {
   const snaps = $("#snap").checked;
@@ -2552,23 +2551,27 @@ function setLoader(l) {
 $$("#loaderSeg button").forEach(b => b.onclick = () => { setLoader(b.dataset.loader); updateSteps(); });
 $("#changeLoader").onclick = () => { $("#more").open = true; $("#loaderSeg button.on").focus(); };
 
+// yours first, then the rest by what they are, with a plain folder as the way out
+const L_WAY = {auto: "Sets everything up", import: "Import once", folder: "Adds to its mods folder"};
 function renderLaunchers() {
-  const found = S.launchers.filter(l => l.found);
-  let shown = S.launchers;
-  if (!showAllLaunchers && found.length) {
-    shown = S.launchers.filter(l => l.found || l.id === "folder" || l.id === launcher);
-  }
-  $("#moreLaunchers").classList.toggle("hidden", shown.length === S.launchers.length);
-  $("#badlionNote").classList.toggle("hidden", shown.length !== S.launchers.length);
-  $("#launchers").innerHTML = shown.map(l => `
-    <button class="lopt ${l.id === launcher ? "on" : ""}" data-l="${l.id}" role="radio" aria-checked="${l.id === launcher}">
-      <span class="radio"></span>
-      <span><span class="t">${esc(l.name)}${l.found ? `<span class="tag-found">On this computer</span>` : ""}</span>
-      <span class="d" style="display:block">${esc(L_DESC[l.id] || l.desc)}</span></span>
-    </button>`).join("");
-  $$(".lopt").forEach(c => c.onclick = () => { launcher = c.dataset.l; renderLaunchers(); updateSteps(); });
+  const any = S.launchers.find(l => l.id === "folder"), all = S.launchers.filter(l => l.id !== "folder");
+  const near = all.filter(l => l.found), far = all.filter(l => !l.found), mine = all.find(l => l.id === launcher);
+  const open = showAllLaunchers === null ? !near.length || !!(mine && !mine.found) : showAllLaunchers;
+  const card = l => `<button class="lopt ${l.id === launcher ? "on" : ""}" data-l="${l.id}" role="radio" aria-checked="${l.id === launcher}">
+      <span class="radio"></span><span class="lname"><span class="t">${esc(l.name)}</span><span class="d">${l.id === "folder" ? "You pick the folder" : L_WAY[l.way]}</span></span></button>`;
+  const group = (t, ls) => ls.length ? `<div class="lgroup"><span class="lhead">${t}</span><div class="launchers">${ls.map(card).join("")}</div></div>` : "";
+  const focused = document.activeElement && document.activeElement.dataset && document.activeElement.dataset.l;
+  $("#launchers").innerHTML = group("On this computer", near)
+    + (far.length ? `<details class="lmore" id="moreLaunchers"${open ? " open" : ""}><summary>${near.length ? `Other launchers (${far.length})` : "All launchers"}</summary>
+      ${group("Clients", far.filter(l => l.client))}${group("Launchers", far.filter(l => !l.client))}
+      <p class="help">Badlion Client isn't here because it only runs its own built-in mods.</p></details>` : "")
+    + group("Not in the list?", [any]);
+  $$(".lopt").forEach(c => c.onclick = () => { if (launcher !== c.dataset.l) $("#whereIs").value = ""; launcher = c.dataset.l; renderLaunchers(); updateSteps(); });
+  if (focused) { const f = $(`.lopt[data-l="${focused}"]`); if (f) f.focus({preventScroll: true}); }
+  const m = $("#moreLaunchers"); let was = open; if (m) m.addEventListener("toggle", () => { if (m.isConnected && m.open !== was) showAllLaunchers = was = m.open; });
+  const now = S.launchers.find(l => l.id === launcher);
+  $("#launcherDesc").innerHTML = now ? `<b>${esc(now.name)}</b> <span>${esc(L_DESC[now.id] || now.desc)}</span>` : "";
 }
-$("#moreLaunchers").onclick = () => { showAllLaunchers = true; renderLaunchers(); };
 
 const L_DESC = {official: "Adds a separate profile, so your normal Minecraft stays as it is.", folder: "Copies the mods into a folder you choose. Works with every launcher."};
 let inameOwn = false;
@@ -2593,12 +2596,15 @@ function updateSteps() {
 }
 // the mods folders this launcher has: the one for your version is picked for you
 let foldersFor = "", foldersOwn = false, foldersHave = [];
-async function loadFolders(l, gv) {
-  const want = [l.id, gv, loader].join("|");
-  if (want === foldersFor) return drawFolders(l, gv);
-  foldersFor = want; foldersOwn = false; foldersHave = [];
+async function loadFolders(l, gv, again = false) {
+  // a folder you chose yourself stays, whatever version you pick
+  const want = l.id === "folder" ? l.id : [l.id, gv, loader].join("|");
+  if (want === foldersFor && !again) return drawFolders(l, gv);
   const saved = (S.last.folders || {})[l.id] || "";
-  $("#folder").value = l.id === "folder" ? saved : "";
+  if (want !== foldersFor) {
+    foldersFor = want; foldersOwn = false; foldersHave = [];
+    $("#folder").value = l.id === "folder" ? saved : "";
+  }
   drawFolders(l, gv);
   if (l.id === "folder" || !gv) return;
   let have = [];
@@ -2609,15 +2615,25 @@ async function loadFolders(l, gv) {
   if (!foldersOwn) $("#folder").value = fits.length === 1 ? fits[0].path : fits.some(f => f.path === saved) || (!have.length && saved) ? saved : "";
   drawFolders(l, gv);
 }
+// you may have just made the folder in your launcher, or installed one: look again when you come back
+let lookedAt = 0;
+function lookAgain() {
+  if (!S || $("#tab-install").classList.contains("hidden") || Date.now() - lookedAt < 1500) return;
+  lookedAt = Date.now();
+  const l = S.launchers.find(x => x.id === launcher); if (l && l.folder && l.id !== "folder") loadFolders(l, getVersion(), true);
+  api("/api/state").then(x => { const f = s => s.launchers.map(l => l.id + l.found).join(); if (f(x) !== f(S)) { S.launchers = x.launchers; renderLaunchers(); updateSteps(); } }).catch(() => {});
+}
+window.addEventListener("focus", lookAgain);
 function drawFolders(l, gv) {
-  const now = $("#folder").value.trim(), fits = foldersHave.filter(f => f.fits), rest = foldersHave.filter(f => !f.fits);
+  const now = $("#folder").value.trim(), fits = foldersHave.filter(f => f.fits), unsure = foldersHave.filter(f => !f.fits && !f.version), rest = foldersHave.filter(f => !f.fits && f.version);
   const chip = f => `<button class="fpick ${f.path === now ? "on" : ""}" data-fpick="${esc(f.path)}" role="radio" aria-checked="${f.path === now}"><b data-no-tr>${esc(f.name)}</b><small>${f.version ? `Minecraft ${esc(f.version)}` : ""}${f.loader ? ` ${LOADER_NAMES[f.loader] || ""}` : ""}${f.count ? `, ${plural(f.count, "mod", "mods")}` : ""}</small></button>`;
   $("#folderPicks").classList.toggle("hidden", !foldersHave.length);
   $("#folderPicks").innerHTML = (fits.length ? `<span class="field-label">Which one in ${esc(l.name)}?</span><div class="fpicks" role="radiogroup">${fits.map(chip).join("")}</div>` : "")
+    + (unsure.length ? `<span class="field-label funsure">Check that these are for Minecraft ${esc(gv || "")}</span><div class="fpicks" role="radiogroup">${unsure.map(chip).join("")}</div>` : "")
     + (rest.length ? `<details class="notes"><summary>For other Minecraft versions (${rest.length})</summary><div class="fpicks">${rest.map(chip).join("")}</div></details>` : "");
   $$("[data-fpick]").forEach(b => b.onclick = () => { foldersOwn = true; $("#folder").value = b.dataset.fpick; updateSteps(); });
   $("#folderHelp").textContent = l.id === "folder" ? "Choose the mods folder of the installed pack you want to fill. Click Browse to pick it."
-    : fits.length ? (now ? "" : "Pick one above, or choose the folder yourself.")
+    : fits.length || unsure.length ? (now ? "" : "Pick one above, or choose the folder yourself.")
     : l.how.replace("{}", `${gv || ""} (${LOADER_NAMES[loader]})`);
 }
 $("#folder").addEventListener("input", () => { foldersOwn = true; updateSteps(); });
