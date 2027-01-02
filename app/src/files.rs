@@ -197,6 +197,13 @@ pub fn mods_toml(t: &str) -> ModsToml {
     out
 }
 
+/// What Forge mods for Minecraft 1.12.2 and older say about themselves.
+pub fn mcmod(t: &str) -> Option<Value> {
+    let v = loose_json(t)?;
+    let l = if v.is_array() { &v } else { &v["modList"] };
+    l.as_array()?.iter().find(|m| m["modid"].as_str().is_some_and(|i| !i.is_empty())).cloned()
+}
+
 /// The in-game id a jar goes by, for each loader it's made for: how the same mod from two places is spotted.
 pub fn read_mod_ids(jar: &Path) -> BTreeSet<String> {
     let mut ids = BTreeSet::new();
@@ -213,6 +220,9 @@ pub fn read_mod_ids(jar: &Path) -> BTreeSet<String> {
             ids.extend(mods_toml(&t).mods.into_iter().next().map(|m| m.0));
             break;
         }
+    }
+    if ids.is_empty() {
+        ids.extend(zread(&mut z, "mcmod.info").and_then(|t| mcmod(&t)).and_then(|m| m["modid"].as_str().map(String::from)));
     }
     ids
 }

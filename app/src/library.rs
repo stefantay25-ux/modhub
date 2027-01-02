@@ -96,6 +96,17 @@ pub fn file_info(path: &Path, shown: &str) -> Res<Value> {
         cands.extend(one(re!(r#"(?s)modId\s*=\s*"minecraft"[^\[]*?versionRange\s*=\s*"([^"]+)""#)).iter().flat_map(|r| mc_versions_in(r)));
         break;
     }
+    if let (true, Some(m)) = (list(&info["mod_ids"]).is_empty() && !is_zip, zread(&mut z, "mcmod.info").and_then(|t| mcmod(&t))) {
+        info["mod_ids"] = json!([m["modid"]]);
+        if let Some(n) = m["name"].as_str().filter(|n| !n.is_empty()) {
+            info["name"] = json!(n);
+        }
+        cands.extend(mc_versions_in(&text(&m["mcversion"])));
+        icon = m["logoFile"].as_str().filter(|l| !l.is_empty()).map(String::from).or(icon);
+        if let Some(r) = ["url", "updateUrl"].iter().find_map(|k| m[*k].as_str().and_then(crate::outside::repo_in)) {
+            info["repo"] = json!(r);
+        }
+    }
     if let Some(i) = icon {
         let mut b = vec![];
         if z.by_name(i.trim_start_matches('/')).is_ok_and(|f| f.take(150_000).read_to_end(&mut b).is_ok()) && b.len() < 150_000 && b.starts_with(b"\x89PNG\r\n\x1a\n") {

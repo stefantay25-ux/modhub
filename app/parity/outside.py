@@ -31,6 +31,9 @@ release("me/late", "v3", {f"late-{OLD}.jar": mod("late", "3", OLD)})
 release("me/loose", "v1", {"loose-1.0.jar": mod("loose", "1.0", ">=1.16")})
 release("me/two", "v1", {f"other-{GV}.jar": mod("other", "1", GV), f"wanted-{GV}.jar": mod("wanted", "1", GV)})
 release("me/tools", "v1", {"tool.exe": b"MZ", "notes.zip": F.jar(extra="hi")}); F.EXTRA["api.github.com/repos/me/nothing/releases"] = []
+def olden(i, v, mc, **k):
+    b = io.BytesIO(); z = zipfile.ZipFile(b, "w"); z.writestr("mcmod.info", json.dumps([{"modid": i, "name": i.title(), "version": v, **({"mcversion": mc} if mc else {}), **k}])); z.close(); return b.getvalue()
+release("me/skies", "v1.11.0", {"Skies-1.11.0.jar": olden("skies", "1.11.0", "1.8.9"), "Skies-1.11.0.jar.asc": b"sig"})
 z = io.BytesIO(); q = zipfile.ZipFile(z, "w"); q.writestr("pack.mcmeta", '{"pack":{"description":"Shiny","pack_format":34}}'); q.close(); release("me/shiny", "v2", {"Shiny.zip": z.getvalue()})
 release("me/sodium-too", "v1", {"sodium-copy.jar": F.F["SOD/mc1.21.1-0.6.0/sodium-mc1.21.1-0.6.0.jar"]})
 release("me/beta", "v2-beta", {f"beta-{GV}-2.jar": mod("beta", "2", GV)}, pre=True); release("me/beta", "v1", {f"beta-{GV}-1.jar": mod("beta", "1", GV)}, first=False)
@@ -76,6 +79,7 @@ try:
     r = link("github.com/me/late"); check("not out for your version yet: added, and says so", r.get("version") is None and r["item"]["name"] == "Late", r); r = put(); check("the others still go in", jars() == ["quiet.jar"] and row(r, "Late")["status"] == "needs_file" and row(r, "Late")["follows"] and "on GitHub yet" in str(row(r, "Late")["notes"]), (jars(), row(r, "Late")))
     release("me/late", "v4", {f"late-{GV}.jar": mod("late", "4", GV)}, date="2026-05-01"); u = ask("/api/mods/updates")["items"]; check("once it's out, you hear about it", [(x["name"], x["to"]) for x in u if x["version"] == GV and x["loader"] == "fabric" and x["instance_name"]] == [("Late", "v4")], u); put(); check("and it's added", jars() == [f"late-{GV}.jar", "quiet.jar"], jars())
     r = link("github.com/me/loose"); check("'1.16 or newer' isn't taken as made for your version", r.get("version") is None and "gh" in r["item"] and not r["item"]["gh"], r)
+    r = link("github.com/me/skies", "1.8.9", "forge"); check("old Forge mods, for 1.8.9", r.get("file") == "Skies-1.11.0.jar" and r["item"]["name"] == "Skies", r); r = link("github.com/me/skies"); d4 = H / "old forge/mods"; d4.mkdir(parents=True); r = put(v="1.8.9", lo="forge", d=d4); check("they install, and nothing is wrong with them", jars(d4) == ["Skies-1.11.0.jar"] and not r.get("problems"), (jars(d4), r)); r = put(); check("but not on a new version", "Skies-1.11.0.jar" not in jars() and row(r, "Skies")["status"] == "needs_file", jars())
     check("a finished release beats a beta", link("github.com/me/beta").get("file") == f"beta-{GV}-1.jar"); clear()
     # other links
     r = link("https://files.example.com/mods/My%20Mod-1.21.1.jar?dl=1"); check("a link straight to a file", r.get("from") == "file" and r["version"] == GV and r["item"]["name"] == "Mymod" and not r["item"].get("follow"), r); r = link(f"https://github.com/me/gadget/releases/download/v1.0/gadget-fabric-{GV}-1.0.jar"); check("a link to one file on GitHub follows its page too", r["item"].get("follow") and r["item"]["repo"] == "me/gadget", r); put(); check("and gets the newest", f"gadget-fabric-{GV}-1.1.jar" in jars(), jars())

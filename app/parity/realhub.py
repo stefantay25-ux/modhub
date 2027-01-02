@@ -1,5 +1,5 @@
 """Real mods on the real GitHub: does a pasted link give the right file, for several versions and loaders?"""
-import json, os, re, subprocess, sys, tempfile, time, urllib.error, urllib.request, zipfile
+import io, json, os, re, subprocess, sys, tempfile, time, urllib.error, urllib.request, zipfile
 from pathlib import Path
 HERE = Path(__file__).resolve().parent; H = Path(tempfile.mkdtemp()); D = H / ".modhub"; D.mkdir(); (H / ".minecraft").mkdir(); P = 7790
 (D / "session-key").write_text("k" * 32); (D / "config.json").write_text(json.dumps({"loadouts": {"a": {"name": "A", "favorites": []}}, "active_loadout": "a", "links": False}))
@@ -14,13 +14,15 @@ def ask(path, body=None):
         if j["done"]: return j["result"] if not j["error"] else {"error": j["error"]}
         time.sleep(.2)
     return v
-REPOS = ["Moulberry/NotEnoughUpdates", "hannibal002/SkyHanni", "Skytils/SkytilsMod", "Wurst-Imperium/Wurst7", "maruohon/litematica", "xpple/clientcommands", "odtheking/Odin", "TerraformersMC/ModMenu", "MeteorDevelopment/meteor-client", "mezz/JustEnoughItems"]
-TRY = [("1.8.9", "forge"), ("1.20.1", "fabric"), ("1.20.1", "forge"), ("1.21.1", "fabric"), ("1.21.1", "neoforge"), ("1.21.11", "fabric"), ("26.1", "fabric")]
+REPOS = ["Moulberry/NotEnoughUpdates", "hannibal002/SkyHanni", "Skytils/SkytilsMod", "Wurst-Imperium/Wurst7", "maruohon/litematica", "xpple/clientcommands", "odtheking/Odin", "TerraformersMC/ModMenu", "cabaretta/baritone", "BiscuitDevelopment/SkyblockAddons", "Dungeons-Guide/Skyblock-Dungeons-Guide", "bowser0000/SkyblockMod", "Sk1erLLC/Patcher", "ViaVersion/ViaFabricPlus", "Gaming32/world-host", "inglettronald/DulkirMod-Fabric", "Noamm9/NoammAddons"]
+TRY = [("1.8.9", "forge"), ("1.20.1", "fabric"), ("1.20.1", "forge"), ("1.21.1", "fabric"), ("1.21.1", "neoforge"), ("1.21.11", "fabric"), ("26.1", "fabric"), ("26.2", "fabric")]
 try:
     for repo in REPOS:
         try:
             rel = json.loads(subprocess.run(["gh", "api", f"repos/{repo}/releases?per_page=40"], capture_output=True, text=True).stdout); print(f"\n== {repo}: {len(rel)} releases. Newest:", [(r["tag_name"], r["prerelease"], [a["name"] for a in r["assets"]][:5]) for r in rel[:3]])
         except Exception as e: print("\n==", repo, "can't list", e)
+        for r_ in [r for r in rel if any(a["name"].endswith(".jar") for a in r["assets"])][:1]:
+            a = next(a for a in r_["assets"] if a["name"].endswith(".jar")); z = zipfile.ZipFile(io.BytesIO(urllib.request.urlopen(a["browser_download_url"]).read())); print("   inside", a["name"], [n for n in z.namelist() if n in ("fabric.mod.json", "mcmod.info", "META-INF/mods.toml", "META-INF/neoforge.mods.toml", "quilt.mod.json")], z.read("mcmod.info").decode(errors="replace")[:400].replace("\n", " ") if "mcmod.info" in z.namelist() else "")
         for gv, lo in TRY:
             r = ask("/api/local/link", {"link": "https://github.com/" + repo, "version": gv, "loader": lo})
             if r.get("error"): print(f"   {gv} {lo}: {r['error']}"); break

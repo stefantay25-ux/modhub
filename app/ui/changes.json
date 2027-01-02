@@ -6,6 +6,7 @@
    "Links straight to a .jar or .zip file work too, and so does dropping the file into ModHub.",
    "Mods you added as a file can get updates from GitHub now. Click one in My mods to turn that on.",
    "Importing mods you already play with keeps the ones that aren't on Modrinth by itself.",
+   "Old Forge mods for Minecraft 1.8.9 and 1.12.2 are read properly now, so they get the right name, picture and version.",
    "A file made for 1.21 is used on 1.21.1 too, if the mod says it works there."
   ]
  },

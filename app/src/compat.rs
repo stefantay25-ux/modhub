@@ -1,6 +1,6 @@
 //! Checking that mods work together, by the same rules Fabric and Forge use when the game starts.
 use crate::config::{cfg, text};
-use crate::files::{loose_json, now_iso, read_json, sha1_of, write_json, zread, copy_whole, mods_toml, safe_filename};
+use crate::files::{mcmod, loose_json, now_iso, read_json, sha1_of, write_json, zread, copy_whole, mods_toml, safe_filename};
 use crate::jobs::Job;
 use crate::modrinth::{latest_for, list, primary_file, search_loaders};
 use crate::net::{download, enc, get, json as ask, query, MODRINTH};
@@ -133,6 +133,8 @@ pub struct Meta {
     pub name: String,
     pub version: String,
     pub formats: Vec<&'static str>,
+    /// The Minecraft version an old Forge mod names. Forge never checked it, so it only helps to pick the right file.
+    old_mc: String,
 }
 impl Meta {
     /// The other mods this one can't run without.
@@ -150,6 +152,9 @@ impl Meta {
     /// Does its own rule about Minecraft really mean this version? "1.20 or newer" alone doesn't mean it was made for 1.21.
     pub fn names_version(&self, gv: &str) -> bool {
         let near = |v: &str| v.split('.').take(2).eq(gv.split('.').take(2));
+        if old_forge(gv) && crate::library::mc_versions_in(&self.old_mc).iter().any(|v| near(v)) {
+            return true;
+        }
         self.deps.iter().filter(|d| d.on == "minecraft" && !d.breaks && says(&d.pred)).any(|d| {
             let p = d.pred.to_string();
             crate::library::mc_versions_in(&p).iter().any(|v| near(v)) || if d.style == "maven" { re!(r",\s*\d").is_match(&p) } else { p.contains('<') }
@@ -189,7 +194,7 @@ fn read_meta<R: Read + Seek>(z: &mut zip::ZipArchive<R>, out: &mut Meta, depth: 
     let names: Vec<String> = z.file_names().map(String::from).collect();
     let has = |n: &str| names.iter().any(|x| x == n);
     if depth == 0 {
-        for (f, tag) in [("fabric.mod.json", "fabric"), ("quilt.mod.json", "quilt"), ("META-INF/neoforge.mods.toml", "neoforge"), ("META-INF/mods.toml", "forge")] {
+        for (f, tag) in [("fabric.mod.json", "fabric"), ("quilt.mod.json", "quilt"), ("META-INF/neoforge.mods.toml", "neoforge"), ("META-INF/mods.toml", "forge"), ("mcmod.info", "oldforge")] {
             if has(f) {
                 out.formats.push(tag);
             }
@@ -266,6 +271,17 @@ fn read_meta<R: Read + Seek>(z: &mut zip::ZipArchive<R>, out: &mut Meta, depth: 
         }
         break;
     }
+    if let (0, Some(m)) = (depth, read_text(z, "mcmod.info").and_then(|t| mcmod(&t))) {
+        out.old_mc = text(&m["mcversion"]);
+        if out.main.is_none() {
+            let id = text(&m["modid"]);
+            let v = Some(text(&m["version"])).filter(|v| !v.contains(['$', '@', '%'])).unwrap_or_default();
+            out.id(&id, &v);
+            out.name = m["name"].as_str().filter(|n| !n.is_empty()).unwrap_or(&id).into();
+            out.version = v;
+            out.main = Some(id);
+        }
+    }
     if depth < 2 {
         for n in names.iter().filter(|n| (n.starts_with("META-INF/jars/") || n.starts_with("META-INF/jarjar/")) && n.ends_with(".jar")) {
             if let Some(mut inner) = read_bytes(z, n, 128_000_000).and_then(|b| zip::ZipArchive::new(std::io::Cursor::new(b)).ok()) {
@@ -334,11 +350,15 @@ pub fn show(v: &str) -> &str {
     }
 }
 
+fn old_forge(gv: &str) -> bool {
+    gv.starts_with("1.") && version_tuple(gv) < version_tuple("1.13")
+}
 fn loads_on(formats: &[&str], loader: &str, gv: &str) -> bool {
     formats.iter().any(|f| match loader {
         "quilt" => matches!(*f, "quilt" | "fabric"),
         // NeoForge still ran Forge mods before Minecraft 1.20.5
         "neoforge" => *f == "neoforge" || (*f == "forge" && !gv.is_empty() && version_tuple(gv) < version_tuple("1.20.5") && !gv.starts_with('2')),
+        "forge" => *f == "forge" || (*f == "oldforge" && (gv.is_empty() || old_forge(gv))),
         l => *f == l,
     })
 }
@@ -356,7 +376,8 @@ pub fn check_mods(folder: &Path, gv: &str, loader: &str) -> Vec<Value> {
             return true;
         }
         out.push(json!({"type": "wrong_loader", "file": m.file, "mod": m.name, "mod_id": m.main, "style": "fabric",
-            "message": format!("{} is made for {}, so it won't load with {}.", m.name, loader_name(m.formats[0]), loader_name(loader))}));
+            "message": if m.formats[0] == "oldforge" && loader == "forge" { format!("{} is made for Minecraft 1.12.2 or older, so it won't load here.", m.name) }
+                else { format!("{} is made for {}, so it won't load with {}.", m.name, loader_name(if m.formats[0] == "oldforge" { "forge" } else { m.formats[0] }), loader_name(loader)) }}));
         false
     });
     let mut mains: Vec<&str> = vec![];
@@ -804,7 +825,7 @@ pub fn guess_loader(jars: &[std::path::PathBuf]) -> Option<&'static str> {
     let mut order: Vec<&'static str> = vec![];
     for j in jars {
         let Some(mut z) = fs::File::open(j).ok().and_then(|f| zip::ZipArchive::new(f).ok()) else { continue };
-        for (f, l) in [("quilt.mod.json", "quilt"), ("fabric.mod.json", "fabric"), ("META-INF/neoforge.mods.toml", "neoforge"), ("META-INF/mods.toml", "forge")] {
+        for (f, l) in [("quilt.mod.json", "quilt"), ("fabric.mod.json", "fabric"), ("META-INF/neoforge.mods.toml", "neoforge"), ("META-INF/mods.toml", "forge"), ("mcmod.info", "forge")] {
             if zread(&mut z, f).is_some() {
                 *votes.entry(l).or_default() += 1;
                 if !order.contains(&l) {
