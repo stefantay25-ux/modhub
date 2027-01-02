@@ -94,8 +94,17 @@ struct Cand {
     says: u8,
 }
 
+/// A file's name without its numbers, to tell "mod-legit-1.2.jar" and "mod-cheat-1.3.jar" apart.
+fn kind_of_file(n: &str) -> String {
+    re!(r"[^a-z]+").replace_all(&n.to_lowercase(), " ").trim().to_string()
+}
+/// The sort of file you have already: the next one should be the same sort.
+fn had_kinds(it: &Value) -> Vec<String> {
+    list(&it["files"]).iter().chain(it["gh"].as_object().into_iter().flatten().map(|x| x.1)).map(|f| kind_of_file(&text(&f["file"]))).collect()
+}
+
 /// Files that could be it, most likely first: the newest ones that don't say they're for something else.
-fn candidates(rel: &Value, gv: &str, loader: &str, ext: &str) -> Vec<Cand> {
+fn candidates(rel: &Value, gv: &str, loader: &str, ext: &str, had: &[String]) -> Vec<Cand> {
     let fits = |s: &str| {
         let v = mc_versions_in(s);
         if v.iter().any(|x| x == gv) { 3 } else if v.iter().any(|x| family(x) == family(gv)) { 2 } else if v.is_empty() { 1 } else { 0 }
@@ -117,9 +126,15 @@ fn candidates(rel: &Value, gv: &str, loader: &str, ext: &str) -> Vec<Cand> {
                 Some(Cand { id: text(&a["id"]), name, url, digest: text(&a["digest"]), tag: text(&r["tag_name"]), date: text(&r["published_at"]).chars().take(10).collect(),
                             notes: text(&r["body"]).chars().take(4000).collect(), says })
             }).collect();
-            here.sort_by_key(|c| (std::cmp::Reverse(c.says), re!(r"(?i)[-_.]api[-_.]").is_match(&c.name), c.name.len()));
+            // several that fit: the sort you have first
+            here.sort_by_key(|c| (std::cmp::Reverse(c.says), !had.contains(&kind_of_file(&c.name)), c.name.to_lowercase().contains("debug"), re!(r"(?i)[-_.]api[-_.]").is_match(&c.name), c.name.len()));
             out.extend(here);
         }
+    }
+    // a page with normal and cheat files: never the cheat one unless you chose it, because it can get you banned
+    let cheat = |c: &Cand| re!(r"(?i)cheat|hack").is_match(&c.name) && !had.contains(&kind_of_file(&c.name));
+    if out.iter().any(|c| !cheat(c)) {
+        out.retain(|c| !cheat(c));
     }
     out.sort_by_key(|c| c.says == 0); // stays newest first otherwise
     out
@@ -189,7 +204,7 @@ fn newest(it: &Value, gv: &str, loader: &str) -> Res<Option<Value>> {
     }
     let (mut tried, mine) = (0, turn(&id));
     let _mine = mine.lock().unwrap_or_else(|e| e.into_inner());
-    for c in candidates(&rel, gv, loader, if pack { ".zip" } else { ".jar" }) {
+    for c in candidates(&rel, gv, loader, if pack { ".zip" } else { ".jar" }, &had_kinds(it)) {
         if had["asset"] == c.id.as_str() && path_of(&id, had).is_file() {
             return Ok(Some(had.clone()));
         }
@@ -429,7 +444,7 @@ fn look(repo: &str, rel: &Value, id: &str, gv: &str, loader: &str) -> Res<Value>
     let (mut any, mut hit, mut tried) = (None, None, 0);
     // the right file for what you play first; otherwise any file, to know which mod this is
     for (l, most) in [(loader, TRIES), ("", TRIES + 2)] {
-        for c in candidates(rel, gv, l, ".jar") {
+        for c in candidates(rel, gv, l, ".jar", &[]) {
             if hit.is_some() || tried >= most || (l.is_empty() && any.is_some()) {
                 break;
             }
@@ -449,7 +464,7 @@ fn look(repo: &str, rel: &Value, id: &str, gv: &str, loader: &str) -> Res<Value>
     }
     let mut slot = format!("{gv}|{loader}");
     if any.is_none() {
-        for c in candidates(rel, gv, "", ".zip").into_iter().take(2) {
+        for c in candidates(rel, gv, "", ".zip", &[]).into_iter().take(2) {
             let p = fetch(id, &c)?;
             if real_pack(&p).is_some() {
                 hit = Some(entry(&c, &p, ""));
@@ -525,7 +540,7 @@ pub fn follow(id: &str, on: bool, link: &str, gv: &str, loader: &str) -> Res<Val
     let found = newest(&it, gv, loader)?;
     if found.is_none() && it["kind"] == "mod" {
         // nothing for what you play now: is it this mod's page at all?
-        let known = candidates(&rel, gv, "", ".jar").into_iter().take(3).any(|c| fetch(id, &c).is_ok_and(|p| same_mod(&it, &jar_meta(&p))));
+        let known = candidates(&rel, gv, "", ".jar", &[]).into_iter().take(3).any(|c| fetch(id, &c).is_ok_and(|p| same_mod(&it, &jar_meta(&p))));
         tidy_unsaved(id, &it);
         if !known {
             return err(format!("ModHub couldn't find {} on that page's downloads, so nothing changed.", text(&it["name"])));
