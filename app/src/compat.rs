@@ -144,6 +144,10 @@ impl Meta {
     }
     /// Does it say it runs on this Minecraft and loader?
     pub fn accepts(&self, gv: &str, loader: &str) -> bool {
+        // old Forge only reads mcmod.info, whatever else is in there for other loaders
+        if loader == "forge" && old_forge(gv) && self.formats.contains(&"oldforge") {
+            return true;
+        }
         loads_on(&self.formats, loader, gv) && self.deps.iter().all(|d| d.on != "minecraft" || d.breaks || !says(&d.pred) || sat(d.style, gv, &d.pred))
     }
     pub fn loads(&self, loader: &str, gv: &str) -> bool {

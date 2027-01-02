@@ -46,6 +46,12 @@ pub fn json_tries(method: &str, url: &str, body: Option<&Value>, tries: u32) -> 
     let mut last = String::new();
     for attempt in 0..tries {
         let req = agent().request(method, &route(url)).set("Accept", "application/json");
+        // GitHub's test machines share one small allowance. Release builds don't contain this.
+        #[cfg(debug_assertions)]
+        let req = match std::env::var("MODHUB_TEST_GITHUB") {
+            Ok(t) if url.starts_with("https://api.github.com/") => req.set("Authorization", &format!("Bearer {t}")),
+            _ => req,
+        };
         let got = match body {
             Some(b) => req.send_json(b),
             None => req.call(),
