@@ -68,6 +68,11 @@ pub fn file_info(path: &Path, shown: &str) -> Res<Value> {
             info["name"] = json!(n);
         }
         cands.extend(mc_versions_in(&mc.to_string()));
+        for k in ["sources", "source", "homepage", "issues"] {
+            if let (true, Some(r)) = (info["repo"].is_null(), md["contact"][k].as_str().and_then(crate::outside::repo_in)) {
+                info["repo"] = json!(r);
+            }
+        }
         icon = match &md["icon"] {
             Value::Object(o) => o.iter().max_by_key(|(k, _)| k.parse::<u64>().unwrap_or(0)).and_then(|x| x.1.as_str()).map(String::from),
             v => v.as_str().map(String::from),
@@ -81,6 +86,11 @@ pub fn file_info(path: &Path, shown: &str) -> Res<Value> {
         }
         if let Some(n) = one(re!(r#"(?m)^\s*displayName\s*=\s*"([^"]+)""#)) {
             info["name"] = json!(n);
+        }
+        for r in [re!(r#"(?m)^\s*displayURL\s*=\s*"([^"]+)""#), re!(r#"(?m)^\s*issueTrackerURL\s*=\s*"([^"]+)""#)] {
+            if let (true, Some(r)) = (info["repo"].is_null(), one(r).as_deref().and_then(crate::outside::repo_in)) {
+                info["repo"] = json!(r);
+            }
         }
         icon = one(re!(r#"(?m)^\s*logoFile\s*=\s*"([^"]+)""#)).or(icon);
         cands.extend(one(re!(r#"(?s)modId\s*=\s*"minecraft"[^\[]*?versionRange\s*=\s*"([^"]+)""#)).iter().flat_map(|r| mc_versions_in(r)));
@@ -125,6 +135,9 @@ pub fn add(src: &Path, filename: &str, version: Option<String>, item: Option<&st
     }
     if list(&it["mod_ids"]).is_empty() {
         it["mod_ids"] = json!(ids);
+    }
+    if it["repo"].is_null() && info["repo"].is_string() {
+        it["repo"] = info["repo"].clone(); // only known, not followed: what you added stays what you get
     }
     let dir = local_dir().join(text(&it["id"]));
     fs::create_dir_all(&dir)?;

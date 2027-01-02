@@ -208,3 +208,8 @@ h1{padding-bottom:.2em;margin-bottom:calc(6px - .2em)}
 .ldesc{margin:16px 0 0;color:var(--muted);font-size:14px}.ldesc:empty{display:none}.ldesc b{color:var(--text,inherit)}
 .funsure{display:block;margin-top:12px}
 .lown{margin-top:6px}.ldesc+.lown:empty{display:none}
+.lbl{display:block;font-weight:650;font-size:14px;margin:0 0 7px;color:var(--text)}.lbl.or{margin:20px 0 7px}
+#linkForm input{flex:1;min-width:0}.frow .s.wrap{white-space:normal}.trust{margin-top:14px}
+.ghask{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:8px 2px 0;font-size:13.5px;color:var(--muted)}
+.ghbox{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-top:18px;padding-top:16px;border-top:1px solid var(--line)}.ghbox form{flex:1;min-width:0}.ghbox .picker input{flex:1;min-width:0}.ghbox .help:empty{display:none}
+#linkPart{margin-top:18px}#linkForm .btn,.ghbox .picker .btn{height:auto}

@@ -1698,7 +1698,7 @@ section.enter{animation:pageIn2 .22s var(--ease-out)}
         </select>
       </div>
       <p class="help hidden" id="shaderHelp">Shaders need Iris to run (Oculus on Forge). ModHub adds it for you when you install. In game, turn shaders on under Options, Video Settings, Shader Packs.</p>
-      <p class="help">Downloaded a mod yourself? <a href="#" onclick="openFiles();return false">Add the file</a>, or drag it into this window.</p>
+      <p class="help">Not on Modrinth? <a href="#" onclick="openFiles();return false">Add it with a link or a file</a>, or drag the file into this window.</p>
       <div id="results"></div>
 
       <div class="inv-h">
@@ -2071,17 +2071,20 @@ section.enter{animation:pageIn2 .22s var(--ease-out)}
 </div>
 <div class="scrim hidden" id="filesModal" role="dialog" aria-modal="true" aria-labelledby="filesTitle">
   <div class="modal">
-    <h2 id="filesTitle">Add files from CurseForge</h2>
-    <p class="lede" id="filesLede">Got a mod (.jar), resource pack or shader (.zip) from curseforge.com? Add the file here. ModHub keeps a copy and installs it whenever you install the Minecraft version it's made for.</p>
-    <ol class="howto" id="filesHow">
-      <li>On <a href="https://www.curseforge.com/minecraft" target="_blank" rel="noopener">curseforge.com</a>, open the mod, resource pack or shader.</li>
-      <li>Open its <b>Files</b> tab, pick the file for your Minecraft version, and download it.</li>
-      <li>Drop the file below, or drag it anywhere onto ModHub.</li>
-    </ol>
+    <h2 id="filesTitle">Add a mod that isn't on Modrinth</h2>
+    <p class="lede" id="filesLede">Resource packs and shaders work too. ModHub installs them along with the rest of your modpack.</p>
+    <div id="linkPart">
+      <label class="lbl" for="linkIn">Paste a link</label>
+      <form class="picker" id="linkForm"><input id="linkIn" placeholder="https://github.com/someone/their-mod" autocomplete="off" spellcheck="false"><button class="btn go" id="linkGo">Add</button></form>
+      <p class="help">A mod's GitHub page works best: ModHub picks the right file for your Minecraft version and keeps it up to date. A link straight to a .jar or .zip file works too.</p>
+      <p class="lbl or">Or add the file</p>
+    </div>
     <label class="drop" id="drop"><input type="file" id="fileInput" multiple accept=".jar,.zip" hidden>
       <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 15V3m0 0l-4 4m4-4l4 4M4 15v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4"/></svg>
       <b>Drop files here</b><span>or click to choose them</span></label>
+    <p class="help" id="filesWhere">Is it on CurseForge or another website? Download it there, then drop it here.</p>
     <div id="filesOut"></div>
+    <p class="help trust">Modrinth checks its mods. Nobody checks these, so only add ones from people you trust.</p>
     <div class="foot"><button class="btn go" data-close>Done</button></div>
   </div>
 </div>
@@ -2168,6 +2171,8 @@ const isFav = m => S.favorites.some(f => f.source === m.source && String(f.id) =
 function renderInventory() {
   const all = S.favorites;
   if (all.length) $("#starter").classList.add("hidden");
+  const mine = (S.loadouts || []).find(l => l.id === S.active_loadout);
+  if (mine && ($("#spList .on .ct") || {}).textContent !== String(all.length)) { mine.count = all.length; renderLoadouts(); }
   if (typeof renderAppBits === "function" && $("#shortcutText").textContent) renderAppBits();
   $("#navLib").textContent = all.length || "";
   const lo = (S.loadouts || []).find(l => l.id === S.active_loadout);
@@ -2181,13 +2186,13 @@ function renderInventory() {
   const shown = [...favs].filter(m => !f || m.name.toLowerCase().includes(f)).sort((a, b) => a.name.localeCompare(b.name));
   let h = shown.map(m => {
     const own = m.source === "local";
-    const needs = own && !(m.files || []).length;
+    const hub = own && m.follow, needs = own && !hub && !(m.files || []).length;
     return `
     <div class="cell ${own ? "own" : ""}" data-k="${esc(m.source)}:${esc(m.id)}" data-tip="${esc(m.name)}" data-tip-d="${esc(m.desc || "")}" data-tip-h="${own ? "Click to see its files" : m.source === "modrinth" ? "Click to see its page" : ""}" aria-label="${esc(m.name)}" ${own ? `data-own="${esc(m.id)}"` : m.source === "modrinth" ? `data-mp="${esc(m.id)}"` : ""}>
       <div class="slot">
         ${safeUrl(m.icon) ? `<img src="${esc(m.icon)}" alt="" loading="lazy" referrerpolicy="no-referrer">` : `<span class="letter">${esc((m.name || "?")[0])}</span>`}
         ${needs ? `<span class="badge" title="Add its file">File?</span>` : ""}
-        ${own ? `<span class="badge mine" title="A file you added yourself">Your file</span>` : ""}
+        ${hub ? `<span class="badge mine" title="Kept up to date from GitHub">GitHub</span>` : own && !needs ? `<span class="badge mine" title="A file you added yourself">Your file</span>` : ""}
         <button class="rm" aria-label="Remove ${esc(m.name)}" data-rm="${esc(m.source)}|${esc(m.id)}">
           <svg width="12" height="12" viewBox="0 0 12 12" stroke="currentColor" stroke-width="2"><path d="M2 2l8 8M10 2l-8 8"/></svg></button>
       </div>
@@ -2196,7 +2201,7 @@ function renderInventory() {
   if (!favs.length) {
     h = `<div class="inv-empty">${libKind === "mod"
           ? "Your slots are empty. Import the mods you already play with, or search for new ones above."
-          : `No ${KIND[libKind].many} yet. Search Modrinth above, or add one you downloaded from CurseForge.`}</div>` +
+          : `No ${KIND[libKind].many} yet. Search Modrinth above, or add one from somewhere else.`}</div>` +
         Array.from({length: 7}, () => `<div class="cell ghost"><div class="slot"></div></div>`).join("");
   } else if (!shown.length) {
     h = `<div class="inv-empty">Nothing matches "${esc(f)}".</div>`;
@@ -2358,27 +2363,24 @@ async function doImport(folder, outEl) {
   try {
     const {job} = await api("/api/import", {folder});
     const res = await follow(job);
-    let h = `<div class="banner"><div class="grow"><b>Added ${res.added.length} to your modpack</b><p>${res.already ? res.already + " were already in it. " : ""}${res.loader ? "These are " + LOADER_NAMES[res.loader] + " mods, so ModHub will install " + LOADER_NAMES[res.loader] + " versions. Resource packs and shaders in that installed pack were added too." : ""}</p></div></div>`;
-    if (res.unknown.length) h += `<div class="banner warn"><div class="grow"><b>${res.unknown.length} ${res.unknown.length === 1 ? "file isn't" : "files aren't"} on Modrinth</b>
-      <p>Probably from CurseForge: ${res.unknown.map(u => esc(u.name)).join(", ")}. Keep them as your own files so ModHub can install them too.</p>
-      <div class="row" style="margin-top:10px;align-items:center"><span class="help" style="margin:0">They're for</span>
-        <select class="keepVer" style="width:190px;height:34px">${versionOptions(res.folder_version || "unknown")}</select>
-        <button class="btn sm go keepBtn">Keep them</button></div></div></div>`;
+    let h = !res.added.length && !res.already && res.unknown.length ? "" : `<div class="banner"><div class="grow"><b>Added ${res.added.length} to your modpack</b><p>${res.already ? res.already + " were already in it. " : ""}${res.loader ? "These are " + LOADER_NAMES[res.loader] + " mods, so ModHub will install " + LOADER_NAMES[res.loader] + " versions. Resource packs and shaders in that installed pack were added too." : ""}</p></div></div>`;
+    let kept = null;
+    if (res.unknown.length) try {
+      kept = await api("/api/local/add_paths", {paths: res.unknown.map(u => u.path), version: res.folder_version || null});
+      const one = kept.added.length === 1, odd = kept.items.filter(x => !x.version).length;
+      h += `<div class="banner" id="keptBan"><div class="grow"><b>${kept.added.length}${h ? " more" : one ? " mod" : " mods"} ${one ? "isn't" : "aren't"} on Modrinth, so ModHub kept the ${one ? "file" : "files"}</b>
+        <p>${kept.added.map(esc).join(", ")}. ${one ? "It gets" : "They get"} installed with the rest of your modpack.${odd ? ` Click ${one ? "it" : "them"} in My mods to pick the Minecraft version.` : ""}</p></div></div>`;
+    } catch (e) { h += `<div class="banner warn"><div class="grow"><b>Some files aren't on Modrinth, and ModHub couldn't keep them</b><p>${esc(e.message)}</p></div></div>`; }
     status.innerHTML = h;
-    const kb = status.querySelector(".keepBtn");
-    if (kb) kb.onclick = async () => {
-      const ver = status.querySelector(".keepVer").value;
-      kb.disabled = true;
-      try {
-        const r = await api("/api/local/add_paths", {paths: res.unknown.map(u => u.path), version: ver === "unknown" ? null : ver});
-        S.favorites = r.favorites; renderInventory();
-        kb.closest(".banner").outerHTML = `<div class="banner"><div class="grow"><b>Kept ${r.added.length} as your own files</b><p>Click one in My mods to see or change its Minecraft version.</p></div></div>`;
-      } catch (e) { toast(e.message); kb.disabled = false; }
-    };
+    const hubs = kept ? kept.favorites.filter(f => f.repo && !f.follow && kept.items.some(x => x.id === f.id)) : [];
+    if (hubs.length) {
+      const n = document.createElement("div"); n.innerHTML = `<div class="ghask"><span>${hubs.length === 1 ? "One of them is" : hubs.length + " of them are"} on GitHub.</span> <button class="btn sm">Keep up to date from there</button></div>`;
+      $("#keptBan .grow").appendChild(n); n.querySelector("button").onclick = e => keepUp(hubs, e.target, n);
+    }
     S = await api("/api/state");
     if (res.loader) setLoader(res.loader);
     renderInventory(); renderResults(); renderStarter();
-    toast(`Added ${res.added.length} to your modpack`);
+    toast(`Added ${res.added.length + (kept ? kept.added.length : 0)} to your modpack`);
   } catch (e) {
     status.innerHTML = `<div class="banner err"><div class="grow"><b>Import didn't work</b><p>${esc(e.message)}</p></div></div>`;
   }
@@ -2415,13 +2417,48 @@ function openFiles(target = null) {
   if (target) {
     $("#filesTitle").textContent = target.version ? `Add ${target.name} for ${target.version}` : `Add a file for ${target.name}`;
     $("#filesLede").innerHTML = `Download the ${target.version ? "Minecraft " + esc(target.version) + " " : ""}file for ${esc(target.name)}${safeUrl(target.url) ? ` from <a href="${esc(target.url)}" target="_blank" rel="noopener">its page</a>` : " from curseforge.com"}, then drop it here.`;
-    $("#filesHow").classList.add("hidden");
   } else {
-    $("#filesTitle").textContent = "Add files from CurseForge";
-    $("#filesLede").textContent = "Got a mod (.jar), resource pack or shader (.zip) from curseforge.com? Add the file here. ModHub keeps a copy and installs it whenever you install the Minecraft version it's made for.";
-    $("#filesHow").classList.remove("hidden");
+    $("#filesTitle").textContent = "Add a mod that isn't on Modrinth";
+    $("#filesLede").textContent = "Resource packs and shaders work too. ModHub installs them along with the rest of your modpack.";
   }
+  $("#linkPart").classList.toggle("hidden", !!target); $("#filesWhere").classList.toggle("hidden", !!target); $("#linkIn").value = "";
   openModal("#filesModal");
+}
+const playing = () => ({version: getVersion(), loader});
+$("#linkForm").onsubmit = async e => {
+  e.preventDefault();
+  const link = $("#linkIn").value.trim(), go = $("#linkGo"); if (!link || go.disabled) return;
+  const row = document.createElement("div"); row.className = "frow"; go.disabled = true;
+  row.innerHTML = `<span class="spin"></span><div class="body"><div class="t">${esc(link.replace(/^https?:\/\/(www\.)?/, ""))}</div><div class="s">Looking for the right file</div></div>`;
+  $("#filesOut").prepend(row);
+  try {
+    const r = await follow((await api("/api/local/link", {link, ...playing()})).job), gv = getVersion();
+    S.favorites = r.favorites; $("#linkIn").value = ""; renderInventory(); renderStarter();
+    const say = r.already ? "Already in your modpack" : r.from === "modrinth" ? r.why || "Added from Modrinth" : r.from === "file" ? r.file : r.version ? `${r.file}. Kept up to date from GitHub` : `Nothing for Minecraft ${gv} yet. It gets installed once it's out`;
+    row.innerHTML = `${ico(r.item)}<div class="body"><div class="t">${esc(r.item.name)}</div><div class="s wrap">${esc(say)}</div></div>`;
+    if (r.from === "file") fileVersion(row, r.item, r.file, r.version || "unknown");
+  } catch (err) {
+    row.innerHTML = `<div class="body"><div class="t">${esc(link)}</div><div class="s wrap" style="color:var(--missing)">${esc(err.message)}</div></div>`;
+  }
+  go.disabled = false;
+};
+/* the Minecraft version of a file you added, and its updates if it says where it's from */
+function fileVersion(row, it, file, v) {
+  const sel = document.createElement("select"); sel.className = v === "unknown" ? "unset" : ""; sel.setAttribute("aria-label", `Minecraft version for ${it.name}`); sel.innerHTML = versionOptions(v); row.appendChild(sel);
+  sel.onchange = async () => {
+    sel.classList.toggle("unset", sel.value === "unknown");
+    S.favorites = (await api("/api/local/version", {id: it.id, file, version: sel.value})).favorites;
+    toast(`${it.name} set to ${sel.value === "any" ? "any version" : "Minecraft " + sel.value}`);
+  };
+  if (v === "unknown") row.insertAdjacentHTML("afterend", `<p class="help" style="color:var(--amber);margin:4px 2px 0">ModHub couldn't tell which Minecraft version this is for. Pick it from the list.</p>`);
+  if (it.repo && !it.follow) { const n = document.createElement("div"); n.innerHTML = `<div class="ghask"><span>It's on GitHub too.</span> <button class="btn sm">Keep it up to date</button></div>`; row.after(n); n.querySelector("button").onclick = e => keepUp([it], e.target, n); }
+}
+/* follow the GitHub pages these came from */
+async function keepUp(items, b, box) {
+  b.disabled = true; b.innerHTML = `<span class="spin"></span> Checking`; let ok = 0, why = "";
+  for (const it of items) try { S.favorites = (await follow((await api("/api/local/follow", {id: it.id, on: true, ...playing()})).job)).favorites; ok++; } catch (e) { why = e.message; }
+  renderInventory();
+  box.innerHTML = `<p class="help" style="margin:6px 2px 0">${ok === items.length ? "Kept up to date from GitHub from now on." : ok ? `${ok} of ${items.length} are kept up to date from GitHub now. ${esc(why)}` : esc(why)}</p>`;
 }
 async function uploadFiles(files) {
   const target = filesTarget;
@@ -2448,14 +2485,8 @@ async function uploadFiles(files) {
       }
       S.favorites = j.favorites;
       const it = j.item, v = j.version || "unknown";
-      row.innerHTML = `${ico(it)}<div class="body"><div class="t">${esc(it.name)}</div><div class="s">${KIND_LABEL[it.kind] || "Mod"}, ${esc(j.file)}</div></div>
-        <select class="${v === "unknown" ? "unset" : ""}" aria-label="Minecraft version for ${esc(it.name)}">${versionOptions(v)}</select>`;
-      row.querySelector("select").onchange = async ev => {
-        ev.target.classList.toggle("unset", ev.target.value === "unknown");
-        S.favorites = (await api("/api/local/version", {id: it.id, file: j.file, version: ev.target.value})).favorites;
-        toast(`${it.name} set to ${ev.target.value === "any" ? "any version" : "Minecraft " + ev.target.value}`);
-      };
-      if (v === "unknown") row.insertAdjacentHTML("afterend", `<p class="help" style="color:var(--amber);margin:4px 2px 0">ModHub couldn't tell which Minecraft version this is for. Pick it from the list.</p>`);
+      row.innerHTML = `${ico(it)}<div class="body"><div class="t">${esc(it.name)}</div><div class="s">${KIND_LABEL[it.kind] || "Mod"}, ${esc(j.file)}</div></div>`;
+      fileVersion(row, it, j.file, v);
     } catch (e) {
       row.innerHTML = `<div class="body"><div class="t">${esc(file.name)}</div><div class="s" style="color:var(--missing)">${esc(e.message)}</div></div>`;
     }
@@ -2484,15 +2515,18 @@ document.addEventListener("drop", e => {
 function openItem(id) {
   const it = S.favorites.find(f => f.source === "local" && f.id === id);
   if (!it) return;
-  const files = it.files || [];
+  const files = it.files || [], hub = it.follow, got = Object.entries(it.gh || {});
   $("#itemBody").innerHTML = `
     <div class="row" style="align-items:center;gap:14px">${ico(it)}<div><h2 id="itemTitle" style="margin:0">${esc(it.name)}</h2>
-      <p class="help" style="margin:2px 0 0">${KIND_LABEL[it.kind] || "Mod"} you added yourself${safeUrl(it.url) ? `. <a href="${esc(it.url)}" target="_blank" rel="noopener">Open its page</a>` : ""}</p></div></div>
-    <p class="lede" style="margin-top:16px">${files.length ? "ModHub installs the file that matches the Minecraft version you pick. Add one file per version you play." : "This came from CurseForge, so ModHub needs its file. Download it from CurseForge and add it here."}</p>
+      <p class="help" style="margin:2px 0 0">${KIND_LABEL[it.kind] || "Mod"} ${hub ? "from GitHub" : "you added yourself"}${safeUrl(it.url) ? `. <a href="${esc(it.url)}" target="_blank" rel="noopener">Open its page</a>` : ""}</p></div></div>
+    <p class="lede" style="margin-top:16px">${hub ? "ModHub installs the newest file for the Minecraft version you play, straight from its GitHub page." : files.length ? "ModHub installs the file that matches the Minecraft version you pick. Add one file per version you play." : "ModHub needs its file. Download it from the website it's on, and add it here."}</p>
+    ${got.map(([k, g]) => `<div class="frow"><div class="body"><div class="t">${esc(g.file)}</div><div class="s">${k === "any" ? "Any version" : `Minecraft ${esc(k.split("|")[0])}, ${esc(LOADER_NAMES[k.split("|")[1]] || "")}`}, released ${esc(g.date)}</div></div></div>`).join("")}
     <div id="itemFiles">${files.map(f => `
       <div class="frow"><div class="body"><div class="t">${esc(f.file)}</div><div class="s">Added ${esc((f.added || "").slice(0, 10))}</div></div>
         <select data-ver="${esc(f.file)}" class="${f.version === "unknown" ? "unset" : ""}">${versionOptions(f.version)}</select>
         <button class="btn sm quiet" data-rmf="${esc(f.file)}">Remove</button></div>`).join("")}</div>
+    <div class="ghbox">${hub ? `<div><b>Kept up to date from GitHub</b><p class="help" style="margin:2px 0 0">${esc(it.repo)}</p></div><button class="btn sm quiet" id="ghOff">Stop</button>`
+      : `<form id="ghForm"><label class="lbl" for="ghIn">Keep it up to date from GitHub</label><div class="picker"><input id="ghIn" value="${it.repo ? "https://github.com/" + esc(it.repo) : ""}" placeholder="Paste its GitHub link" autocomplete="off" spellcheck="false"><button class="btn sm" id="ghOn">Turn on</button></div><p class="help" id="ghSay" role="status"></p></form>`}</div>
     <div class="foot"><button class="btn" id="itemAdd">Add a file</button><button class="btn go" data-close>Done</button></div>`;
   openModal("#itemModal");
   $$("#itemFiles [data-ver]").forEach(sel => sel.onchange = async () => {
@@ -2504,6 +2538,12 @@ function openItem(id) {
     S.favorites = (await api("/api/local/remove_file", {id, file: b.dataset.rmf})).favorites;
     renderInventory(); openItem(id);
   });
+  if (hub) $("#ghOff").onclick = async e => { e.target.disabled = true; try { S.favorites = (await follow((await api("/api/local/follow", {id, on: false})).job)).favorites; renderInventory(); openItem(id); toast("Stopped. You keep the files you have"); } catch (err) { toast(err.message); e.target.disabled = false; } };
+  else $("#ghForm").onsubmit = async e => {
+    e.preventDefault(); const link = $("#ghIn").value.trim(), b = $("#ghOn"); if (!link || b.disabled) return;
+    b.disabled = true; $("#ghSay").innerHTML = `<span class="spin"></span> Checking`;
+    try { S.favorites = (await follow((await api("/api/local/follow", {id, on: true, link, ...playing()})).job)).favorites; renderInventory(); openItem(id); toast("Kept up to date from now on"); } catch (err) { $("#ghSay").textContent = err.message; b.disabled = false; }
+  };
   $("#itemAdd").onclick = () => { closeModals(); openFiles({id, name: it.name, url: it.url, version: null}); };
 }
 
@@ -2650,7 +2690,7 @@ $("#folder").addEventListener("input", () => { foldersOwn = true; updateSteps();
 
 function resultRow(i, gv, extra = "") {
   const stateTxt = {ready: ["ready", i.ported ? "Your port" : "Ready"], not_ready: ["missing", "Not updated yet"], manual: ["attn", "Download by hand"],
-                    needs_file: ["attn", `Needs a file for ${gv}`], failed: ["missing", "Download failed"], duplicate: ["skip", "Skipped"]}[i.status] || ["skip", i.status];
+                    needs_file: i.follows ? ["skip", `Not out for ${gv} yet`] : ["attn", `Needs a file for ${gv}`], failed: ["missing", "Download failed"], duplicate: ["skip", "Skipped"]}[i.status] || ["skip", i.status];
   const sub = [i.dep_of.length ? "Needed by " + i.dep_of.join(", ") : "", i.notes.join(". ")].filter(Boolean).join(". ");
   return `<div class="li">${ico(i)}
     <div class="body"><div class="t">${link(i, esc(i.name))}</div>${sub ? `<div class="s">${esc(sub)}</div>` : ""}</div>
@@ -4930,7 +4970,7 @@ function palItems(q) {
   add("Actions", "Install my mods", () => go("install"), {ico: navIcon("install")});
   if (live.length) add("Actions", "Update all my installed packs", () => { go("instances"); after(() => $("#updAll").click()); }, {ico: ICON.bolt, s: `${live.length} ${live.length === 1 ? "installed pack" : "installed packs"}`});
   add("Actions", "Import mods from a launcher", () => openImport(), {ico: ICON.plus});
-  add("Actions", "Add files from CurseForge", () => openFiles(), {ico: ICON.file});
+  add("Actions", "Add a mod that isn't on Modrinth", () => openFiles(), {ico: ICON.file});
   add("Actions", "New modpack", () => openLoadout(), {ico: ICON.plus});
   add("Actions", "Back up my modpacks", () => { go("settings"); after(() => $("#bkSave").click()); }, {ico: ICON.save});
   const dark = document.documentElement.dataset.mode !== "light";

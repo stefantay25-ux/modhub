@@ -1,5 +1,15 @@
 [
  {
+  "version": "5.2.0",
+  "notes": [
+   "Add mods that aren't on Modrinth with a link. Paste a mod's GitHub page, and ModHub picks the right file for your Minecraft version and loader, and keeps it up to date.",
+   "Links straight to a .jar or .zip file work too, and so does dropping the file into ModHub.",
+   "Mods you added as a file can get updates from GitHub now. Click one in My mods to turn that on.",
+   "Importing mods you already play with keeps the ones that aren't on Modrinth by itself.",
+   "A file made for 1.21 is used on 1.21.1 too, if the mod says it works there."
+  ]
+ },
+ {
   "version": "5.1.1",
   "notes": [
    "Some clients come with mods of their own, like OneClient, NoRisk, Lunar, Dawn and LabyMod. ModHub now tells you what that means for your modpack when you choose one.",

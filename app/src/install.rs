@@ -1,11 +1,11 @@
 //! Working out what to install for a version, putting it in place, and setting up the launcher.
 use crate::compat::check_and_fix;
-use crate::config::{cfg, data_dir, launcher_path, local_dir, text};
+use crate::config::{cfg, data_dir, launcher_path, text};
 use crate::files::*;
 use crate::jobs::Job;
 use crate::modrinth::*;
 use crate::net::{download, enc, get, MODRINTH};
-use crate::{err, loader_name, pmap, re, safe, Res, UserError, LOADERS};
+use crate::{err, loader_name, outside, pmap, re, safe, Res, UserError, LOADERS};
 use serde_json::{json, Map, Value};
 use std::collections::{HashMap, HashSet};
 use std::fs;
@@ -20,11 +20,6 @@ const YOURS: &str = ".modhub-yours.json";
 const AT_ONCE: usize = 8;
 
 // ---- what to install ----
-
-fn local_file_for(fav: &Value, gv: &str) -> Option<Value> {
-    let fs = list(&fav["files"]);
-    fs.iter().rfind(|f| f["version"] == gv).or_else(|| fs.iter().rfind(|f| f["version"] == "any")).cloned()
-}
 
 fn find_port(ports: &Value, key: &str, gv: &str, loader: &str) -> Option<Value> {
     ports.as_object()?.values().find(|p| {
@@ -107,7 +102,7 @@ pub fn resolve(job: &Job, favorites: &[Value], gv: &str, loader: &str, ports: &V
         let total = order.len();
         let found = pmap(&order[i..], AT_ONCE, |it| {
             job.log(format!("Checking {}...", text(&it["name"])));
-            let r = if it["source"] == "local" { Ok(None) } else { look_up(it, gv, loader, &pins).map(Some) };
+            let r = if it["source"] == "local" { Ok(Err(outside::choose(&it["fav"], gv, loader))) } else { look_up(it, gv, loader, &pins).map(Ok) };
             job.progress(0.05 + 0.4 * (seen.fetch_add(1, Ordering::Relaxed) + 1) as f64 / total as f64);
             r
         });
@@ -117,25 +112,27 @@ pub fn resolve(job: &Job, favorites: &[Value], gv: &str, loader: &str, ports: &V
             let name = text(&it["name"]);
             let mut needs = vec![];
             match got {
-                None => {
-                    let id = text(&it["id"]);
-                    match local_file_for(&it["fav"], gv) {
+                Err((pick, why)) => {
+                    match pick {
                         None => it["status"] = json!("needs_file"),
-                        Some(pick) => {
-                            let file = text(&pick["file"]);
-                            let path = local_dir().join(&id).join(&file);
-                            if path.exists() {
-                                it["status"] = json!("ready");
-                                it["version"] = json!(if pick["version"] == "any" { "your file (any version)" } else { "your file" });
-                                it["file"] = json!({"local": path, "filename": file, "sha1": null});
-                            } else {
-                                it["status"] = json!("needs_file");
-                                note(&mut it, "the saved file is missing, add it again".into());
+                        Some(p) => {
+                            it["status"] = json!("ready");
+                            it["version"] = json!(p.version);
+                            it["file"] = json!({"local": p.path, "filename": p.path.file_name().unwrap_or_default().to_string_lossy(), "sha1": null});
+                            if p.github {
+                                it["github"] = json!(true);
+                                it["changelog"] = json!(p.notes);
                             }
                         }
                     }
+                    if outside::follows(&it["fav"]) {
+                        it["follows"] = json!(true);
+                    }
+                    if let Some(w) = why {
+                        note(&mut it, w);
+                    }
                 }
-                Some(fd) => {
+                Ok(fd) => {
                     if it["kind"] == "shader" {
                         match &sl {
                             Some(s) => needs.push(s.clone()),
@@ -275,7 +272,7 @@ fn place(job: &Job, folder: &Path, mods: &Path, items: &mut [Value], which: &[us
         let (f, name, ver) = (&it["file"], text(&it["name"]), text(&it["version"]));
         let target = folder.join(text(&f["filename"]));
         let r = if let Some(src) = f["local"].as_str() {
-            let label = if it["ported"] == true { "your port" } else { "your file" };
+            let label = if it["ported"] == true { "your port" } else if it["github"] == true { "from GitHub" } else { "your file" };
             if target.exists() && sha1_of(&target) == sha1_of(Path::new(src)) {
                 job.log(format!("  = {name} ({label}, already there)"));
                 Did::Had
@@ -312,7 +309,7 @@ fn place(job: &Job, folder: &Path, mods: &Path, items: &mut [Value], which: &[us
         let (key, file, ver) = (text(&it["key"]), text(&it["file"]["filename"]), text(&it["version"]));
         let old = manifest.get(&key).map(text).filter(|s| !s.is_empty());
         let prev = versions.get(&key).map(text).filter(|s| !s.is_empty());
-        let local = it["file"]["local"].is_string();
+        let local = it["file"]["local"].is_string() && it["github"] != true;
         match did {
             Did::Failed(e) => {
                 it["status"] = json!("failed");

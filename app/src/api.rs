@@ -4,9 +4,10 @@ use crate::files::*;
 use crate::install::{self, LAUNCHERS};
 use crate::modrinth::{self as mr, list};
 use crate::net::{enc, get, json as ask, json_tries, MODRINTH};
-use crate::{app, care, compat, covers, crash, err, jobs, launchers, library, pmap, porting, re, safe, share, tweaks, version_tuple, Res, APP_VERSION, LOADERS, REPO};
+use crate::{app, care, compat, covers, crash, err, jobs, launchers, library, outside, pmap, porting, re, safe, share, tweaks, version_tuple, Res, APP_VERSION, LOADERS, REPO};
 use serde_json::{json, Map, Value};
 use sha1::{Digest, Sha1};
+use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -437,11 +438,12 @@ fn apply_caught_up(job: &jobs::Job, key: &str, version: &str) -> Res<Value> {
 
 /// Look up the newest build of every mod in every instance, without changing anything.
 fn mod_updates(job: &jobs::Job) -> Res<Value> {
-    let (recs, pins, names) = {
+    let (recs, pins, names, packs) = {
         let c = cfg();
         let recs: Vec<Value> = list(&c.0["installs"]).iter().filter(|r| r["export"] != true && Path::new(&text(&r["path"])).is_dir()).cloned().collect();
         let names: Map<String, Value> = c.loadouts().values().flat_map(|l| list(&l["favorites"])).map(|f| (format!("{}:{}", text(&f["source"]), text(&f["id"])), f.clone())).collect();
-        (recs, c.0["pins"].clone(), names)
+        let packs: HashMap<String, Value> = c.loadouts().iter().map(|(k, l)| (k.clone(), l["favorites"].clone())).collect();
+        (recs, c.0["pins"].clone(), names, packs)
     };
     let mut rows = vec![]; // instance, kind, key, file, version
     for r in &recs {
@@ -449,33 +451,47 @@ fn mod_updates(job: &jobs::Job) -> Res<Value> {
         for (kind, dir) in [("mod", mods.clone()), ("resourcepack", install::side(&mods, "resourcepacks")), ("shader", install::side(&mods, "shaderpacks"))] {
             let (mp, vp) = install::book(&dir, &mods);
             let (m, v) = (read_json(&mp).unwrap_or(Value::Null), read_json(&vp).unwrap_or(Value::Null));
-            for (k, f) in m.as_object().into_iter().flatten().filter(|(k, _)| k.starts_with("modrinth:") && !list(&r["disabled"]).iter().any(|d| d == k.as_str())) {
+            for (k, f) in m.as_object().into_iter().flatten().filter(|(k, _)| (k.starts_with("modrinth:") || names.get(k.as_str()).is_some_and(outside::follows)) && !list(&r["disabled"]).iter().any(|d| d == k.as_str())) {
                 if dir.join(text(f)).exists() {
                     rows.push((r, kind, k.clone(), text(f), text(&v[k])));
                 }
             }
         }
     }
+    // mods from GitHub that weren't out for that version when you installed it
+    for r in &recs {
+        let m = read_json(&PathBuf::from(text(&r["path"])).join(install::MANIFEST)).unwrap_or(Value::Null);
+        for f in packs.get(&text(&r["loadout"])).into_iter().flat_map(list).filter(|f| outside::follows(f) && f["kind"] == "mod") {
+            let k = format!("local:{}", text(&f["id"]));
+            if m.is_object() && m[&k].is_null() && !list(&r["disabled"]).iter().any(|d| d == k.as_str()) {
+                rows.push((r, "mod", k, String::new(), String::new()));
+            }
+        }
+    }
     job.log(format!("Checking {} mods across {} instances...", rows.len(), recs.len()));
     let done = std::sync::atomic::AtomicUsize::new(0);
-    let got = pmap(&rows, 8, |(r, kind, k, _, _)| {
-        let (pid, gv, l) = (&k["modrinth:".len()..], text(&r["version"]), text(&r["loader"]));
+    let got = pmap(&rows, 8, |(r, kind, k, file, had)| {
+        let (gv, l) = (text(&r["version"]), text(&r["loader"]));
+        let Some(pid) = k.strip_prefix("modrinth:") else {
+            let c = outside::choose(&names[k], &gv, &l).0.filter(|c| c.github && c.version != *had)?;
+            let n = last(&c.path);
+            let same = !file.is_empty() && sha1_of(&PathBuf::from(text(&r["path"])).join(file)) == sha1_of(&c.path);
+            return (!same).then_some((c.version, n, c.date, c.notes));
+        };
         let pin = if *kind == "mod" { pins[format!("{pid}|{gv}|{l}")].clone() } else { Value::Null };
         let v = mr::latest_for(pid, &mr::watch_loaders(kind, &l), &gv, &pin).ok().flatten();
         job.progress(0.05 + 0.85 * (done.fetch_add(1, Ordering::Relaxed) + 1) as f64 / rows.len() as f64);
-        v
+        let (v, f) = v.as_ref().and_then(|v| Some((v, mr::primary_file(v)?)))?;
+        (f["filename"] != file.as_str()).then(|| (text(&v["version_number"]), text(&f["filename"]), text(&v["date_published"]), text(&v["changelog"])))
     });
     let mut items = vec![];
     for ((r, kind, k, file, ver), v) in rows.iter().zip(got) {
-        let Some((v, f)) = v.as_ref().and_then(|v| Some((v, mr::primary_file(v)?))) else { continue };
-        if f["filename"] == file.as_str() {
-            continue;
-        }
+        let Some((to, _, date, log)) = v else { continue };
         let fav = names.get(k).cloned().unwrap_or(json!({}));
         let from = if ver.is_empty() { re!(r"\.(jar|zip)$").replace(file, "").into_owned() } else { ver.clone() };
         items.push(json!({"instance": r["id"], "instance_name": r["name"], "version": r["version"], "loader": r["loader"], "key": k, "kind": kind, "name": text(&fav["name"]),
-            "icon": text(&fav["icon"]), "url": text(&fav["url"]), "from": from, "to": text(&v["version_number"]),
-            "date": text(&v["date_published"]).chars().take(10).collect::<String>(), "changelog": text(&v["changelog"]).chars().take(1500).collect::<String>()}));
+            "icon": text(&fav["icon"]), "url": text(&fav["url"]), "from": from, "to": to,
+            "date": date.chars().take(10).collect::<String>(), "changelog": log.chars().take(1500).collect::<String>()}));
     }
     let mut ids: Vec<String> = items.iter().filter(|i| i["name"] == "").map(|i| text(&i["key"])["modrinth:".len()..].to_string()).collect();
     ids.sort();
@@ -1117,12 +1133,16 @@ pub fn call(path: &str, b: &Value) -> Res<Value> {
         "/api/loadouts/cover" => { covers::set(&s("id"), b)?; state() }
         "/api/local/version" => { library::change_file(&s("id"), &s("file"), Some(&s("version")))?; favorites() }
         "/api/local/remove_file" => { library::change_file(&s("id"), &s("file"), None)?; favorites() }
+        "/api/local/link" => { let (l, v, lo) = (s("link"), s("version"), loader()); Ok(jobs::start(move |_| outside::add_link(&l, &v, lo))) }
+        "/api/local/follow" => { let (id, on, l, v, lo) = (s("id"), b["on"] == true, s("link"), s("version"), loader()); Ok(jobs::start(move |_| outside::follow(&id, on, &l, &v, lo))) }
         "/api/local/add_paths" => {
-            let mut added = vec![];
+            let (mut added, mut items) = (vec![], vec![]);
             for p in list(&b["paths"]).iter().map(|p| PathBuf::from(text(p))).filter(|p| p.is_file() && p.extension().is_some_and(|e| e.eq_ignore_ascii_case("jar") || e.eq_ignore_ascii_case("zip"))) {
-                added.push(library::add(&p, &last(&p), Some(s("version")), None, false)?["item"]["name"].clone());
+                let r = library::add(&p, &last(&p), Some(s("version")), None, false)?;
+                added.push(r["item"]["name"].clone());
+                items.push(json!({"id": r["item"]["id"], "file": r["file"], "version": r["version"], "repo": r["item"]["repo"]}));
             }
-            Ok(json!({"added": added, "favorites": cfg().favorites()}))
+            Ok(json!({"added": added, "items": items, "favorites": cfg().favorites()}))
         }
         "/api/backup/save" => library::backup(),
         "/api/pick" => Ok(json!({"path": library::pick(b["kind"].as_str().unwrap_or("folder"), b["title"].as_str().unwrap_or("Choose a folder"), &s("start"))?})),

@@ -144,6 +144,17 @@ impl Meta {
     pub fn accepts(&self, gv: &str, loader: &str) -> bool {
         loads_on(&self.formats, loader, gv) && self.deps.iter().all(|d| d.on != "minecraft" || d.breaks || !says(&d.pred) || sat(d.style, gv, &d.pred))
     }
+    pub fn loads(&self, loader: &str, gv: &str) -> bool {
+        loads_on(&self.formats, loader, gv)
+    }
+    /// Does its own rule about Minecraft really mean this version? "1.20 or newer" alone doesn't mean it was made for 1.21.
+    pub fn names_version(&self, gv: &str) -> bool {
+        let near = |v: &str| v.split('.').take(2).eq(gv.split('.').take(2));
+        self.deps.iter().filter(|d| d.on == "minecraft" && !d.breaks && says(&d.pred)).any(|d| {
+            let p = d.pred.to_string();
+            crate::library::mc_versions_in(&p).iter().any(|v| near(v)) || if d.style == "maven" { re!(r",\s*\d").is_match(&p) } else { p.contains('<') }
+        })
+    }
     fn id(&mut self, id: &str, v: &str) {
         if !self.ids.iter().any(|x| x.0 == id) {
             self.ids.push((id.into(), v.into()));
